@@ -30,3 +30,7 @@ The look is driven by one value, `terraform` (0 ruined, 1 restored), which contr
 ## Deploy (Cloudflare Pages)
 
 `wrangler.toml` points Pages at `dist/`. Either connect the repo in the Cloudflare dashboard (build command `npm run build`, output `dist`), or add repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` and `.github/workflows/preview.yml` deploys every PR as a preview.
+
+## Sound
+
+All audio is synthesized in code (`src/audio/`), with no recorded assets: `dsp.ts` is the toolkit, `library.ts` defines every sound (ambience per stage and time of day, interaction, footsteps, grapple, vehicles, UI, regrowth moments, music). Audition them with `npm run dev` then open `/sound-lab.html`, or render WAVs with `npx tsx tools/render-audio.ts out/`.
