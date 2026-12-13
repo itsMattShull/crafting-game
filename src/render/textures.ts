@@ -60,7 +60,10 @@ async function decode(url: string, size: number): Promise<Uint8ClampedArray> {
  * tangent normal (OpenGL), and ORM (R = AO, G = roughness, B = height).
  * The arrays exist immediately (neutral grey) and fill in when the images arrive.
  */
-export function loadDustBasinTextures(size = 512, base = `${import.meta.env.BASE_URL}terrain/dust-basin/`): TerrainTextureSet {
+export function loadDustBasinTextures(
+  size = 512,
+  base = `${import.meta.env.BASE_URL}terrain/dust-basin/`,
+): TerrainTextureSet {
   const layers = DUST_BASIN_LAYERS.length;
   const make = (fill: [number, number, number], srgb: boolean) => {
     const data = new Uint8Array(size * size * 4 * layers);
