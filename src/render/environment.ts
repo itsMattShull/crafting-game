@@ -55,6 +55,9 @@ export interface Environment {
   sunColor: THREE.Color;
   fog: THREE.FogExp2;
   apply(terraform: number, hour: number, focus: THREE.Vector3): void;
+  /** Quality hooks: shadow map size (0 = shadows off) and sky-reflection cost. */
+  setShadowMap(size: number): void;
+  setReflections(size: number, intervalMs: number): void;
 }
 
 export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Environment {
@@ -121,6 +124,8 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
   let iblTarget: THREE.WebGLRenderTarget | null = null;
   let iblKey = '';
   let iblAt = -1;
+  let iblSize = 256;
+  let iblInterval = 400;
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 0.6);
   scene.add(hemi);
@@ -151,6 +156,19 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
     zenith: skyMat.uniforms.uZenith.value,
     sunColor: skyMat.uniforms.uSunColor.value,
     fog,
+    setShadowMap(size) {
+      sun.castShadow = size > 0;
+      if (size > 0 && sun.shadow.mapSize.x !== size) {
+        sun.shadow.mapSize.set(size, size);
+        sun.shadow.map?.dispose();
+        sun.shadow.map = null;
+      }
+    },
+    setReflections(size, intervalMs) {
+      iblSize = size;
+      iblInterval = intervalMs;
+      iblKey = ''; // re-bake at the new size on the next frame
+    },
     apply(t, hour, focus) {
       const e = t * t * (3 - 2 * t);
       // sun path: rises at 6, sets at 18, slightly tilted so shadows are never straight down
@@ -207,10 +225,10 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       // re-bake reflections when the sky has changed enough (throttled)
       const key = `${t.toFixed(2)}|${hour.toFixed(1)}`;
       const nowMs = performance.now();
-      if (key !== iblKey && nowMs - iblAt > 400) {
+      if (key !== iblKey && nowMs - iblAt > iblInterval) {
         iblKey = key;
         iblAt = nowMs;
-        const next = pmrem.fromScene(iblScene, 0.02);
+        const next = pmrem.fromScene(iblScene, 0.02, 0.1, 100, { size: iblSize });
         scene.environment = next.texture;
         iblTarget?.dispose();
         iblTarget = next;

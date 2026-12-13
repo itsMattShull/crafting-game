@@ -3,7 +3,7 @@
  * of its ports meets an open port of an existing piece, which is how small habitats chain into bigger bases.
  * Pure data and math; the renderer and physics both derive their geometry from `pieceBoxes`.
  */
-import { heightAt } from './terrain';
+import { heightAt, makeHeightFn, type HeightFn, type Pad } from './terrain';
 
 export type Side = 'E' | 'W' | 'N' | 'S'; // E=+x, W=-x, S=+z, N=-z
 export type PieceType = 'dome' | 'room' | 'corridor' | 'junction' | 'elbow' | 'greenhouse' | 'airlock';
@@ -165,6 +165,72 @@ interface BuildState {
   structures: Structure[];
 }
 
+/** Floor top sits this far above the levelled ground under it; the slab is buried so there is no lip. */
+const FLOOR_LIFT = 0.1;
+/** Sites needing more cut/fill than this (metres, either way) are too steep to build on. */
+export const MAX_CUT_FILL = 3.5;
+/** Metres the levelled ground extends past the footprint before it starts blending back. */
+const PAD_MARGIN = 1.4;
+
+const padCache = new WeakMap<Structure, { seed: number; pad: Pad }>();
+
+/** The levelled pad under one piece. Derived from the piece and the natural terrain, never stored. */
+export function padOf(s: Structure, seed: number): Pad {
+  const hit = padCache.get(s);
+  if (hit && hit.seed === seed) return hit.pad;
+  const f = footprint(s);
+  const level = s.y - FLOOR_LIFT;
+  let dev = 0;
+  for (let i = 0; i <= 4; i++)
+    for (let j = 0; j <= 4; j++)
+      dev = Math.max(
+        dev,
+        Math.abs(heightAt(f.x0 + ((f.x1 - f.x0) * i) / 4, f.z0 + ((f.z1 - f.z0) * j) / 4, seed) - level),
+      );
+  const pad: Pad = {
+    x0: f.x0 - PAD_MARGIN,
+    x1: f.x1 + PAD_MARGIN,
+    z0: f.z0 - PAD_MARGIN,
+    z1: f.z1 + PAD_MARGIN,
+    y: level,
+    // gentler blend where more earth had to move, so cuts and fills read as embankments not walls
+    fall: Math.min(14, Math.max(4, dev * 2.6)),
+  };
+  padCache.set(s, { seed, pad });
+  return pad;
+}
+
+export function padsOf(structures: readonly Structure[], seed: number): Pad[] {
+  return structures.map((s) => padOf(s, seed));
+}
+
+let fieldCache: { seed: number; key: string; fn: HeightFn } | null = null;
+/** Terrain height including levelled pads under every structure. Cached until the structure set changes. */
+export function terrainHeight(state: BuildState): HeightFn {
+  let sum = 0;
+  for (const s of state.structures) sum += s.id;
+  const key = `${state.structures.length}:${sum}`;
+  if (fieldCache && fieldCache.seed === state.seed && fieldCache.key === key) return fieldCache.fn;
+  const fn = makeHeightFn(state.seed, padsOf(state.structures, state.seed));
+  fieldCache = { seed: state.seed, key, fn };
+  return fn;
+}
+
+/** Largest cut or fill (metres) the candidate would need, measured against the current ground. */
+function cutFill(state: BuildState, cand: Structure): number {
+  const f = footprint(cand);
+  const hf = terrainHeight(state);
+  const level = cand.y - FLOOR_LIFT;
+  let dev = 0;
+  for (let i = 0; i <= 4; i++)
+    for (let j = 0; j <= 4; j++)
+      dev = Math.max(
+        dev,
+        Math.abs(hf(f.x0 + ((f.x1 - f.x0) * i) / 4, f.z0 + ((f.z1 - f.z0) * j) / 4) - level),
+      );
+  return dev;
+}
+
 function openPorts(all: Structure[]): WorldPort[] {
   const ports = all.flatMap(worldPorts);
   return ports.filter(
@@ -178,6 +244,7 @@ function openPorts(all: Structure[]): WorldPort[] {
 function validate(state: BuildState, p: Omit<Placement, 'valid'>): boolean {
   if (state.structures.length >= MAX_STRUCTURES) return false;
   const cand: Structure = { id: -1, type: p.type, x: p.x, y: p.y, z: p.z, rot: p.rot };
+  if (cutFill(state, cand) > MAX_CUT_FILL) return false;
   return !state.structures.some((s) => overlaps(cand, s));
 }
 
@@ -232,16 +299,16 @@ export function findPlacement(
   const swap = rot & 1;
   const hx = (swap ? def.d : def.w) / 2;
   const hz = (swap ? def.w : def.d) / 2;
-  let top = -Infinity;
-  for (const [ox, oz] of [
-    [0, 0],
-    [-hx, -hz],
-    [hx, -hz],
-    [-hx, hz],
-    [hx, hz],
-  ])
-    top = Math.max(top, heightAt(ax + ox, az + oz, state.seed));
-  const base = { type, x: ax, y: top + 0.15, z: az, rot, snapped: false };
+  // level the pad to the average ground under the footprint so cut and fill balance out
+  const hf = terrainHeight(state);
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i <= 4; i++)
+    for (let j = 0; j <= 4; j++) {
+      sum += hf(ax - hx + (2 * hx * i) / 4, az - hz + (2 * hz * j) / 4);
+      n++;
+    }
+  const base = { type, x: ax, y: sum / n + FLOOR_LIFT, z: az, rot, snapped: false };
   return { ...base, valid: validate(state, base) };
 }
 
@@ -275,13 +342,14 @@ export function aimRay(
   dir: [number, number, number],
   maxDist = 14,
 ): { point: [number, number, number]; structure: Structure | null } | null {
+  const hf = terrainHeight(state);
   for (let t = 0.3; t < maxDist; t += 0.2) {
     const x = origin[0] + dir[0] * t;
     const y = origin[1] + dir[1] * t;
     const z = origin[2] + dir[2] * t;
     const s = structureAt(state.structures, x, y, z, 0);
     if (s) return { point: [x, y, z], structure: s };
-    if (y < heightAt(x, z, state.seed)) return { point: [x, y, z], structure: null };
+    if (y < hf(x, z)) return { point: [x, y, z], structure: null };
   }
   return null;
 }

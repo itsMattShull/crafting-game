@@ -11,11 +11,14 @@
     <div id="hud">
       <div id="title">REGROWTH <span>phase 0 spike</span></div>
       <div id="stats"></div>
+      <div id="bench"></div>
       <div id="panel">
         <label for="terraform">World restoration <b id="tval">0%</b></label>
         <input id="terraform" type="range" min="0" max="100" value="0" />
         <label for="hour">Time of day <b id="hval">10:30</b></label>
         <input id="hour" type="range" min="0" max="24" step="0.05" value="10.5" />
+        <label for="quality">Graphics quality (Q)</label>
+        <select id="quality"></select>
         <small>Drag to preview healing and day/night · B build mode</small>
       </div>
       <div id="crosshair"></div>

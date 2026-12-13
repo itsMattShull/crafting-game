@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
-import { PIECES, worldPorts } from '../src/sim/build';
+import { MAX_CUT_FILL, PIECES, footprint, padsOf, terrainHeight, worldPorts } from '../src/sim/build';
 import { addStarterBase, applyCommand, createWorld, FixedStepper, stepWorld } from '../src/sim/world';
 import { buildChunkMesh, heightAt } from '../src/sim/terrain';
 
@@ -76,5 +76,64 @@ describe('world', () => {
     for (const f of readdirSync('src/sim')) {
       expect(readFileSync(`src/sim/${f}`, 'utf8')).not.toMatch(/from 'three|\/render\/|\/physics\//);
     }
+  });
+});
+
+describe('building on slopes', () => {
+  // find a spot with a real slope: >2m height change across an 8m piece
+  const seed = 1337;
+  const steep = (() => {
+    for (let x = 60; x < 400; x += 7)
+      for (let z = 60; z < 400; z += 7) {
+        const d = Math.abs(heightAt(x - 4, z, seed) - heightAt(x + 4, z, seed));
+        if (d > 3 && d < 5) return [x, z] as const;
+      }
+    throw new Error('no slope found');
+  })();
+
+  it('levels the ground under a piece placed on a slope', () => {
+    const w = createWorld(seed);
+    expect(
+      applyCommand(w, { type: 'place', piece: 'room', aimX: steep[0], aimZ: steep[1], variant: 0, rot: 0 }),
+    ).toBe(true);
+    const s = w.structures[0];
+    const hf = terrainHeight(w);
+    const f = footprint(s);
+    for (const [x, z] of [
+      [f.x0, f.z0],
+      [f.x1, f.z0],
+      [f.x0, f.z1],
+      [f.x1, f.z1],
+      [s.x, s.z],
+    ])
+      expect(Math.abs(hf(x, z) - (s.y - 0.1))).toBeLessThan(0.01);
+    expect(padsOf(w.structures, seed)).toHaveLength(1);
+  });
+
+  it('keeps ground continuous at the edge of the pad', () => {
+    const w = createWorld(seed);
+    applyCommand(w, { type: 'place', piece: 'room', aimX: steep[0], aimZ: steep[1], variant: 0, rot: 0 });
+    const hf = terrainHeight(w);
+    for (let x = steep[0] - 30; x < steep[0] + 30; x += 0.5)
+      expect(Math.abs(hf(x + 0.5, steep[1]) - hf(x, steep[1]))).toBeLessThan(0.9);
+  });
+
+  it('restores natural ground when the piece is removed', () => {
+    const w = createWorld(seed);
+    applyCommand(w, { type: 'place', piece: 'room', aimX: steep[0], aimZ: steep[1], variant: 0, rot: 0 });
+    applyCommand(w, { type: 'remove', id: w.structures[0].id });
+    expect(terrainHeight(w)(steep[0] + 3, steep[1])).toBeCloseTo(heightAt(steep[0] + 3, steep[1], seed), 5);
+  });
+
+  it('refuses sites that would need more than the cut/fill limit', () => {
+    const w = createWorld(seed);
+    let refused = false;
+    for (let x = 60; x < 600 && !refused; x += 9)
+      for (let z = 60; z < 600 && !refused; z += 9) {
+        const d = heightAt(x - 4, z, seed) - heightAt(x + 4, z, seed);
+        if (Math.abs(d) > 2 * MAX_CUT_FILL)
+          refused = !applyCommand(w, { type: 'place', piece: 'room', aimX: x, aimZ: z, variant: 0, rot: 0 });
+      }
+    expect(refused).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { scatterChunk, type Scatter } from '../sim/terrain';
+import { scatterChunk, type HeightFn, type Scatter } from '../sim/terrain';
 import { hash2 } from '../sim/rng';
 import { injectGrow } from './grow';
 import type { TerraformUniform } from './terrain';
@@ -183,21 +183,24 @@ export class Vegetation {
     seed: number,
     terraform: TerraformUniform,
     blocked: (x: number, z: number) => boolean,
+    hf?: HeightFn,
+    /** 0..1 multiplier on how many props are scattered (quality preset). */
+    density = 1,
   ) {
     shared ??= buildGeometries();
     const g = shared;
     const rng = (a: number, b: number, i: number, salt: number) =>
       hash2(a * 7919 + i, b * 104729 + salt, seed);
     const keep = (l: Scatter[]) => l.filter((s) => !blocked(s.x, s.z));
-    const trees = keep(scatterChunk(cx, cz, seed, 1, 30, rng, 0.84));
+    const trees = keep(scatterChunk(cx, cz, seed, 1, Math.round(30 * density), rng, 0.84, hf));
     const pines = trees.filter((_, i) => i % 2 === 0);
     const broads = trees.filter((_, i) => i % 2 === 1);
-    const grass = keep(scatterChunk(cx, cz, seed, 2, 1000, rng, 0.8));
-    const flowers = keep(scatterChunk(cx, cz, seed, 4, 170, rng, 0.85));
-    const rocks = keep(scatterChunk(cx, cz, seed, 3, 8, rng, 0));
-    const boulders = keep(scatterChunk(cx, cz, seed, 5, 1, rng, 0));
-    const slabs = keep(scatterChunk(cx, cz, seed, 6, 6, rng, 0.9));
-    const pillars = keep(scatterChunk(cx, cz, seed, 7, 3, rng, 0.9));
+    const grass = keep(scatterChunk(cx, cz, seed, 2, Math.round(1000 * density), rng, 0.8, hf));
+    const flowers = keep(scatterChunk(cx, cz, seed, 4, Math.round(170 * density), rng, 0.85, hf));
+    const rocks = keep(scatterChunk(cx, cz, seed, 3, Math.round(8 * density), rng, 0, hf));
+    const boulders = keep(scatterChunk(cx, cz, seed, 5, Math.round(1 * density), rng, 0, hf));
+    const slabs = keep(scatterChunk(cx, cz, seed, 6, Math.round(6 * density), rng, 0.9, hf));
+    const pillars = keep(scatterChunk(cx, cz, seed, 7, Math.round(3 * density), rng, 0.9, hf));
 
     const treeTint = (s: Scatter) =>
       new THREE.Color()

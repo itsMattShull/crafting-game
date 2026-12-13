@@ -45,8 +45,9 @@ export function createPost(
   const size = renderer.getSize(new THREE.Vector2());
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
+  let gtao: GTAOPass | null = null;
   if (opts.ao) {
-    const gtao = new GTAOPass(scene, camera, size.x, size.y);
+    gtao = new GTAOPass(scene, camera, size.x, size.y);
     gtao.updateGtaoMaterial({
       radius: 1.4,
       distanceExponent: 1.6,
@@ -76,13 +77,28 @@ export function createPost(
   const grade = new ShaderPass(GradeShader);
   composer.addPass(grade);
   composer.addPass(new OutputPass()); // applies renderer tone mapping + sRGB
-  composer.addPass(new SMAAPass());
+  const smaa = new SMAAPass();
+  composer.addPass(smaa);
   return {
     composer,
     bloom,
     grade,
+    smaa,
+    gtao,
     resize(w: number, h: number) {
       composer.setSize(w, h);
+    },
+    /** Turn the heavy passes on/off and set AO sample count (quality presets). */
+    setEffects(fx: { aoSamples: number; bloom: boolean; smaa: boolean }) {
+      if (gtao) {
+        gtao.enabled = fx.aoSamples > 0;
+        if (fx.aoSamples > 0) {
+          gtao.updateGtaoMaterial({ samples: fx.aoSamples });
+          gtao.updatePdMaterial({ samples: fx.aoSamples });
+        }
+      }
+      bloom.enabled = fx.bloom;
+      smaa.enabled = fx.smaa;
     },
   };
 }
