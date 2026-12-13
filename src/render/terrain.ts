@@ -130,6 +130,11 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
           float c2 = texture2D(tDetail, vWPos.xz * 0.17 - vec2(uTime * 0.025, -uTime * 0.035)).r;
           float caus = pow(clamp(1.0 - abs(c1 + c2 - 1.0) * 2.4, 0.0, 1.0), 5.0);
           albedo += vec3(0.55, 0.75, 0.7) * caus * under * exp(-max(-dW, 0.0) * 0.5) * 0.45;
+          // depth shading: pale warm sand in the shallows, red light absorbed first, deep teal-blue in the middle
+          float dep = max(-dW, 0.0);
+          albedo *= mix(vec3(1.0), exp(-dep * vec3(0.5, 0.16, 0.1)), under);
+          albedo = mix(albedo, vec3(0.01, 0.1, 0.14), under * smoothstep(1.8, 9.0, dep) * 0.85);
+          albedo = mix(albedo, vec3(0.6, 0.55, 0.4), under * smoothstep(0.9, 0.0, dep) * 0.45);
           // shoreline foam: a lapping line plus a thinner trail, broken up by noise
           float lap = sin(uTime * 0.8 + big * 9.0) * 0.1 + 0.1;
           float fn = texture2D(tDetail, vWPos.xz * 0.9 + vec2(uTime * 0.05, 0.0)).r;
