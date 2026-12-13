@@ -79,6 +79,8 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       uHaze: { value: 0 },
       uNight: { value: 0 },
       uStars: { value: 1 },
+      uTime: { value: 0 },
+      uCloud: { value: 0.5 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -89,9 +91,20 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uZenith, uHorizon, uSunDir, uMoonDir, uSunColor;
-      uniform float uHaze, uNight, uStars;
+      uniform float uHaze, uNight, uStars, uTime, uCloud;
       varying vec3 vDir;
       float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+      float vh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vn(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(vh(i), vh(i + vec2(1, 0)), f.x), mix(vh(i + vec2(0, 1)), vh(i + vec2(1, 1)), f.x), f.y);
+      }
+      float fbm(vec2 p) {
+        float a = 0.5, s = 0.0;
+        for (int i = 0; i < 5; i++) { s += a * vn(p); p = p * 2.03 + 17.0; a *= 0.5; }
+        return s;
+      }
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
@@ -99,6 +112,23 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
         vec3 col = mix(uZenith, uHorizon, g);
         float s = max(dot(d, uSunDir), 0.0);
         col += uSunColor * (pow(s, 6.0) * 0.18 + pow(s, 64.0) * 0.45 + pow(s, 1800.0) * 14.0);
+        // cloud layer: a flat deck projected from above, thin and streaky when ruined, billowy when restored
+        if (d.y > 0.02) {
+          vec2 cp = d.xz / (d.y + 0.18) * 1.6 + vec2(uTime * 0.004, uTime * 0.0015);
+          float dens = fbm(cp * vec2(1.0, 1.0 + uHaze * 1.4));
+          float cov = mix(0.5, 0.62, uCloud);
+          float c = smoothstep(cov, cov + 0.22, dens);
+          c *= smoothstep(0.02, 0.28, d.y);
+          // light from the sun side: cheap self-shadow by sampling toward the sun
+          float dens2 = fbm(cp + uSunDir.xz * 0.12);
+          float lit = clamp(0.55 + (dens - dens2) * 4.0, 0.0, 1.0);
+          float sun = max(dot(d, uSunDir), 0.0);
+          vec3 cLit = uSunColor * (0.55 + lit * 0.9) + uHorizon * 0.35;
+          vec3 cDark = mix(uZenith, uHorizon, 0.5) * 0.7;
+          vec3 cc = mix(cDark, cLit, lit) + uSunColor * pow(sun, 8.0) * 0.5 * (1.0 - dens);
+          cc *= mix(1.0, 0.22, uNight);
+          col = mix(col, cc, c * mix(0.75, 0.55, uHaze * 0.5));
+        }
         // stars
         vec3 sp = d * 260.0;
         vec3 id = floor(sp);
@@ -197,6 +227,8 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       skyMat.uniforms.uHaze.value = 1 - e;
       skyMat.uniforms.uNight.value = nightF;
       skyMat.uniforms.uStars.value = lerp(RUINED.stars, GREEN.stars, e);
+      skyMat.uniforms.uTime.value = performance.now() / 1000;
+      skyMat.uniforms.uCloud.value = e;
 
       env.sunColor
         .copy(RUINED.sunColor)

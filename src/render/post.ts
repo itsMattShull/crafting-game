@@ -16,14 +16,32 @@ const GradeShader = {
     uVignette: { value: 0.35 },
     uTime: { value: 0 },
     uTint: { value: new THREE.Color(1, 1, 1) },
+    uSun: { value: new THREE.Vector2(0.5, 0.5) },
+    uRay: { value: 0 },
+    uRayColor: { value: new THREE.Color(1, 0.8, 0.55) },
   },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);} `,
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float uSat; uniform float uVignette; uniform float uTime; uniform vec3 uTint;
+    uniform sampler2D tDiffuse; uniform float uSat; uniform float uVignette; uniform float uTime; uniform vec3 uTint; uniform vec2 uSun; uniform float uRay; uniform vec3 uRayColor;
     varying vec2 vUv;
     float rnd(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
       vec4 c = texture2D(tDiffuse, vUv);
+      if (uRay > 0.001) {
+        // light shafts: march toward the sun and gather bright, unoccluded sky
+        vec2 dl = (uSun - vUv) / 20.0;
+        vec2 uv = vUv + dl * rnd(vUv * 91.0 + uTime);
+        float acc = 0.0, w = 1.0;
+        for (int i = 0; i < 20; i++) {
+          vec3 s = texture2D(tDiffuse, uv).rgb;
+          float sl = dot(s, vec3(0.2126, 0.7152, 0.0722));
+          acc += smoothstep(1.2, 4.0, sl) * w;
+          w *= 0.94;
+          uv += dl;
+        }
+        float fall = smoothstep(1.6, 0.0, distance(vUv, uSun));
+        c.rgb += uRayColor * acc * 0.04 * uRay * fall;
+      }
       float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
       c.rgb = mix(vec3(l), c.rgb, uSat);
       // split toning: cool shadows, warm highlights, scaled by uTint
