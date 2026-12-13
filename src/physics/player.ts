@@ -1,0 +1,98 @@
+import { RAPIER, type Physics } from './physics';
+
+const RADIUS = 0.35;
+const HALF = 0.55; // capsule half-height of the cylindrical part => 1.8m tall
+export const EYE_HEIGHT = 1.62;
+
+export interface PlayerInput {
+  moveX: number; // strafe right +
+  moveZ: number; // forward +
+  jump: boolean;
+  sprint: boolean;
+  yaw: number;
+}
+
+export class PlayerBody {
+  readonly pos = { x: 0, y: 0, z: 0 };
+  readonly prev = { x: 0, y: 0, z: 0 };
+  grounded = false;
+  private vy = 0;
+  private body: RAPIER.RigidBody;
+  private collider: RAPIER.Collider;
+  private ctrl: RAPIER.KinematicCharacterController;
+
+  constructor(
+    private phys: Physics,
+    x: number,
+    y: number,
+    z: number,
+  ) {
+    const w = phys.world;
+    this.body = w.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y, z));
+    this.collider = w.createCollider(RAPIER.ColliderDesc.capsule(HALF, RADIUS), this.body);
+    this.ctrl = w.createCharacterController(0.02);
+    this.ctrl.setUp({ x: 0, y: 1, z: 0 });
+    this.ctrl.enableAutostep(0.45, 0.15, true);
+    this.ctrl.enableSnapToGround(0.4);
+    this.ctrl.setMaxSlopeClimbAngle((55 * Math.PI) / 180);
+    this.ctrl.setMinSlopeSlideAngle((60 * Math.PI) / 180);
+    this.ctrl.setApplyImpulsesToDynamicBodies(false);
+    Object.assign(this.pos, { x, y, z });
+    Object.assign(this.prev, this.pos);
+  }
+
+  step(dt: number, input: PlayerInput) {
+    Object.assign(this.prev, this.pos);
+    const speed = input.sprint ? 8.5 : 4.8;
+    const s = Math.sin(input.yaw);
+    const c = Math.cos(input.yaw);
+    // forward vector for yaw (camera looks down -Z at yaw 0)
+    const fx = -s;
+    const fz = -c;
+    const rx = c;
+    const rz = -s;
+    let mx = fx * input.moveZ + rx * input.moveX;
+    let mz = fz * input.moveZ + rz * input.moveX;
+    const len = Math.hypot(mx, mz);
+    if (len > 1) {
+      mx /= len;
+      mz /= len;
+    }
+    if (this.grounded && input.jump) this.vy = 6.2;
+    this.vy -= 18 * dt;
+    if (this.grounded && this.vy < 0) this.vy = -2;
+    this.ctrl.computeColliderMovement(this.collider, {
+      x: mx * speed * dt,
+      y: this.vy * dt,
+      z: mz * speed * dt,
+    });
+    const d = this.ctrl.computedMovement();
+    this.grounded = this.ctrl.computedGrounded();
+    if (this.grounded && this.vy < 0) this.vy = 0;
+    const t = this.body.translation();
+    this.body.setNextKinematicTranslation({ x: t.x + d.x, y: t.y + d.y, z: t.z + d.z });
+    this.phys.step();
+    const n = this.body.translation();
+    // footprint: capsule centre -> feet
+    this.pos.x = n.x;
+    this.pos.y = n.y;
+    this.pos.z = n.z;
+  }
+
+  /** Eye position, interpolated between fixed steps. */
+  eye(alpha: number): [number, number, number] {
+    const k = (a: number, b: number) => a + (b - a) * alpha;
+    return [
+      k(this.prev.x, this.pos.x),
+      k(this.prev.y, this.pos.y) - (HALF + RADIUS) + EYE_HEIGHT,
+      k(this.prev.z, this.pos.z),
+    ];
+  }
+
+  teleport(x: number, y: number, z: number) {
+    this.body.setTranslation({ x, y, z }, true);
+    Object.assign(this.pos, { x, y, z });
+    Object.assign(this.prev, this.pos);
+    this.vy = 0;
+  }
+}

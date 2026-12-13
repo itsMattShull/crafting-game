@@ -1,0 +1,25 @@
+# Deploys a Cloudflare Pages preview for each PR (and production from the default branch).
+# Needs repo secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; skipped cleanly if they are absent.
+name: Deploy
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, deployments: write, pull-requests: write }
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build
+        if: env.CF_TOKEN != ''
+      - uses: cloudflare/wrangler-action@v3
+        if: env.CF_TOKEN != ''
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=crafting-game --branch=${{ github.head_ref || github.ref_name }}

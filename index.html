@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Regrowth</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="hud">
+      <div id="title">REGROWTH <span>phase 0 spike</span></div>
+      <div id="stats"></div>
+      <div id="panel">
+        <label for="terraform">World restoration <b id="tval">0%</b></label>
+        <input id="terraform" type="range" min="0" max="100" value="0" />
+        <small>Drag to preview the world healing</small>
+      </div>
+      <div id="crosshair"></div>
+      <div id="start">
+        <div>
+          <h1>Regrowth</h1>
+          <p>Click to play</p>
+          <p class="keys">WASD move · Shift sprint · Space jump · Esc release mouse</p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
