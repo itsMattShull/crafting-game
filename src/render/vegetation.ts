@@ -5,6 +5,7 @@ import { hash2 } from '../sim/rng';
 import { injectGrow } from './grow';
 import type { TerraformUniform } from './terrain';
 import { buildRocks } from './rocks';
+import { hasVegKit, vegMaterial, vegVariants, type VegKind } from './vegkit';
 
 function colorize(g: THREE.BufferGeometry, hex: number, jitter = 0.08): THREE.BufferGeometry {
   const c = new THREE.Color(hex);
@@ -177,6 +178,7 @@ export class Vegetation {
   private meshes: THREE.InstancedMesh[] = [];
   /** Rocks share the kit's geometry, so only the instance buffers are released. */
   private rockMeshes: THREE.InstancedMesh[] = [];
+  private terraform: TerraformUniform | null = null;
 
   constructor(
     cx: number,
@@ -188,6 +190,7 @@ export class Vegetation {
     /** 0..1 multiplier on how many props are scattered (quality preset). */
     density = 1,
   ) {
+    this.terraform = terraform;
     shared ??= buildGeometries();
     const g = shared;
     const rng = (a: number, b: number, i: number, salt: number) =>
@@ -216,9 +219,23 @@ export class Vegetation {
     const leafy = material('veg-grass', terraform, { double: true, rough: 0.8 });
 
     // mode is encoded in the sign/size of aThr (see grow.ts)
-    this.add(g.pine, live, pines, 1.15, true, +1, treeTint);
-    this.add(g.broad, live, broads, 1.2, true, +1, treeTint);
-    this.add(g.dead, dry, trees, 1.0, true, -1);
+    if (hasVegKit()) {
+      // Kit plants. Each live tree grows as a sapling at its threshold, then the mature tree takes over (aSwap).
+      const matureAt = (s: Scatter) => Math.min(1, s.threshold + 0.25);
+      this.addKit('sapling_broad', broads, 1.0, +1, (s) => matureAt(s) * 0.85);
+      this.addKit('sapling_pine', pines, 1.0, +1, (s) => matureAt(s) * 0.85);
+      this.addKit('broad', broads, 1.1, +1, undefined, matureAt);
+      this.addKit('pine', pines, 1.1, +1, undefined, matureAt);
+      this.addKit('dead', trees, 1.0, -1);
+      const shrubs = keep(scatterChunk(cx, cz, seed, 8, Math.round(45 * density), rng, 0.8, hf));
+      this.addKit('shrub', shrubs, 1.0, +1);
+      const logs = keep(scatterChunk(cx, cz, seed, 9, Math.round(2 * density), rng, 0.9, hf));
+      this.addKit('log', logs, 1.0, 0);
+    } else {
+      this.add(g.pine, live, pines, 1.15, true, +1, treeTint);
+      this.add(g.broad, live, broads, 1.2, true, +1, treeTint);
+      this.add(g.dead, dry, trees, 1.0, true, -1);
+    }
     this.add(g.grass, leafy, grass, 1.0, false, +1, grassTint);
     this.add(g.flower, leafy, flowers, 1.0, false, +1, flowerTint, 0.55);
     for (const r of buildRocks(cx, cz, seed, density, blocked, hf, rng)) {
@@ -238,10 +255,12 @@ export class Vegetation {
     tint?: (s: Scatter) => THREE.Color,
     threshold = -1,
     tilt = 0,
+    opts: { swap?: (s: Scatter) => number; leaf?: boolean; thr?: (s: Scatter) => number } = {},
   ) {
     if (!items.length) return;
     const g = geo.clone();
     const thr = new Float32Array(items.length);
+    const swp = new Float32Array(items.length);
     const mesh = new THREE.InstancedMesh(g, mat, items.length);
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
@@ -257,16 +276,57 @@ export class Vegetation {
       m.compose(pos, q, sc);
       mesh.setMatrixAt(i, m);
       if (tint) mesh.setColorAt(i, tint(s));
-      const t = threshold >= 0 ? threshold : s.threshold;
+      const t = threshold >= 0 ? threshold : (opts.thr?.(s) ?? s.threshold);
+      swp[i] = opts.swap ? opts.swap(s) : 0;
       thr[i] = mode === 0 ? 2 : mode < 0 ? -(t + 0.001) : t;
     });
     g.setAttribute('aThr', new THREE.InstancedBufferAttribute(thr, 1));
+    g.setAttribute('aSwap', new THREE.InstancedBufferAttribute(swp, 1));
+    if (opts.leaf) mesh.userData.noAO = true;
     mesh.castShadow = cast;
     mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
     mesh.instanceMatrix.needsUpdate = true;
     this.meshes.push(mesh);
     this.group.add(mesh);
+  }
+
+  /** Place instances of a kit plant: items are spread over the kit's variants, one InstancedMesh per variant part. */
+  private addKit(
+    kind: VegKind,
+    items: Scatter[],
+    sizeMul: number,
+    mode: -1 | 0 | 1,
+    swap?: (s: Scatter) => number,
+    thr?: (s: Scatter) => number,
+  ) {
+    const variants = vegVariants(kind);
+    if (!variants.length || !this.terraform) return;
+    const groups = variants.map(() => [] as Scatter[]);
+    for (const s of items) groups[Math.floor(s.rot * 997) % variants.length].push(s);
+    variants.forEach((v, vi) => {
+      for (const part of v.parts) {
+        const tint = part.leaf
+          ? (s: Scatter) => new THREE.Color().setScalar(0.82 + 0.36 * ((s.threshold * 7.31 + s.scale) % 1))
+          : undefined;
+        this.add(
+          part.geometry,
+          vegMaterial(part.leaf, this.terraform!),
+          groups[vi],
+          sizeMul,
+          true,
+          mode,
+          tint,
+          -1,
+          0,
+          {
+            swap,
+            leaf: part.leaf,
+            thr,
+          },
+        );
+      }
+    });
   }
 
   dispose() {

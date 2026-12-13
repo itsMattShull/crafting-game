@@ -70,6 +70,18 @@ export function createPost(
     // same grow-in scaling as the visible plants, so unsprouted ones cast no ghost occlusion
     gtao.normalMaterial.onBeforeCompile = (shader) => injectGrow(shader, terraform);
     gtao.normalMaterial.customProgramCacheKey = () => 'gtao-veg';
+    // alpha-cut leaf cards would render as solid quads in the override normal pass: keep them out of AO
+    const g = gtao as unknown as { _overrideVisibility(): void; _visibilityCache: THREE.Object3D[] };
+    const base = g._overrideVisibility.bind(gtao);
+    g._overrideVisibility = () => {
+      base();
+      scene.traverse((o) => {
+        if (o.userData.noAO && o.visible) {
+          o.visible = false;
+          g._visibilityCache.push(o);
+        }
+      });
+    };
     composer.addPass(gtao);
   }
   const bloom = new UnrealBloomPass(size, 0.3, 0.7, 1.05);

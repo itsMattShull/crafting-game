@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadRockKit } from './render/rocks';
+import { loadVegKit } from './render/vegkit';
 import { Physics } from './physics/physics';
 import { PlayerBody, type PlayerInput } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
@@ -43,6 +44,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 1500);
 const env = createEnvironment(scene, renderer);
 await loadRockKit();
+await loadVegKit();
 const terrain = new TerrainRenderer(world.seed, 3);
 scene.add(terrain.group);
 const post = createPost(renderer, scene, camera, terrain.terraform, { ao: params.get('ao') !== '0' });

@@ -20,6 +20,7 @@ export function injectGrow(
       `#include <common>
       #ifdef USE_INSTANCING
       attribute float aThr;
+      attribute float aSwap;
       #endif
       uniform float uTerraform;
       uniform float uWaterY;`,
@@ -32,6 +33,8 @@ export function injectGrow(
         float th = abs(aThr) * 0.85;
         float up = smoothstep(th, th + 0.15, uTerraform);
         float gv = aThr > 1.5 ? 1.0 : (aThr < 0.0 ? 1.0 - up : up);
+        // sapling stages: aSwap > 0 fades the instance out once terraform passes it (the mature tree takes over)
+        if (aSwap > 0.0) gv *= 1.0 - smoothstep(aSwap, aSwap + 0.1, uTerraform);
         // plants and props below the water surface disappear (the lake rises with restoration)
         gv *= step(uWaterY + 0.15, instanceMatrix[3][1]);
         transformed *= gv;
