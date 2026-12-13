@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { CHUNK_SIZE, buildChunkMesh, chunkOrigin } from '../sim/terrain';
+import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, type HeightFn } from '../sim/terrain';
 import { worldBoxes, type Structure } from '../sim/build';
 
 export { RAPIER };
@@ -10,10 +10,14 @@ export class Physics {
   private colliders = new Map<string, RAPIER.Collider>();
   private structureColliders = new Map<number, RAPIER.Collider[]>();
 
+  /** Terrain height including levelled building pads; set by the game when structures change. */
+  field: HeightFn;
+
   private constructor(
     private seed: number,
     private radius = 1,
   ) {
+    this.field = (x, z) => heightAt(x, z, seed);
     this.world = new RAPIER.World({ x: 0, y: 0, z: 0 });
   }
 
@@ -43,12 +47,29 @@ export class Physics {
     missing.sort((a, b) => a[0] - b[0]);
     for (let i = 0; i < Math.min(budget, missing.length); i++) {
       const [, cx, cz] = missing[i];
-      const data = buildChunkMesh(cx, cz, this.seed);
-      const [ox, oz] = chunkOrigin(cx, cz);
-      const desc = RAPIER.ColliderDesc.trimesh(data.positions, data.indices).setTranslation(ox, 0, oz);
-      this.colliders.set(this.key(cx, cz), this.world.createCollider(desc));
+      this.buildCollider(cx, cz);
     }
     return missing.length <= budget;
+  }
+
+  private buildCollider(cx: number, cz: number) {
+    const data = buildChunkMesh(cx, cz, this.seed, undefined, this.field);
+    const [ox, oz] = chunkOrigin(cx, cz);
+    const desc = RAPIER.ColliderDesc.trimesh(data.positions, data.indices).setTranslation(ox, 0, oz);
+    this.colliders.set(this.key(cx, cz), this.world.createCollider(desc));
+  }
+
+  /** Rebuild loaded terrain colliders overlapping the rectangle (building pads changed the ground). */
+  reshapeRect(x0: number, z0: number, x1: number, z1: number) {
+    for (const [k, c] of [...this.colliders]) {
+      const [cx, cz] = k.split(',').map(Number);
+      const ox = cx * CHUNK_SIZE;
+      const oz = cz * CHUNK_SIZE;
+      if (x1 > ox && x0 < ox + CHUNK_SIZE && z1 > oz && z0 < oz + CHUNK_SIZE) {
+        this.world.removeCollider(c, false);
+        this.buildCollider(cx, cz);
+      }
+    }
   }
 
   /** Diffs the structure list against the colliders that exist (add new, remove deleted). */

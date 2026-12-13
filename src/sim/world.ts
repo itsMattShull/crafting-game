@@ -60,6 +60,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
 export function addStarterBase(state: WorldState, cx: number, cz: number): void {
   applyCommand(state, { type: 'place', piece: 'dome', aimX: cx, aimZ: cz, variant: 0, rot: 0 });
   const hub = state.structures[state.structures.length - 1];
+  if (!hub) return; // site too steep to build on
   const at = (piece: PieceType, x: number, z: number, variant: number) =>
     applyCommand(state, { type: 'place', piece, aimX: x, aimZ: z, variant, rot: 0 });
   at('corridor', hub.x - 3.2, hub.z, 0);

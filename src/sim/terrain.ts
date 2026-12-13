@@ -18,10 +18,50 @@ export function heightAt(x: number, z: number, seed: number): number {
   return 1.2 + (raw - 1.2) * smoothstep(18, 70, r);
 }
 
-export function normalAt(x: number, z: number, seed: number, out: [number, number, number] = [0, 1, 0]) {
+/**
+ * A levelled building pad: terrain inside the (x0..x1, z0..z1) rectangle is pulled to height `y`, and
+ * blends back to the natural ground over `fall` metres. This is how habitats sit flat on slopes.
+ */
+export interface Pad {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  y: number;
+  fall: number;
+}
+
+export type HeightFn = (x: number, z: number) => number;
+
+/** Natural terrain with building pads applied. Pads are applied in order; far-away pads are skipped cheaply. */
+export function makeHeightFn(seed: number, pads: readonly Pad[]): HeightFn {
+  if (pads.length === 0) return (x, z) => heightAt(x, z, seed);
+  return (x, z) => {
+    let h = heightAt(x, z, seed);
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (x < p.x0 - p.fall || x > p.x1 + p.fall || z < p.z0 - p.fall || z > p.z1 + p.fall) continue;
+      const dx = Math.max(p.x0 - x, 0, x - p.x1);
+      const dz = Math.max(p.z0 - z, 0, z - p.z1);
+      const d = Math.hypot(dx, dz);
+      if (d >= p.fall) continue;
+      const w = 1 - smoothstep(0, p.fall, d);
+      h += (p.y - h) * w;
+    }
+    return h;
+  };
+}
+
+export function normalAt(
+  x: number,
+  z: number,
+  seed: number,
+  out: [number, number, number] = [0, 1, 0],
+  hf: HeightFn = (px, pz) => heightAt(px, pz, seed),
+) {
   const e = 0.5;
-  const dx = heightAt(x + e, z, seed) - heightAt(x - e, z, seed);
-  const dz = heightAt(x, z + e, seed) - heightAt(x, z - e, seed);
+  const dx = hf(x + e, z) - hf(x - e, z);
+  const dz = hf(x, z + e) - hf(x, z - e);
   const inv = 1 / Math.hypot(dx, 2 * e, dz);
   out[0] = -dx * inv;
   out[1] = 2 * e * inv;
@@ -40,7 +80,13 @@ export function chunkOrigin(cx: number, cz: number): [number, number] {
   return [cx * CHUNK_SIZE, cz * CHUNK_SIZE];
 }
 
-export function buildChunkMesh(cx: number, cz: number, seed: number, res = CHUNK_RES): ChunkMeshData {
+export function buildChunkMesh(
+  cx: number,
+  cz: number,
+  seed: number,
+  res = CHUNK_RES,
+  hf: HeightFn = (x, z) => heightAt(x, z, seed),
+): ChunkMeshData {
   const n = res + 1;
   const positions = new Float32Array(n * n * 3);
   const normals = new Float32Array(n * n * 3);
@@ -53,9 +99,9 @@ export function buildChunkMesh(cx: number, cz: number, seed: number, res = CHUNK
       const lx = i * step;
       const lz = j * step;
       positions[k] = lx;
-      positions[k + 1] = heightAt(ox + lx, oz + lz, seed);
+      positions[k + 1] = hf(ox + lx, oz + lz);
       positions[k + 2] = lz;
-      normalAt(ox + lx, oz + lz, seed, nrm);
+      normalAt(ox + lx, oz + lz, seed, nrm, hf);
       normals[k] = nrm[0];
       normals[k + 1] = nrm[1];
       normals[k + 2] = nrm[2];
@@ -99,6 +145,7 @@ export function scatterChunk(
   count: number,
   rng: (cx: number, cz: number, i: number, salt: number) => number,
   maxSlope = 0.75,
+  hf: HeightFn = (x, z) => heightAt(x, z, seed),
 ): Scatter[] {
   const out: Scatter[] = [];
   const [ox, oz] = chunkOrigin(cx, cz);
@@ -106,12 +153,12 @@ export function scatterChunk(
     const x = ox + rng(cx, cz, i, kind * 10 + 1) * CHUNK_SIZE;
     const z = oz + rng(cx, cz, i, kind * 10 + 2) * CHUNK_SIZE;
     if (Math.hypot(x, z) < 9) continue; // keep the landing pad clear
-    const n = normalAt(x, z, seed);
+    const n = normalAt(x, z, seed, undefined, hf);
     if (n[1] < maxSlope) continue;
     out.push({
       x,
       z,
-      y: heightAt(x, z, seed),
+      y: hf(x, z),
       threshold: rng(cx, cz, i, kind * 10 + 3),
       scale: 0.7 + rng(cx, cz, i, kind * 10 + 4) * 0.8,
       rot: rng(cx, cz, i, kind * 10 + 5) * Math.PI * 2,

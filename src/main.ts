@@ -4,6 +4,8 @@ import { PlayerBody, type PlayerInput } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
 import { createEnvironment } from './render/environment';
 import { createPost } from './render/post';
+import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from './render/quality';
+import { Benchmark, Profiler } from './render/perf';
 import { TerrainRenderer } from './render/terrain';
 import { createWater } from './render/water';
 import {
@@ -14,6 +16,8 @@ import {
   footprint,
   nearStructure,
   structureAt,
+  padOf,
+  terrainHeight,
   type PieceType,
   type Placement,
 } from './sim/build';
@@ -28,10 +32,10 @@ const freezeTime = params.get('freeze') === '1';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.info.autoReset = false;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 
 const scene = new THREE.Scene();
@@ -47,12 +51,44 @@ water.material.uniforms.uZenith.value = env.zenith;
 water.material.uniforms.uSunColor.value = env.sunColor;
 water.material.uniforms.uFogColor.value = env.fog.color;
 
+// ---- quality presets ----------------------------------------------------------------------------
+let quality: QualityName = initialQuality(params.get('quality'));
+let activeLamps: number = QUALITY[quality].lamps;
+function applyQuality(name: QualityName) {
+  quality = name;
+  saveQuality(name);
+  const q = QUALITY[name];
+  const pr = Math.min(devicePixelRatio * q.resolutionScale, q.maxPixelRatio);
+  renderer.setPixelRatio(pr);
+  post.composer.setPixelRatio(pr);
+  renderer.setSize(innerWidth, innerHeight);
+  post.resize(innerWidth, innerHeight);
+  env.setShadowMap(q.shadowMap);
+  env.setReflections(q.reflectionSize, q.reflectionIntervalMs);
+  post.setEffects({ aoSamples: params.get('ao') === '0' ? 0 : q.aoSamples, bloom: q.bloom, smaa: q.smaa });
+  terrain.radius = q.terrainRadius;
+  terrain.vegRadius = q.vegRadius;
+  terrain.vegDensity = q.vegDensity;
+  terrain.resetVegetation();
+  activeLamps = q.lamps;
+  qualitySelect.value = name;
+}
+const qualitySelect = document.getElementById('quality') as HTMLSelectElement;
+qualitySelect.innerHTML = QUALITY_ORDER.map((n) => `<option value="${n}">${QUALITY[n].label}</option>`).join(
+  '',
+);
+qualitySelect.addEventListener('change', () => {
+  applyQuality(qualitySelect.value as QualityName);
+  qualitySelect.blur();
+});
+applyQuality(quality);
+
 terrain.blocked = (x, z) => nearStructure(world.structures, x, z, 2.5);
 const buildings = new BuildingRenderer();
 scene.add(buildings.group);
 
 // A small pool of real lights placed at the nearest structures (fixed count => no shader recompiles).
-const lamps = Array.from({ length: 4 }, () => {
+const lamps = Array.from({ length: QUALITY.high.lamps }, () => {
   const l = new THREE.PointLight(0xffd2a0, 0, 16, 2);
   scene.add(l);
   return l;
@@ -60,14 +96,20 @@ const lamps = Array.from({ length: 4 }, () => {
 
 const physics = await Physics.create(world.seed);
 const spawnZ = 6;
-addStarterBase(world, 0, -14);
+// ?base=x,z moves the starter base (used to test building on slopes)
+const baseAt = params.get('base')?.split(',').map(Number) ?? [0, -14];
+addStarterBase(world, baseAt[0], baseAt[1]);
 
 let builtKey = '';
 let footprints = new Map<number, (typeof world.structures)[number]>();
 const invalidate = (st: (typeof world.structures)[number]) => {
   const f = footprint(st);
   terrain.invalidateRect(f.x0 - 3, f.z0 - 3, f.x1 + 3, f.z1 + 3);
+  // the ground under and around the piece is levelled (or restored), so reshape terrain and colliders there
+  const p = padOf(st, world.seed);
+  dirty.push([p.x0 - p.fall, p.z0 - p.fall, p.x1 + p.fall, p.z1 + p.fall]);
 };
+const dirty: [number, number, number, number][] = [];
 function syncStructures() {
   const key = `${world.nextId}:${world.structures.length}`;
   if (key === builtKey) return;
@@ -77,6 +119,13 @@ function syncStructures() {
   for (const [id, st] of footprints) if (!now.has(id)) invalidate(st);
   for (const [id, st] of now) if (!footprints.has(id)) invalidate(st);
   footprints = now;
+  const field = terrainHeight(world);
+  terrain.field = field;
+  physics.field = field;
+  for (const r of dirty.splice(0)) {
+    terrain.reshapeRect(...r);
+    physics.reshapeRect(...r);
+  }
   buildings.sync(world.structures);
   physics.syncStructures(world.structures);
 }
@@ -188,7 +237,7 @@ timeSlider.addEventListener('input', () =>
 );
 
 addEventListener('resize', () => {
-  renderer.setSize(innerWidth, innerHeight);
+  applyQuality(quality);
   post.resize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -209,9 +258,43 @@ if (params.get('hud') === '0') document.getElementById('hud')!.style.display = '
 const stepper = new FixedStepper(SIM_DT);
 let shown = world.terraform;
 let last = performance.now();
-let fpsAcc = 0;
-let fpsFrames = 0;
 const stats = document.getElementById('stats')!;
+const benchEl = document.getElementById('bench')!;
+const profiler = new Profiler(renderer, stats, document.getElementById('fps')!);
+profiler.instrument(post.composer);
+if (params.get('perf') === '2') profiler.mode = 2;
+const bench = new Benchmark(
+  profiler,
+  applyQuality,
+  () => quality,
+  () =>
+    `${profiler.gpuName} · ${innerWidth}x${innerHeight} @${devicePixelRatio}x · ${world.structures.length} pieces`,
+);
+let benchText = '';
+bench.onDone = (text) => {
+  benchText = text;
+  console.log(text);
+  benchEl.style.display = 'block';
+  benchEl.textContent = `${text}\n\nPress Esc, then click this box to copy it. Paste it to Claude.`;
+};
+benchEl.addEventListener('click', () => {
+  void navigator.clipboard?.writeText(benchText);
+  benchEl.style.display = 'none';
+});
+addEventListener('keydown', (e) => {
+  if (e.code === 'F3') {
+    e.preventDefault();
+    profiler.mode = profiler.mode === 1 ? 2 : 1;
+  }
+  if (e.code === 'F4') {
+    e.preventDefault();
+    benchEl.style.display = 'none';
+    bench.start(performance.now());
+  }
+  if (e.code === 'KeyQ' && !buildMode) applyQuality(QUALITY_ORDER[(QUALITY_ORDER.indexOf(quality) + 1) % 3]);
+});
+if (params.get('bench') === '1') setTimeout(() => bench.start(performance.now()), 2500);
+let statsAcc = 0;
 const hourText = (h: number) =>
   `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
 const lampSort: { d: number; i: number }[] = [];
@@ -250,7 +333,8 @@ function frame(now: number) {
   );
   lampSort.sort((a, b) => a.d - b.d);
   lamps.forEach((l, k) => {
-    const s = lampSort[k] && world.structures[lampSort[k].i];
+    const s = k < activeLamps && lampSort[k] && world.structures[lampSort[k].i];
+    l.visible = k < activeLamps;
     if (s) {
       l.position.set(s.x, s.y + PIECES[s.type].h - 0.5, s.z);
       l.intensity = 1.2 + env.night * 5;
@@ -275,17 +359,37 @@ function frame(now: number) {
   hval.textContent = hourText(world.time);
   if (document.activeElement !== timeSlider) timeSlider.value = String(world.time);
 
+  renderer.info.reset(); // autoReset is off so draw/triangle counts cover every pass, not just the last
+  const r0 = performance.now();
   post.composer.render();
+  profiler.cpuRenderMs += (performance.now() - r0 - profiler.cpuRenderMs) * 0.1;
+  profiler.tick(now);
+  const benchStatus = bench.tick(now);
 
-  fpsAcc += dt;
-  fpsFrames++;
-  if (fpsAcc >= 0.5) {
-    const i = renderer.info;
-    stats.textContent = `${Math.round(fpsFrames / fpsAcc)} fps\n${i.render.calls} draws · ${(i.render.triangles / 1000).toFixed(0)}k tris\n${terrain.loadedChunks} chunks · ${world.structures.length} pieces`;
-    fpsAcc = 0;
-    fpsFrames = 0;
+  statsAcc += dt;
+  if (statsAcc >= 0.25) {
+    statsAcc = 0;
+    profiler.render(
+      `${QUALITY[quality].label} quality · ${terrain.loadedChunks} chunks · ${world.structures.length} pieces` +
+        (benchStatus ? `\n${benchStatus}` : '') +
+        (profiler.mode === 1 ? '\nF3 details · F4 benchmark · Q quality' : ''),
+    );
   }
 }
 requestAnimationFrame(frame);
 
-(window as unknown as { __game: unknown }).__game = { world, player, camera, renderer, structureAt };
+(window as unknown as { __game: unknown }).__game = {
+  world,
+  player,
+  camera,
+  renderer,
+  structureAt,
+  post,
+  env,
+  terrain,
+  profiler,
+  setLook: (y: number, p: number) => {
+    yaw = y;
+    pitch = p;
+  },
+};

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CHUNK_SIZE, buildChunkMesh, chunkOrigin } from '../sim/terrain';
+import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, type HeightFn } from '../sim/terrain';
 import { makeDetailTexture } from './textures';
 import { Vegetation } from './vegetation';
 
@@ -102,13 +102,49 @@ export class TerrainRenderer {
 
   constructor(
     private seed: number,
-    private radius = 3,
+    public radius = 3,
   ) {
     this.material = makeTerrainMaterial(this.terraform);
+    this.field = (x, z) => heightAt(x, z, seed);
+  }
+
+  private fill(g: THREE.BufferGeometry, cx: number, cz: number) {
+    const data = buildChunkMesh(cx, cz, this.seed, undefined, this.field);
+    g.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+    g.setIndex(new THREE.BufferAttribute(data.indices, 1));
+  }
+
+  /** Re-level loaded chunks overlapping the rectangle after the building pads changed. */
+  reshapeRect(x0: number, z0: number, x1: number, z1: number) {
+    for (const [k, c] of this.chunks) {
+      const [cx, cz] = k.split(',').map(Number);
+      const ox = cx * CHUNK_SIZE;
+      const oz = cz * CHUNK_SIZE;
+      if (x1 > ox && x0 < ox + CHUNK_SIZE && z1 > oz && z0 < oz + CHUNK_SIZE) {
+        c.mesh.geometry.dispose();
+        c.mesh.geometry = new THREE.BufferGeometry();
+        this.fill(c.mesh.geometry, cx, cz);
+        c.mesh.geometry.boundingSphere = new THREE.Sphere(
+          new THREE.Vector3(CHUNK_SIZE / 2, 0, CHUNK_SIZE / 2),
+          CHUNK_SIZE * 1.2,
+        );
+        this.dropVeg(c);
+      }
+    }
+  }
+
+  /** Drop all props so they regenerate (after a quality change). */
+  resetVegetation() {
+    for (const c of this.chunks.values()) this.dropVeg(c);
   }
 
   private key = (cx: number, cz: number) => `${cx},${cz}`;
-  private vegRadius = 2;
+  vegRadius = 2;
+  /** Terrain height including levelled building pads; set by the game when structures change. */
+  field: HeightFn;
+  /** Prop density 0..1 (quality preset). Applies to chunks built after it changes. */
+  vegDensity = 1;
   /** Set by the game: true where props must not spawn (inside or next to buildings). */
   blocked: (x: number, z: number) => boolean = () => false;
 
@@ -130,11 +166,8 @@ export class TerrainRenderer {
   }
 
   private load(cx: number, cz: number) {
-    const data = buildChunkMesh(cx, cz, this.seed);
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
-    g.setIndex(new THREE.BufferAttribute(data.indices, 1));
+    this.fill(g, cx, cz);
     g.boundingSphere = new THREE.Sphere(
       new THREE.Vector3(CHUNK_SIZE / 2, 0, CHUNK_SIZE / 2),
       CHUNK_SIZE * 1.2,
@@ -172,7 +205,7 @@ export class TerrainRenderer {
       if (c.veg || vegBudget <= 0) continue;
       const [cx, cz] = k.split(',').map(Number);
       if (Math.abs(cx - pcx) <= this.vegRadius && Math.abs(cz - pcz) <= this.vegRadius) {
-        c.veg = new Vegetation(cx, cz, this.seed, this.terraform, this.blocked);
+        c.veg = new Vegetation(cx, cz, this.seed, this.terraform, this.blocked, this.field, this.vegDensity);
         this.group.add(c.veg.group);
         vegBudget--;
       }
