@@ -1,0 +1,94 @@
+/**
+ * Authoritative game state. Plain, JSON-serializable data only; no renderer, DOM or physics types.
+ * All mutations go through commands so a server can later validate and replicate them.
+ */
+import { findPlacement, type PieceType, type Structure } from './build';
+
+export const SIM_DT = 1 / 60;
+
+export interface WorldState {
+  version: 1;
+  seed: number;
+  tick: number;
+  /** 0 = ruined and harsh, 1 = fully restored. Placeholder for the real 4-meter Vitality Index. */
+  terraform: number;
+  structures: Structure[];
+  nextId: number;
+  /** Hour of day, 0..24. */
+  time: number;
+}
+
+/** Real seconds for a full day/night cycle. */
+export const DAY_SECONDS = 1200;
+
+export type Command =
+  | { type: 'setTerraform'; value: number }
+  /** Placement is re-derived and validated from the aim point, so a server can run the same command. */
+  | { type: 'place'; piece: PieceType; aimX: number; aimZ: number; variant: number; rot: number }
+  | { type: 'remove'; id: number }
+  | { type: 'setTime'; hour: number };
+
+export function createWorld(seed = 1337): WorldState {
+  return { version: 1, seed, tick: 0, terraform: 0, structures: [], nextId: 1, time: 10.5 };
+}
+
+/** Returns false if the command was rejected. */
+export function applyCommand(state: WorldState, cmd: Command): boolean {
+  switch (cmd.type) {
+    case 'setTerraform':
+      state.terraform = Math.min(1, Math.max(0, cmd.value));
+      return true;
+    case 'place': {
+      const p = findPlacement(state, cmd.piece, cmd.aimX, cmd.aimZ, cmd.variant, cmd.rot);
+      if (!p.valid) return false;
+      state.structures.push({ id: state.nextId++, type: p.type, x: p.x, y: p.y, z: p.z, rot: p.rot });
+      return true;
+    }
+    case 'setTime':
+      state.time = ((cmd.hour % 24) + 24) % 24;
+      return true;
+    case 'remove': {
+      const i = state.structures.findIndex((s) => s.id === cmd.id);
+      if (i < 0) return false;
+      state.structures.splice(i, 1);
+      return true;
+    }
+  }
+}
+
+/** A pre-joined starter habitat, built with the same placement rules the player uses. */
+export function addStarterBase(state: WorldState, cx: number, cz: number): void {
+  applyCommand(state, { type: 'place', piece: 'dome', aimX: cx, aimZ: cz, variant: 0, rot: 0 });
+  const hub = state.structures[state.structures.length - 1];
+  const at = (piece: PieceType, x: number, z: number, variant: number) =>
+    applyCommand(state, { type: 'place', piece, aimX: x, aimZ: z, variant, rot: 0 });
+  at('corridor', hub.x - 3.2, hub.z, 0);
+  const cor = state.structures[state.structures.length - 1];
+  at('room', cor.x - 2, cor.z, 0);
+  at('airlock', hub.x + 3.2, hub.z, 0);
+  at('greenhouse', hub.x, hub.z - 3.2, 3);
+}
+
+export function stepWorld(state: WorldState, advanceTime = true): void {
+  state.tick++;
+  if (advanceTime) state.time = (state.time + (SIM_DT * 24) / DAY_SECONDS) % 24;
+}
+
+/** Fixed-timestep accumulator. Returns the render interpolation alpha. */
+export class FixedStepper {
+  private acc = 0;
+  constructor(
+    private readonly dt: number,
+    private readonly maxSteps = 5,
+  ) {}
+  advance(frameSeconds: number, step: (dt: number) => void): number {
+    this.acc += Math.min(frameSeconds, 0.25);
+    let n = 0;
+    while (this.acc >= this.dt && n++ < this.maxSteps) {
+      step(this.dt);
+      this.acc -= this.dt;
+    }
+    if (n >= this.maxSteps) this.acc = 0;
+    return this.acc / this.dt;
+  }
+}

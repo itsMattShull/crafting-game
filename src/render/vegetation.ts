@@ -1,0 +1,278 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { scatterChunk, type Scatter } from '../sim/terrain';
+import { hash2 } from '../sim/rng';
+import { injectGrow } from './grow';
+import type { TerraformUniform } from './terrain';
+
+function colorize(g: THREE.BufferGeometry, hex: number, jitter = 0.08): THREE.BufferGeometry {
+  const c = new THREE.Color(hex);
+  const src = g.index ? g.toNonIndexed() : g;
+  const n = src.attributes.position.count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const y = src.attributes.position.getY(i);
+    const k = 1 + jitter * Math.sin(y * 3 + i * 0.7);
+    arr[i * 3] = c.r * k;
+    arr[i * 3 + 1] = c.g * k;
+    arr[i * 3 + 2] = c.b * k;
+  }
+  src.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return src;
+}
+
+function stripUv<T extends THREE.BufferGeometry>(g: T): T {
+  g.deleteAttribute('uv');
+  return g;
+}
+
+/** Jittered, faceted blob used for canopies and boulders. */
+function blob(r: number, detail: number, seed: number, hex: number, squash = 1) {
+  const g = new THREE.IcosahedronGeometry(r, detail);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const k =
+      0.78 + hash2(Math.round(p.getX(i) * 31), Math.round(p.getY(i) * 29 + p.getZ(i) * 17), seed) * 0.44;
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * squash, p.getZ(i) * k);
+  }
+  g.computeVertexNormals();
+  return colorize(stripUv(g), hex, 0.12);
+}
+
+function cone(r: number, h: number, y: number, hex: number, seg = 9) {
+  const g = new THREE.ConeGeometry(r, h, seg, 2);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const wob = 1 + 0.12 * Math.sin(i * 12.9898) * (p.getY(i) < h / 2 - 0.01 ? 1 : 0);
+    p.setX(i, p.getX(i) * wob);
+    p.setZ(i, p.getZ(i) * wob);
+  }
+  g.translate(0, y + h / 2, 0);
+  g.computeVertexNormals();
+  return colorize(stripUv(g), hex);
+}
+
+function cyl(r0: number, r1: number, h: number, y: number, hex: number, seg = 7) {
+  const g = new THREE.CylinderGeometry(r1, r0, h, seg, 1);
+  g.translate(0, y + h / 2, 0);
+  return colorize(stripUv(g), hex);
+}
+
+function buildGeometries() {
+  const pine = mergeGeometries([
+    cyl(0.3, 0.14, 3.4, 0, 0x4a3322),
+    cone(2.1, 3.0, 1.5, 0x2c6428),
+    cone(1.7, 2.7, 2.8, 0x37772f),
+    cone(1.25, 2.4, 4.1, 0x438a38),
+    cone(0.8, 2.0, 5.3, 0x56a044),
+  ])!;
+  const broad = mergeGeometries([
+    cyl(0.34, 0.2, 3.0, 0, 0x5a4330),
+    (() => {
+      const b = cyl(0.14, 0.06, 1.8, 0, 0x5a4330);
+      b.rotateZ(0.7);
+      b.translate(0.1, 2.3, 0);
+      return b;
+    })(),
+    (() => {
+      const b = cyl(0.14, 0.06, 1.6, 0, 0x5a4330);
+      b.rotateZ(-0.8);
+      b.rotateY(2.0);
+      b.translate(-0.1, 2.5, 0);
+      return b;
+    })(),
+    (() => {
+      const b = blob(2.0, 1, 3, 0x4d9a3a, 0.8);
+      b.translate(0, 4.1, 0);
+      return b;
+    })(),
+    (() => {
+      const b = blob(1.5, 1, 5, 0x5fae44, 0.8);
+      b.translate(1.5, 3.6, 0.3);
+      return b;
+    })(),
+    (() => {
+      const b = blob(1.4, 1, 8, 0x43883a, 0.8);
+      b.translate(-1.4, 3.5, -0.4);
+      return b;
+    })(),
+    (() => {
+      const b = blob(1.2, 1, 9, 0x6bb84c, 0.8);
+      b.translate(0.2, 5.0, 0.4);
+      return b;
+    })(),
+  ])!;
+  const branch = (len: number, rz: number, ry: number, y: number) => {
+    const b = cyl(0.12, 0.03, len, 0, 0x4d4640, 5);
+    b.rotateZ(rz);
+    b.rotateY(ry);
+    b.translate(0, y, 0);
+    return b;
+  };
+  const dead = mergeGeometries([
+    cyl(0.34, 0.1, 5.4, 0, 0x4d4640),
+    branch(2.2, 0.9, 0, 2.6),
+    branch(1.8, -1.0, 1.3, 3.5),
+    branch(1.5, 0.8, 3.0, 4.2),
+    branch(1.1, -0.7, 4.4, 4.8),
+  ])!;
+  // grass tuft: crossed curved blades, dark roots to bright tips
+  const blades: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 4; i++) {
+    const p = new THREE.PlaneGeometry(0.18, 1.1, 1, 3);
+    p.translate(0, 0.55, 0);
+    const pos = p.attributes.position;
+    for (let v = 0; v < pos.count; v++) {
+      const y = pos.getY(v) / 1.1;
+      pos.setX(v, pos.getX(v) * (1 - y * 0.95));
+      pos.setZ(v, y * y * 0.3);
+    }
+    p.rotateY((i * Math.PI) / 4 + 0.2);
+    const nn = p.attributes.normal;
+    for (let v = 0; v < nn.count; v++) nn.setXYZ(v, 0, 1, 0);
+    const cg = colorize(stripUv(p), 0x86bb4a, 0.2);
+    const col = cg.attributes.color;
+    for (let v = 0; v < col.count; v++) {
+      const k = 0.4 + cg.attributes.position.getY(v) * 0.8;
+      col.setXYZ(v, col.getX(v) * k, col.getY(v) * k, col.getZ(v) * k);
+    }
+    blades.push(cg);
+  }
+  const grass = mergeGeometries(blades)!;
+  const flower = colorize(stripUv(new THREE.IcosahedronGeometry(0.11, 0)), 0xffffff, 0.1);
+  flower.translate(0, 0.42, 0);
+  const rock = blob(1, 1, 9, 0x77695a, 0.62);
+  const slab = colorize(stripUv(new THREE.BoxGeometry(2.8, 0.4, 1.9)), 0x8a8780, 0.15);
+  const pillar = mergeGeometries([
+    colorize(stripUv(new THREE.BoxGeometry(0.7, 3.4, 0.7)), 0x8a8780, 0.15).translate(0, 1.7, 0),
+    cyl(0.04, 0.04, 1.1, 3.3, 0x6a3b25, 4),
+    colorize(stripUv(new THREE.BoxGeometry(0.5, 0.5, 0.5)), 0x8a8780, 0.1).translate(0.5, 0.25, 0.3),
+  ])!;
+  return { pine, broad, dead, grass, flower, rock, slab, pillar };
+}
+
+let shared: ReturnType<typeof buildGeometries> | null = null;
+const materials = new Map<string, THREE.MeshStandardMaterial>();
+
+function material(
+  id: string,
+  terraform: TerraformUniform,
+  opts: { double?: boolean; flat?: boolean; rough?: number },
+) {
+  let m = materials.get(id);
+  if (m) return m;
+  m = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: opts.rough ?? 0.9,
+    side: opts.double ? THREE.DoubleSide : THREE.FrontSide,
+    flatShading: opts.flat ?? false,
+  });
+  m.onBeforeCompile = (shader) => injectGrow(shader, terraform);
+  m.customProgramCacheKey = () => 'veg';
+  materials.set(id, m);
+  return m;
+}
+
+export class Vegetation {
+  readonly group = new THREE.Group();
+  private meshes: THREE.InstancedMesh[] = [];
+
+  constructor(
+    cx: number,
+    cz: number,
+    seed: number,
+    terraform: TerraformUniform,
+    blocked: (x: number, z: number) => boolean,
+  ) {
+    shared ??= buildGeometries();
+    const g = shared;
+    const rng = (a: number, b: number, i: number, salt: number) =>
+      hash2(a * 7919 + i, b * 104729 + salt, seed);
+    const keep = (l: Scatter[]) => l.filter((s) => !blocked(s.x, s.z));
+    const trees = keep(scatterChunk(cx, cz, seed, 1, 30, rng, 0.84));
+    const pines = trees.filter((_, i) => i % 2 === 0);
+    const broads = trees.filter((_, i) => i % 2 === 1);
+    const grass = keep(scatterChunk(cx, cz, seed, 2, 1000, rng, 0.8));
+    const flowers = keep(scatterChunk(cx, cz, seed, 4, 170, rng, 0.85));
+    const rocks = keep(scatterChunk(cx, cz, seed, 3, 8, rng, 0));
+    const boulders = keep(scatterChunk(cx, cz, seed, 5, 1, rng, 0));
+    const slabs = keep(scatterChunk(cx, cz, seed, 6, 6, rng, 0.9));
+    const pillars = keep(scatterChunk(cx, cz, seed, 7, 3, rng, 0.9));
+
+    const treeTint = (s: Scatter) =>
+      new THREE.Color()
+        .setHSL(0.27 + (s.threshold - 0.5) * 0.08, 0.55, 0.62 + s.scale * 0.1)
+        .multiplyScalar(1.5);
+    const grassTint = (s: Scatter) =>
+      new THREE.Color().setHSL(0.22 + (s.threshold - 0.5) * 0.12, 0.5, 0.6).multiplyScalar(1.4);
+    const flowerPalette = [0xffffff, 0xffe066, 0xff8fb8, 0xb892ff, 0xff7a59];
+    const flowerTint = (s: Scatter) =>
+      new THREE.Color(flowerPalette[Math.floor(s.rot * 10) % 5]).multiplyScalar(1.4);
+    const rockTint = (s: Scatter) =>
+      new THREE.Color().setHSL(0.08, 0.12, 0.45 + s.threshold * 0.3).multiplyScalar(1.6);
+
+    const live = material('veg-grow', terraform, { rough: 0.85 });
+    const dry = material('veg-dead', terraform, { rough: 1 });
+    const solid = material('veg-solid', terraform, { rough: 1, flat: true });
+    const leafy = material('veg-grass', terraform, { double: true, rough: 0.8 });
+
+    // mode is encoded in the sign/size of aThr (see grow.ts)
+    this.add(g.pine, live, pines, 1.15, true, +1, treeTint);
+    this.add(g.broad, live, broads, 1.2, true, +1, treeTint);
+    this.add(g.dead, dry, trees, 1.0, true, -1);
+    this.add(g.grass, leafy, grass, 1.0, false, +1, grassTint);
+    this.add(g.flower, leafy, flowers, 1.0, false, +1, flowerTint, 0.55);
+    this.add(g.rock, solid, rocks, 1.5, true, 0, rockTint);
+    this.add(g.rock, solid, boulders, 4.2, true, 0, rockTint);
+    this.add(g.slab, solid, slabs, 1.0, true, 0, undefined, 0, 0.3);
+    this.add(g.pillar, solid, pillars, 1.0, true, 0, undefined, 0, 0.12);
+  }
+
+  private add(
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    items: Scatter[],
+    sizeMul: number,
+    cast: boolean,
+    mode: -1 | 0 | 1,
+    tint?: (s: Scatter) => THREE.Color,
+    threshold = -1,
+    tilt = 0,
+  ) {
+    if (!items.length) return;
+    const g = geo.clone();
+    const thr = new Float32Array(items.length);
+    const mesh = new THREE.InstancedMesh(g, mat, items.length);
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    const pos = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    items.forEach((s, i) => {
+      e.set(tilt ? (s.threshold - 0.5) * tilt * 2 : 0, s.rot, tilt ? (s.scale - 1.1) * tilt * 2 : 0);
+      q.setFromEuler(e);
+      const k = s.scale * sizeMul;
+      pos.set(s.x, s.y - 0.05 + (tilt ? 0.1 : 0), s.z);
+      sc.set(k, k * (0.9 + s.threshold * 0.3), k);
+      m.compose(pos, q, sc);
+      mesh.setMatrixAt(i, m);
+      if (tint) mesh.setColorAt(i, tint(s));
+      const t = threshold >= 0 ? threshold : s.threshold;
+      thr[i] = mode === 0 ? 2 : mode < 0 ? -(t + 0.001) : t;
+    });
+    g.setAttribute('aThr', new THREE.InstancedBufferAttribute(thr, 1));
+    mesh.castShadow = cast;
+    mesh.receiveShadow = true;
+    mesh.computeBoundingSphere();
+    mesh.instanceMatrix.needsUpdate = true;
+    this.meshes.push(mesh);
+    this.group.add(mesh);
+  }
+
+  dispose() {
+    for (const m of this.meshes) {
+      m.geometry.dispose();
+      m.dispose();
+    }
+  }
+}

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Regrowth sound lab</title>
+    <style>
+      body {
+        margin: 0;
+        background: #14110e;
+        color: #eee6d6;
+        font-family: system-ui, sans-serif;
+      }
+      #lab {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 24px;
+      }
+      h1 {
+        letter-spacing: 0.15em;
+        margin: 0 0 6px;
+      }
+      header p {
+        opacity: 0.7;
+        max-width: 70ch;
+      }
+      h2 {
+        margin: 28px 0 10px;
+        font-size: 14px;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        opacity: 0.8;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        gap: 10px;
+      }
+      .card {
+        position: relative;
+        background: #211c17;
+        border: 1px solid #fff2;
+        border-radius: 10px;
+        padding: 12px 14px 34px;
+        cursor: pointer;
+      }
+      .card:hover {
+        border-color: #8bd06a88;
+      }
+      .card.on {
+        border-color: #8bd06a;
+        background: #1d2a18;
+      }
+      .card.busy {
+        opacity: 0.6;
+      }
+      .card.busy .icon {
+        animation: pulse 0.8s infinite;
+      }
+      .top {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .top i {
+        font-size: 10px;
+        border: 1px solid #fff4;
+        border-radius: 8px;
+        padding: 1px 6px;
+        opacity: 0.7;
+        font-style: normal;
+      }
+      .icon {
+        color: #8bd06a;
+        font-size: 12px;
+      }
+      .card.on .icon::before {
+        content: '■ ';
+      }
+      .card p {
+        margin: 8px 0 0;
+        font-size: 12.5px;
+        line-height: 1.45;
+        opacity: 0.75;
+      }
+      .dl {
+        position: absolute;
+        right: 10px;
+        bottom: 8px;
+        background: #0006;
+        color: #eee6d6;
+        border: 1px solid #fff3;
+        border-radius: 6px;
+        font-size: 11px;
+        padding: 2px 8px;
+        cursor: pointer;
+      }
+      label {
+        font-size: 13px;
+      }
+      @keyframes pulse {
+        50% {
+          opacity: 0.2;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="lab"></div>
+    <script type="module" src="/src/audio/lab.ts"></script>
+  </body>
+</html>
