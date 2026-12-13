@@ -1,0 +1,141 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { normalAt, scatterChunk, type HeightFn, type Scatter } from '../sim/terrain';
+import { hash2 } from '../sim/rng';
+
+/**
+ * The Dust Basin rock kit (art/export/terr_rocks.glb): eight flat-shaded, vertex-coloured variants with flat
+ * bottoms. `loadRockKit()` must resolve before any chunk builds its props.
+ */
+export type RockKind = 'boulder' | 'slab' | 'spire' | 'chunk';
+export interface RockVariant {
+  kind: RockKind;
+  geometry: THREE.BufferGeometry;
+}
+
+let kit: RockVariant[] | null = null;
+let material: THREE.MeshStandardMaterial | null = null;
+
+export async function loadRockKit(url = `${import.meta.env.BASE_URL}models/terr_rocks.glb`): Promise<void> {
+  if (kit) return;
+  try {
+    const gltf = await new GLTFLoader().loadAsync(url);
+    const out: RockVariant[] = [];
+    gltf.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      const kind = /terr_rock_(boulder|slab|spire|chunk)_/.exec(o.name)?.[1] as RockKind | undefined;
+      if (!m.isMesh || !kind) return;
+      // the kit is laid out on a sheet: keep only the lift that puts the flat bottom on y = 0
+      const g = m.geometry.clone();
+      g.translate(0, m.position.y, 0);
+      g.computeBoundingSphere();
+      out.push({ kind, geometry: g });
+    });
+    out.sort((a, b) => a.kind.localeCompare(b.kind));
+    kit = out;
+  } catch (err) {
+    console.warn('rock kit failed to load', err);
+    kit = [];
+  }
+}
+
+function rockMaterial() {
+  material ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+  return material;
+}
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** Instanced rocks for one chunk: one InstancedMesh per kit variant. */
+export function buildRocks(
+  cx: number,
+  cz: number,
+  seed: number,
+  density: number,
+  blocked: (x: number, z: number) => boolean,
+  hf: HeightFn | undefined,
+  rng: (a: number, b: number, i: number, salt: number) => number,
+): THREE.InstancedMesh[] {
+  if (!kit || !kit.length) return [];
+  const n = [0, 1, 0] as [number, number, number];
+  const slopeOf = (s: Scatter) => 1 - normalAt(s.x, s.z, seed, n, hf)[1];
+  const free = (s: Scatter) => !blocked(s.x, s.z);
+
+  type Item = { s: Scatter; scale: number; sink: number };
+  const byKind: Record<RockKind, Item[]> = { boulder: [], slab: [], spire: [], chunk: [] };
+  const push = (kind: RockKind, s: Scatter, lo: number, hi: number, salt: number) => {
+    const t = hash2(Math.round(s.x * 13), Math.round(s.z * 13), seed + salt);
+    byKind[kind].push({ s, scale: lerp(lo, hi, t), sink: lerp(0.1, 0.2, s.threshold) });
+  };
+
+  for (const s of scatterChunk(cx, cz, seed, 3, Math.round(9 * density), rng, 0).filter(free)) {
+    push('chunk', s, 0.6, 1.8, 1);
+    // occasional cluster: 1-3 more small chunks around it
+    if (s.threshold > 0.8) {
+      const extra = 1 + Math.floor(hash2(Math.round(s.x), Math.round(s.z), seed + 5) * 3);
+      for (let k = 0; k < extra; k++) {
+        const a = hash2(k, Math.round(s.x * 3), seed + 6) * Math.PI * 2;
+        const d = 0.9 + hash2(k, Math.round(s.z * 3), seed + 7) * 1.4;
+        const x = s.x + Math.cos(a) * d;
+        const z = s.z + Math.sin(a) * d;
+        if (blocked(x, z)) continue;
+        const c = { ...s, x, z, y: (hf ?? (() => s.y))(x, z), rot: a * 3.1 };
+        push('chunk', c, 0.5, 1.2, 8 + k);
+      }
+    }
+  }
+  for (const s of scatterChunk(cx, cz, seed, 5, Math.round(2 * density), rng, 0).filter(free)) {
+    push('boulder', s, 0.6, 2.2, 2);
+    if (s.threshold > 0.6) {
+      const x = s.x + 2.2 * Math.cos(s.rot);
+      const z = s.z + 2.2 * Math.sin(s.rot);
+      if (!blocked(x, z))
+        push('chunk', { ...s, x, z, y: (hf ?? (() => s.y))(x, z), rot: s.rot + 1.7 }, 0.7, 1.4, 3);
+    }
+  }
+  // slabs and spires favour slopes and ridge flanks
+  for (const s of scatterChunk(cx, cz, seed, 6, Math.round(14 * density), rng, 0).filter(free)) {
+    if (slopeOf(s) * 5 + 0.12 > s.threshold) push('slab', s, 0.6, 2.2, 4);
+  }
+  for (const s of scatterChunk(cx, cz, seed, 7, Math.round(10 * density), rng, 0).filter(free)) {
+    if (slopeOf(s) * 6 > s.threshold) push('spire', s, 0.8, 1.6, 5);
+  }
+
+  const out: THREE.InstancedMesh[] = [];
+  const mat = rockMaterial();
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const pos = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  const col = new THREE.Color();
+  for (const kind of ['boulder', 'slab', 'spire', 'chunk'] as RockKind[]) {
+    const variants = kit.filter((v) => v.kind === kind);
+    if (!variants.length) continue;
+    const per = variants.map(() => [] as Item[]);
+    byKind[kind].forEach((it, i) => per[(i + Math.floor(it.s.threshold * 7)) % variants.length].push(it));
+    variants.forEach((v, vi) => {
+      const items = per[vi];
+      if (!items.length) return;
+      const mesh = new THREE.InstancedMesh(v.geometry, mat, items.length);
+      items.forEach(({ s, scale, sink }, i) => {
+        // sunk 10-20% of the rock's height into the ground; slight tilt so it settles on slopes
+        const h = (v.geometry.boundingSphere?.radius ?? 1) * scale;
+        e.set((s.threshold - 0.5) * 0.12, s.rot, (s.scale - 1.1) * 0.12);
+        q.setFromEuler(e);
+        pos.set(s.x, s.y - h * sink, s.z);
+        sc.set(scale, scale * (0.9 + s.threshold * 0.2), scale);
+        m.compose(pos, q, sc);
+        mesh.setMatrixAt(i, m);
+        const k = 1.5 + s.threshold * 0.5;
+        mesh.setColorAt(i, col.setRGB(k, k, k * 0.98));
+      });
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.computeBoundingSphere();
+      mesh.instanceMatrix.needsUpdate = true;
+      out.push(mesh);
+    });
+  }
+  return out;
+}
