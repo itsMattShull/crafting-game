@@ -208,6 +208,17 @@ function material(
   return m;
 }
 
+/** Grass and flower geometry plus the shared material, for machine-spread ground cover (see groundcover.ts). */
+export function groundCoverKit(terraform: TerraformUniform) {
+  const g = buildGeometries();
+  return {
+    grass: g.grass,
+    stem: g.flowerStem,
+    flower: g.flower,
+    material: material('veg-grass', terraform, { double: true, rough: 0.8 }),
+  };
+}
+
 export class Vegetation {
   readonly group = new THREE.Group();
   private meshes: THREE.InstancedMesh[] = [];

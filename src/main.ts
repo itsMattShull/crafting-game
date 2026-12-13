@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadRockKit } from './render/rocks';
 import { loadVegKit } from './render/vegkit';
+import { GroundCover } from './render/groundcover';
 import { Physics } from './physics/physics';
 import { PlayerBody, type PlayerInput } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
@@ -48,6 +49,22 @@ await loadRockKit();
 await loadVegKit();
 const terrain = new TerrainRenderer(world.seed, 3);
 scene.add(terrain.group);
+// Machine-grown grass/flowers. Debug: ?spreaders=x,z,kind,level;... (kind g|f) until the machines exist.
+const groundCover = new GroundCover(terrain.terraform, (x, z) => heightAt(x, z, world.seed));
+scene.add(groundCover.group);
+(params.get('spreaders') ?? '')
+  .split(';')
+  .filter(Boolean)
+  .forEach((t, i) => {
+    const [x, z, k, l] = t.split(',');
+    groundCover.set({
+      id: `dbg${i}`,
+      kind: k === 'f' ? 'flower' : 'grass',
+      level: Math.min(4, Math.max(1, Number(l) || 1)) as 1 | 2 | 3 | 4,
+      x: Number(x),
+      z: Number(z),
+    });
+  });
 const post = createPost(renderer, scene, camera, terrain.terraform, { ao: params.get('ao') !== '0' });
 const water = createWater(scene);
 water.material.uniforms.uSunDir.value = env.sunDir;
