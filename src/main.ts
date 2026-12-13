@@ -42,6 +42,7 @@ renderer.setSize(innerWidth, innerHeight);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 1500);
+const sunNdc = new THREE.Vector3();
 const env = createEnvironment(scene, renderer);
 await loadRockKit();
 await loadVegKit();
@@ -358,6 +359,13 @@ function frame(now: number) {
   renderer.toneMappingExposure = env.grade.exposure;
   post.bloom.strength = env.grade.bloom;
   post.grade.uniforms.uSat.value = env.grade.sat;
+  {
+    const sp = sunNdc.copy(camera.position).addScaledVector(env.sunDir, 800).project(camera);
+    post.grade.uniforms.uSun.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5);
+    const lowSun = Math.exp(-Math.pow(env.sunDir.y / 0.35, 2));
+    post.grade.uniforms.uRay.value = sp.z < 1 && env.sunDir.y > -0.03 ? 0.35 + lowSun * 0.9 : 0;
+    post.grade.uniforms.uRayColor.value.copy(env.sunColor);
+  }
   post.grade.uniforms.uTime.value = (now / 1000) % 10;
   tval.textContent = `${Math.round(shown * 100)}%`;
   hval.textContent = hourText(world.time);
