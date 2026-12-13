@@ -8,6 +8,8 @@ export interface TerraformUniform {
 }
 /** Current water surface height; the terrain darkens to wet sand around it. */
 export const waterLevel: TerraformUniform = { value: -100 };
+/** Seconds, for shoreline foam and lake-bed caustics (set by the water each frame). */
+export const waterTime: TerraformUniform = { value: 0 };
 
 function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMaterial {
   const detail = makeDetailTexture();
@@ -20,6 +22,7 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
     shader.uniforms.tNrm = { value: pbr.normal };
     shader.uniforms.tOrm = { value: pbr.orm };
     shader.uniforms.uWaterY = waterLevel;
+    shader.uniforms.uTime = waterTime;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace(
@@ -30,7 +33,7 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
       .replace(
         '#include <common>',
         `#include <common>
-        uniform float uTerraform; uniform sampler2D tDetail; uniform float uWaterY;
+        uniform float uTerraform; uniform sampler2D tDetail; uniform float uWaterY; uniform float uTime;
         uniform highp sampler2DArray tAlb; uniform highp sampler2DArray tNrm; uniform highp sampler2DArray tOrm;
         varying vec3 vWPos; varying vec3 vWNrm;`,
       )
@@ -119,6 +122,21 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
         float shore = smoothstep(uWaterY + 1.4, uWaterY + 0.1, vWPos.y);
         albedo = mix(albedo, vec3(0.2, 0.17, 0.12) * (0.8 + 0.4 * fine), shore * 0.85);
         albedo = mix(albedo, vec3(0.28, 0.25, 0.18), smoothstep(uWaterY, uWaterY - 0.5, vWPos.y) * 0.8);
+        if (uWaterY > -50.0) {
+          float dW = vWPos.y - uWaterY; // > 0 above the surface
+          float under = smoothstep(0.05, -0.3, dW);
+          // caustics on the lake bed: two drifting noise layers, bright where they cross
+          float c1 = texture2D(tDetail, vWPos.xz * 0.11 + vec2(uTime * 0.03, uTime * 0.02)).r;
+          float c2 = texture2D(tDetail, vWPos.xz * 0.17 - vec2(uTime * 0.025, -uTime * 0.035)).r;
+          float caus = pow(clamp(1.0 - abs(c1 + c2 - 1.0) * 2.4, 0.0, 1.0), 5.0);
+          albedo += vec3(0.55, 0.75, 0.7) * caus * under * exp(-max(-dW, 0.0) * 0.5) * 0.45;
+          // shoreline foam: a lapping line plus a thinner trail, broken up by noise
+          float lap = sin(uTime * 0.8 + big * 9.0) * 0.1 + 0.1;
+          float fn = texture2D(tDetail, vWPos.xz * 0.9 + vec2(uTime * 0.05, 0.0)).r;
+          float line = smoothstep(0.14, 0.0, abs(dW - lap)) + 0.5 * smoothstep(0.22, 0.0, abs(dW + 0.25 - lap));
+          float foam = clamp(line * smoothstep(0.35, 0.7, fn + 0.25), 0.0, 1.0);
+          albedo = mix(albedo, vec3(0.92, 0.95, 0.96), foam * 0.85);
+        }
         diffuseColor.rgb *= albedo;
         `,
       )
