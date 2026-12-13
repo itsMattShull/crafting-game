@@ -34,8 +34,8 @@ export class Profiler {
   /** Smoothed GPU milliseconds per pass. */
   readonly gpuMs = new Map<string, number>();
   cpuRenderMs = 0;
-  /** 0 = hidden, 1 = fps line, 2 = full detail. */
-  mode: 0 | 1 | 2 = 1;
+  /** 1 = compact stats, 2 = full detail. The FPS badge itself is always shown. */
+  mode: 1 | 2 = 1;
   /** Keep GPU timers running even when the detail view is closed (benchmark). */
   gpuAlways = false;
   readonly gpuName: string;
@@ -43,6 +43,7 @@ export class Profiler {
   constructor(
     private renderer: THREE.WebGLRenderer,
     private el: HTMLElement,
+    private badge?: HTMLElement,
   ) {
     this.gl = renderer.getContext() as WebGL2RenderingContext;
     this.ext = this.gl.getExtension('EXT_disjoint_timer_query_webgl2');
@@ -109,11 +110,10 @@ export class Profiler {
 
   /** Text for the overlay. `extra` is appended on the full view. */
   render(extra: string) {
-    this.el.style.display = this.mode === 0 ? 'none' : '';
-    if (this.mode === 0) return;
     const s = this.stats();
+    if (this.badge) this.badge.textContent = `${s.fps.toFixed(0)} FPS`;
     const i = this.renderer.info;
-    let t = `${s.fps.toFixed(0)} fps · ${s.avgMs.toFixed(1)} ms (worst 1%: ${s.p99Ms.toFixed(1)} ms)\n`;
+    let t = `${s.avgMs.toFixed(1)} ms (worst 1%: ${s.p99Ms.toFixed(1)} ms)\n`;
     t += `${i.render.calls} draws · ${(i.render.triangles / 1000).toFixed(0)}k tris`;
     if (this.mode === 2) {
       t += `\nJS render submit ${this.cpuRenderMs.toFixed(1)} ms`;

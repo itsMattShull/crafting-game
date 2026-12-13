@@ -260,10 +260,9 @@ let shown = world.terraform;
 let last = performance.now();
 const stats = document.getElementById('stats')!;
 const benchEl = document.getElementById('bench')!;
-const profiler = new Profiler(renderer, stats);
+const profiler = new Profiler(renderer, stats, document.getElementById('fps')!);
 profiler.instrument(post.composer);
 if (params.get('perf') === '2') profiler.mode = 2;
-if (params.get('perf') === '0') profiler.mode = 0;
 const bench = new Benchmark(
   profiler,
   applyQuality,
@@ -285,7 +284,7 @@ benchEl.addEventListener('click', () => {
 addEventListener('keydown', (e) => {
   if (e.code === 'F3') {
     e.preventDefault();
-    profiler.mode = ((profiler.mode + 1) % 3) as 0 | 1 | 2;
+    profiler.mode = profiler.mode === 1 ? 2 : 1;
   }
   if (e.code === 'F4') {
     e.preventDefault();

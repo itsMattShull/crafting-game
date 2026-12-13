@@ -15,7 +15,7 @@ Phase 0 spike: click to play, WASD + Shift + Space. Drag **World restoration** t
 
 **Build mode (B):** pick a piece with 1-7 (dome, large module, corridor, junction, corner, greenhouse, airlock). Aim near an open doorway and the ghost snaps port-to-port (R cycles which doorway of the new piece joins); aim at open ground for free placement (R rotates). Left click places, right click removes. Pieces are walkable inside.
 
-Debug URL params: `?t=0.5` (restoration), `?time=18` (hour), `?freeze=1` (stop the clock), `?seed=7`, `?cam=x,y,z,yawDeg,pitchDeg`, `?build=1&piece=room`, `?ao=0` (disable ambient occlusion), `?hud=0`, `?quality=low|medium|high`, `?perf=0|1|2` (overlay), `?bench=1` (run the preset benchmark), `?base=x,z` (move the starter base, e.g. onto a slope).
+Debug URL params: `?t=0.5` (restoration), `?time=18` (hour), `?freeze=1` (stop the clock), `?seed=7`, `?cam=x,y,z,yawDeg,pitchDeg`, `?build=1&piece=room`, `?ao=0` (disable ambient occlusion), `?hud=0`, `?quality=low|medium|high`, `?perf=2` (detailed overlay), `?bench=1` (run the preset benchmark), `?base=x,z` (move the starter base, e.g. onto a slope).
 
 ## Architecture
 
@@ -34,7 +34,7 @@ Each piece levels a rectangular pad of ground under itself (`padOf` in `src/sim/
 ## Performance
 
 - **Quality presets** (`src/render/quality.ts`): Low / Medium / High, chosen in the HUD, with `Q` to cycle, or `?quality=`. They scale render resolution, shadow map (off / 1024 / 2048), AO samples (off / 6 / 12), bloom, SMAA, sky-reflection size and refresh rate, vegetation density and distance, terrain radius, and the number of real lamps. The choice is remembered in localStorage.
-- **Overlay**: `F3` cycles hidden, FPS line, and details. Details show frame time with the worst 1%, draw calls, triangles, JS render-submit time and, in browsers with `EXT_disjoint_timer_query_webgl2` (desktop Chrome usually), GPU milliseconds for each post-processing pass plus the main scene.
+- **Overlay**: The FPS counter is always shown in the top left; `F3` toggles the compact and detailed stats under it. Details show frame time with the worst 1%, draw calls, triangles, JS render-submit time and, in browsers with `EXT_disjoint_timer_query_webgl2` (desktop Chrome usually), GPU milliseconds for each post-processing pass plus the main scene.
 - **Benchmark**: press `F4`. It runs each preset for about 6 s from where the camera is, then shows a report. Press Esc and click the box to copy it. Browsers cap frame rate at the display refresh, so ~60 (or 144) on every preset means you are at the cap; the GPU ms line still shows the headroom.
 
 ## Deploy (Cloudflare Pages)
