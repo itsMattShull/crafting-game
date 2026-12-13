@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, type HeightFn } from '../sim/terrain';
-import { makeDetailTexture } from './textures';
+import { makeDetailTexture, loadDustBasinTextures } from './textures';
 import { Vegetation } from './vegetation';
 
 export interface TerraformUniform {
@@ -11,10 +11,14 @@ export const waterLevel: TerraformUniform = { value: -100 };
 
 function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMaterial {
   const detail = makeDetailTexture();
+  const pbr = loadDustBasinTextures();
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTerraform = terraform;
     shader.uniforms.tDetail = { value: detail };
+    shader.uniforms.tAlb = { value: pbr.albedo };
+    shader.uniforms.tNrm = { value: pbr.normal };
+    shader.uniforms.tOrm = { value: pbr.orm };
     shader.uniforms.uWaterY = waterLevel;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
@@ -27,6 +31,7 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
         '#include <common>',
         `#include <common>
         uniform float uTerraform; uniform sampler2D tDetail; uniform float uWaterY;
+        uniform highp sampler2DArray tAlb; uniform highp sampler2DArray tNrm; uniform highp sampler2DArray tOrm;
         varying vec3 vWPos; varying vec3 vWNrm;`,
       )
       .replace(
@@ -60,6 +65,56 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
         float heal = smoothstep(0.0, 1.0, (uTerraform * 1.5 - patchN * 0.6 - 0.15) * 2.2);
         heal *= 1.0 - smoothstep(0.30, 0.5, slope);
         vec3 albedo = mix(ruined, green, heal);
+
+        // ---- PBR layers (dust, clay, rock, grass, soil) ----
+        // layer weights: ruined = dust/clay by low-frequency noise, rock on slopes;
+        // restored = grass/soil, rock on cliffs. Healing fades dust/clay into grass/soil.
+        float wRock = smoothstep(0.14, 0.34, slope);
+        float flatW = 1.0 - wRock;
+        float clayAmt = smoothstep(0.35, 0.75, big);
+        float soilAmt = smoothstep(0.12, 0.3, slope) * 0.8 + smoothstep(0.55, 0.85, 1.0 - mid) * 0.35;
+        float wDust  = flatW * (1.0 - heal) * (1.0 - clayAmt);
+        float wClay  = flatW * (1.0 - heal) * clayAmt;
+        float wGrass = flatW * heal * (1.0 - soilAmt);
+        float wSoil  = flatW * heal * soilAmt;
+        float wsum = wDust + wClay + wGrass + wSoil + wRock + 1e-4;
+        wDust /= wsum; wClay /= wsum; wGrass /= wsum; wSoil /= wsum; wRock /= wsum;
+
+        vec3 pAlb = vec3(0.0); vec3 pNrm = vec3(0.0); vec2 pRH = vec2(0.0);
+        vec2 uvT = vWPos.xz;
+        // planar layers (top-down projection)
+        #define PLANAR(W, L, SC) if (W > 0.004) { vec3 uvw = vec3(uvT * SC, float(L)); \
+          vec3 a1 = texture(tAlb, uvw).rgb; vec3 a2 = texture(tAlb, vec3(mat2(0.82,-0.57,0.57,0.82) * uvT * SC * 0.17 + 0.3, float(L))).rgb; \
+          pAlb += W * a1 * (0.55 + 0.9 * dot(a2, vec3(0.33))); \
+          vec3 tn = texture(tNrm, uvw).xyz * 2.0 - 1.0; pNrm += W * vec3(tn.x, 0.0, -tn.y); \
+          vec3 o = texture(tOrm, uvw).xyz; pRH += W * vec2(o.y, o.z); }
+        PLANAR(wDust, 0, 0.21)
+        PLANAR(wClay, 1, 0.17)
+        PLANAR(wGrass, 3, 0.31)
+        PLANAR(wSoil, 4, 0.25)
+        // triplanar rock (cliffs)
+        if (wRock > 0.004) {
+          vec3 bw = pow(abs(wn), vec3(4.0)); bw /= (bw.x + bw.y + bw.z);
+          vec3 pr = vWPos * 0.13;
+          vec3 aX = texture(tAlb, vec3(pr.zy, 2.0)).rgb, aY = texture(tAlb, vec3(pr.xz, 2.0)).rgb, aZ = texture(tAlb, vec3(pr.xy, 2.0)).rgb;
+          pAlb += wRock * (aX * bw.x + aY * bw.y + aZ * bw.z);
+          vec3 nX = texture(tNrm, vec3(pr.zy, 2.0)).xyz * 2.0 - 1.0, nY = texture(tNrm, vec3(pr.xz, 2.0)).xyz * 2.0 - 1.0, nZ = texture(tNrm, vec3(pr.xy, 2.0)).xyz * 2.0 - 1.0;
+          pNrm += wRock * (vec3(0.0, nX.y, nX.x) * bw.x + vec3(nY.x, 0.0, -nY.y) * bw.y + vec3(nZ.x, nZ.y, 0.0) * bw.z);
+          vec3 oX = texture(tOrm, vec3(pr.zy, 2.0)).xyz, oY = texture(tOrm, vec3(pr.xz, 2.0)).xyz, oZ = texture(tOrm, vec3(pr.xy, 2.0)).xyz;
+          vec3 oM = oX * bw.x + oY * bw.y + oZ * bw.z;
+          pRH += wRock * vec2(oM.y, oM.z);
+        }
+        // macro variation (breaks tiling) and colour grading toward the existing palette
+        float macro = 0.7 + 0.6 * mix(big, mid, 0.5);
+        // pebbles, wind streaks and pale/dark patches so the ground reads at mid distance
+        float peb = smoothstep(0.80, 0.9, fine2) * (1.0 - heal);
+        float streak = texture2D(tDetail, vec2(vWPos.x * 0.0035, vWPos.z * 0.06)).r;
+        float patchV = texture2D(tDetail, vWPos.xz * 0.011 + 0.71).r;
+        vec3 ground = pAlb * macro * 2.4;
+        ground *= 0.6 + 0.8 * patchV;
+        ground = mix(ground, ground * vec3(1.45, 1.2, 0.92), smoothstep(0.5, 0.8, streak) * (1.0 - heal) * flatW);
+        ground = mix(ground, vec3(0.085, 0.07, 0.06) + fine * 0.07, peb * 0.75);
+        albedo = mix(albedo, ground, 0.9);
         // wet sand / mud shoreline and a pale sandy lake bed
         float shore = smoothstep(uWaterY + 1.4, uWaterY + 0.1, vWPos.y);
         albedo = mix(albedo, vec3(0.2, 0.17, 0.12) * (0.8 + 0.4 * fine), shore * 0.85);
@@ -77,13 +132,13 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
           float hx = texture2D(tDetail, (vWPos.xz + vec2(e, 0.0)) * 0.37).r * 0.6 + texture2D(tDetail, (vWPos.xz + vec2(e, 0.0)) * 1.9).r * 0.4;
           float hz = texture2D(tDetail, (vWPos.xz + vec2(0.0, e)) * 0.37).r * 0.6 + texture2D(tDetail, (vWPos.xz + vec2(0.0, e)) * 1.9).r * 0.4;
           float k = mix(0.9, 0.45, uTerraform);
-          vec3 pn = normalize(vWNrm + vec3(-(hx - h0), 0.0, -(hz - h0)) * (k / e) * 0.12);
+          vec3 pn = normalize(vWNrm + vec3(-(hx - h0), 0.0, -(hz - h0)) * (k / e) * 0.04 + pNrm * 0.9);
           normal = normalize(normal + (mat3(viewMatrix) * (pn - normalize(vWNrm))) * 1.0);
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
-        '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.97, 0.88, heal);',
+        '#include <roughnessmap_fragment>\nroughnessFactor = clamp(pRH.x, 0.5, 1.0);',
       );
   };
   return mat;
