@@ -1,16 +1,30 @@
 import * as THREE from 'three';
 import { Physics } from './physics/physics';
 import { PlayerBody, type PlayerInput } from './physics/player';
+import { BuildingRenderer, lampMaterial } from './render/buildings';
 import { createEnvironment } from './render/environment';
 import { createPost } from './render/post';
-import { createOutpost } from './render/structure';
 import { TerrainRenderer } from './render/terrain';
+import { createWater } from './render/water';
+import {
+  PIECES,
+  PIECE_ORDER,
+  aimRay,
+  findPlacement,
+  footprint,
+  nearStructure,
+  structureAt,
+  type PieceType,
+  type Placement,
+} from './sim/build';
 import { heightAt } from './sim/terrain';
-import { FixedStepper, SIM_DT, applyCommand, createWorld, stepWorld } from './sim/world';
+import { FixedStepper, SIM_DT, addStarterBase, applyCommand, createWorld, stepWorld } from './sim/world';
 
 const params = new URLSearchParams(location.search);
 const world = createWorld(Number(params.get('seed') ?? 1337));
 applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
+if (params.has('time')) applyCommand(world, { type: 'setTime', hour: Number(params.get('time')) });
+const freezeTime = params.get('freeze') === '1';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -22,23 +36,52 @@ renderer.setSize(innerWidth, innerHeight);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 1500);
-const env = createEnvironment(scene);
-const post = createPost(renderer, scene, camera);
+const env = createEnvironment(scene, renderer);
 const terrain = new TerrainRenderer(world.seed, 3);
 scene.add(terrain.group);
+const post = createPost(renderer, scene, camera, terrain.terraform, { ao: params.get('ao') !== '0' });
+const water = createWater(scene);
+water.material.uniforms.uSunDir.value = env.sunDir;
+water.material.uniforms.uHorizon.value = env.horizon;
+water.material.uniforms.uZenith.value = env.zenith;
+water.material.uniforms.uSunColor.value = env.sunColor;
+water.material.uniforms.uFogColor.value = env.fog.color;
 
-const OUTPOST_Z = -14;
-const outpost = createOutpost();
-const baseY = heightAt(0, OUTPOST_Z, world.seed);
-outpost.group.position.set(0, baseY, OUTPOST_Z);
-scene.add(outpost.group);
+terrain.blocked = (x, z) => nearStructure(world.structures, x, z, 2.5);
+const buildings = new BuildingRenderer();
+scene.add(buildings.group);
+
+// A small pool of real lights placed at the nearest structures (fixed count => no shader recompiles).
+const lamps = Array.from({ length: 4 }, () => {
+  const l = new THREE.PointLight(0xffd2a0, 0, 16, 2);
+  scene.add(l);
+  return l;
+});
 
 const physics = await Physics.create(world.seed);
-physics.addStaticBox(0, baseY + 1.6, OUTPOST_Z, 4.6, 1.6, 4.6);
-physics.addStaticBox(4.3, baseY + 1.4, OUTPOST_Z + 0.8, 1.3, 1.0, 1.5);
-
-// Prime terrain + colliders around the spawn so the first frame is complete.
 const spawnZ = 6;
+addStarterBase(world, 0, -14);
+
+let builtKey = '';
+let footprints = new Map<number, (typeof world.structures)[number]>();
+const invalidate = (st: (typeof world.structures)[number]) => {
+  const f = footprint(st);
+  terrain.invalidateRect(f.x0 - 3, f.z0 - 3, f.x1 + 3, f.z1 + 3);
+};
+function syncStructures() {
+  const key = `${world.nextId}:${world.structures.length}`;
+  if (key === builtKey) return;
+  builtKey = key;
+  // rebuild props where pieces were added or removed
+  const now = new Map(world.structures.map((st) => [st.id, st]));
+  for (const [id, st] of footprints) if (!now.has(id)) invalidate(st);
+  for (const [id, st] of now) if (!footprints.has(id)) invalidate(st);
+  footprints = now;
+  buildings.sync(world.structures);
+  physics.syncStructures(world.structures);
+}
+syncStructures();
+
 for (let i = 0; i < 30; i++) {
   terrain.update(0, spawnZ, 100);
   physics.update(0, spawnZ, 9);
@@ -56,9 +99,71 @@ const input = (): PlayerInput => ({
   yaw,
 });
 
-addEventListener('keydown', (e) => keys.add(e.code));
+// ---- build mode -------------------------------------------------------------------------------
+let buildMode = params.get('build') === '1';
+let selected: PieceType = (params.get('piece') as PieceType) ?? 'room';
+let variant = Number(params.get('variant') ?? 0);
+let freeRot = 0;
+let placement: Placement | null = null;
+const hotbar = document.getElementById('hotbar')!;
+function renderHotbar() {
+  hotbar.style.display = buildMode ? 'flex' : 'none';
+  hotbar.innerHTML =
+    PIECE_ORDER.map(
+      (t, i) => `<div class="slot${t === selected ? ' on' : ''}"><b>${i + 1}</b>${PIECES[t].label}</div>`,
+    ).join('') + `<div class="hint">Click place · Right-click remove · R rotate/cycle port · B exit</div>`;
+}
+renderHotbar();
+
+addEventListener('keydown', (e) => {
+  keys.add(e.code);
+  if (e.code === 'KeyB') {
+    buildMode = !buildMode;
+    renderHotbar();
+  }
+  const n = Number(e.code.replace('Digit', ''));
+  if (buildMode && n >= 1 && n <= PIECE_ORDER.length) {
+    selected = PIECE_ORDER[n - 1];
+    variant = 0;
+    renderHotbar();
+  }
+  if (buildMode && e.code === 'KeyR') {
+    if (placement?.snapped) variant++;
+    else freeRot++;
+  }
+});
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
+addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('mousedown', (e) => {
+  if (!buildMode || document.pointerLockElement !== canvas) return;
+  const ray = currentAim();
+  if (e.button === 0 && placement) {
+    applyCommand(world, {
+      type: 'place',
+      piece: selected,
+      aimX: ray.aimX,
+      aimZ: ray.aimZ,
+      variant,
+      rot: freeRot,
+    });
+    syncStructures();
+  } else if (e.button === 2 && ray.hit?.structure) {
+    applyCommand(world, { type: 'remove', id: ray.hit.structure.id });
+    syncStructures();
+  }
+});
+
+const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const fwd = new THREE.Vector3();
+function currentAim() {
+  fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const hit = aimRay(world, [camera.position.x, camera.position.y, camera.position.z], [fwd.x, fwd.y, fwd.z]);
+  const aimX = hit ? hit.point[0] : camera.position.x + fwd.x * 8;
+  const aimZ = hit ? hit.point[2] : camera.position.z + fwd.z * 8;
+  return { hit, aimX, aimZ };
+}
+
 const startEl = document.getElementById('start')!;
 startEl.addEventListener('click', () => canvas.requestPointerLock());
 document.addEventListener('pointerlockchange', () =>
@@ -76,6 +181,11 @@ slider.value = String(Math.round(world.terraform * 100));
 slider.addEventListener('input', () =>
   applyCommand(world, { type: 'setTerraform', value: Number(slider.value) / 100 }),
 );
+const timeSlider = document.getElementById('hour') as HTMLInputElement;
+const hval = document.getElementById('hval')!;
+timeSlider.addEventListener('input', () =>
+  applyCommand(world, { type: 'setTime', hour: Number(timeSlider.value) }),
+);
 
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
@@ -84,7 +194,7 @@ addEventListener('resize', () => {
   camera.updateProjectionMatrix();
 });
 
-// Screenshot / debug hooks: ?cam=x,y,z,yaw,pitch (degrees) and ?hud=0
+// Screenshot / debug hooks: ?cam=x,y,z,yawDeg,pitchDeg  ?hud=0  ?time=hour  ?freeze=1  ?ao=0
 const camOverride = params.get('cam')?.split(',').map(Number);
 if (camOverride) {
   yaw = THREE.MathUtils.degToRad(camOverride[3] ?? 0);
@@ -102,7 +212,9 @@ let last = performance.now();
 let fpsAcc = 0;
 let fpsFrames = 0;
 const stats = document.getElementById('stats')!;
-const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const hourText = (h: number) =>
+  `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
+const lampSort: { d: number; i: number }[] = [];
 
 function frame(now: number) {
   requestAnimationFrame(frame);
@@ -110,11 +222,12 @@ function frame(now: number) {
   last = now;
 
   const alpha = stepper.advance(dt, (step) => {
-    stepWorld(world);
+    stepWorld(world, !freezeTime);
     player.step(step, input());
   });
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
+  syncStructures();
 
   shown += (world.terraform - shown) * Math.min(1, dt * 4);
   terrain.terraform.value = shown;
@@ -123,12 +236,44 @@ function frame(now: number) {
   euler.set(pitch, yaw, 0);
   camera.quaternion.setFromEuler(euler);
 
-  env.apply(shown, camera.position);
-  outpost.beacon.intensity = 30 + Math.sin(now * 0.004) * 12;
+  env.apply(shown, world.time, camera.position);
+  water.update(shown, camera);
+  water.material.uniforms.uTime.value = now / 1000;
+  water.material.uniforms.uFogDensity.value = env.fog.density;
+  water.material.uniforms.uDay.value = 1 - env.night;
+
+  // artificial light ramps up at night; lamps glow a little by day
+  lampMaterial.emissiveIntensity = 0.6 + env.night * 0.7;
+  lampSort.length = 0;
+  world.structures.forEach((s, i) =>
+    lampSort.push({ d: Math.hypot(s.x - camera.position.x, s.z - camera.position.z), i }),
+  );
+  lampSort.sort((a, b) => a.d - b.d);
+  lamps.forEach((l, k) => {
+    const s = lampSort[k] && world.structures[lampSort[k].i];
+    if (s) {
+      l.position.set(s.x, s.y + PIECES[s.type].h - 0.5, s.z);
+      l.intensity = 1.2 + env.night * 5;
+    } else l.intensity = 0;
+  });
+
+  // build ghost
+  if (buildMode) {
+    const { aimX, aimZ } = currentAim();
+    placement = findPlacement(world, selected, aimX, aimZ, variant, freeRot);
+    buildings.showGhost(placement);
+  } else {
+    placement = null;
+    buildings.showGhost(null);
+  }
+
   renderer.toneMappingExposure = env.grade.exposure;
   post.bloom.strength = env.grade.bloom;
   post.grade.uniforms.uSat.value = env.grade.sat;
+  post.grade.uniforms.uTime.value = (now / 1000) % 10;
   tval.textContent = `${Math.round(shown * 100)}%`;
+  hval.textContent = hourText(world.time);
+  if (document.activeElement !== timeSlider) timeSlider.value = String(world.time);
 
   post.composer.render();
 
@@ -136,11 +281,11 @@ function frame(now: number) {
   fpsFrames++;
   if (fpsAcc >= 0.5) {
     const i = renderer.info;
-    stats.textContent = `${Math.round(fpsFrames / fpsAcc)} fps\n${i.render.calls} draws · ${(i.render.triangles / 1000).toFixed(0)}k tris\n${terrain.loadedChunks} chunks`;
+    stats.textContent = `${Math.round(fpsFrames / fpsAcc)} fps\n${i.render.calls} draws · ${(i.render.triangles / 1000).toFixed(0)}k tris\n${terrain.loadedChunks} chunks · ${world.structures.length} pieces`;
     fpsAcc = 0;
     fpsFrames = 0;
   }
 }
 requestAnimationFrame(frame);
 
-(window as unknown as { __game: unknown }).__game = { world, player, camera, renderer };
+(window as unknown as { __game: unknown }).__game = { world, player, camera, renderer, structureAt };

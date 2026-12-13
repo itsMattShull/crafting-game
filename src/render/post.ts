@@ -1,37 +1,82 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { injectGrow } from './grow';
+import type { TerraformUniform } from './terrain';
 
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uSat: { value: 1 }, uVignette: { value: 0.35 } },
+  uniforms: {
+    tDiffuse: { value: null },
+    uSat: { value: 1 },
+    uVignette: { value: 0.35 },
+    uTime: { value: 0 },
+    uTint: { value: new THREE.Color(1, 1, 1) },
+  },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);} `,
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float uSat; uniform float uVignette; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float uSat; uniform float uVignette; uniform float uTime; uniform vec3 uTint;
+    varying vec2 vUv;
+    float rnd(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
       vec4 c = texture2D(tDiffuse, vUv);
       float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
       c.rgb = mix(vec3(l), c.rgb, uSat);
-      float v = smoothstep(0.95, 0.25, distance(vUv, vec2(0.5)));
+      // split toning: cool shadows, warm highlights, scaled by uTint
+      c.rgb *= mix(vec3(0.93, 1.0, 1.07), vec3(1.07, 1.0, 0.93), smoothstep(0.02, 0.9, l)) * uTint;
+      float v = smoothstep(0.95, 0.22, distance(vUv, vec2(0.5)));
       c.rgb *= mix(1.0 - uVignette, 1.0, v);
+      c.rgb += (rnd(vUv * 1000.0 + uTime) - 0.5) * 0.012;
       gl_FragColor = c;
     }`,
 };
 
-export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+export function createPost(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  terraform: TerraformUniform,
+  opts: { ao: boolean },
+) {
   const size = renderer.getSize(new THREE.Vector2());
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(size, 0.3, 0.7, 1.0);
+  if (opts.ao) {
+    const gtao = new GTAOPass(scene, camera, size.x, size.y);
+    gtao.updateGtaoMaterial({
+      radius: 1.4,
+      distanceExponent: 1.6,
+      thickness: 2,
+      scale: 1.3,
+      samples: 12,
+      distanceFallOff: 1,
+      screenSpaceRadius: false,
+    });
+    gtao.updatePdMaterial({
+      lumaPhi: 10,
+      depthPhi: 2,
+      normalPhi: 3,
+      radius: 6,
+      radiusExponent: 1,
+      rings: 2,
+      samples: 12,
+    });
+    gtao.blendIntensity = 1;
+    // same grow-in scaling as the visible plants, so unsprouted ones cast no ghost occlusion
+    gtao.normalMaterial.onBeforeCompile = (shader) => injectGrow(shader, terraform);
+    gtao.normalMaterial.customProgramCacheKey = () => 'gtao-veg';
+    composer.addPass(gtao);
+  }
+  const bloom = new UnrealBloomPass(size, 0.3, 0.7, 1.05);
   composer.addPass(bloom);
   const grade = new ShaderPass(GradeShader);
   composer.addPass(grade);
   composer.addPass(new OutputPass()); // applies renderer tone mapping + sRGB
-  const smaa = new SMAAPass();
-  composer.addPass(smaa);
+  composer.addPass(new SMAAPass());
   return {
     composer,
     bloom,

@@ -109,3 +109,38 @@ body {
 body.playing #start {
   display: none;
 }
+
+#hotbar {
+  position: absolute;
+  bottom: 150px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 90vw;
+  align-items: center;
+}
+#hotbar .slot {
+  padding: 6px 10px;
+  background: #0009;
+  border: 1px solid #fff3;
+  border-radius: 6px;
+  font-size: 12px;
+}
+#hotbar .slot.on {
+  border-color: #8bd06a;
+  background: #223a1caa;
+}
+#hotbar .slot b {
+  margin-right: 6px;
+  opacity: 0.6;
+}
+#hotbar .hint {
+  width: 100%;
+  text-align: center;
+  font-size: 11px;
+  opacity: 0.6;
+  margin-top: 4px;
+}

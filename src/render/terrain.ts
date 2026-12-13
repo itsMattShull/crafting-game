@@ -6,6 +6,8 @@ import { Vegetation } from './vegetation';
 export interface TerraformUniform {
   value: number;
 }
+/** Current water surface height; the terrain darkens to wet sand around it. */
+export const waterLevel: TerraformUniform = { value: -100 };
 
 function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMaterial {
   const detail = makeDetailTexture();
@@ -13,6 +15,7 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTerraform = terraform;
     shader.uniforms.tDetail = { value: detail };
+    shader.uniforms.uWaterY = waterLevel;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace(
@@ -23,7 +26,7 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
       .replace(
         '#include <common>',
         `#include <common>
-        uniform float uTerraform; uniform sampler2D tDetail;
+        uniform float uTerraform; uniform sampler2D tDetail; uniform float uWaterY;
         varying vec3 vWPos; varying vec3 vWNrm;`,
       )
       .replace(
@@ -56,8 +59,27 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
         float patchN = big * 0.55 + mid * 0.45;
         float heal = smoothstep(0.0, 1.0, (uTerraform * 1.5 - patchN * 0.6 - 0.15) * 2.2);
         heal *= 1.0 - smoothstep(0.30, 0.5, slope);
-        diffuseColor.rgb *= mix(ruined, green, heal);
+        vec3 albedo = mix(ruined, green, heal);
+        // wet sand / mud shoreline and a pale sandy lake bed
+        float shore = smoothstep(uWaterY + 1.4, uWaterY + 0.1, vWPos.y);
+        albedo = mix(albedo, vec3(0.2, 0.17, 0.12) * (0.8 + 0.4 * fine), shore * 0.85);
+        albedo = mix(albedo, vec3(0.28, 0.25, 0.18), smoothstep(uWaterY, uWaterY - 0.5, vWPos.y) * 0.8);
+        diffuseColor.rgb *= albedo;
         `,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        /* glsl */ `#include <normal_fragment_maps>
+        {
+          // procedural micro-relief: sand ripples when dead, soil clumps when healed
+          float e = 0.06;
+          float h0 = texture2D(tDetail, vWPos.xz * 0.37).r * 0.6 + texture2D(tDetail, vWPos.xz * 1.9).r * 0.4;
+          float hx = texture2D(tDetail, (vWPos.xz + vec2(e, 0.0)) * 0.37).r * 0.6 + texture2D(tDetail, (vWPos.xz + vec2(e, 0.0)) * 1.9).r * 0.4;
+          float hz = texture2D(tDetail, (vWPos.xz + vec2(0.0, e)) * 0.37).r * 0.6 + texture2D(tDetail, (vWPos.xz + vec2(0.0, e)) * 1.9).r * 0.4;
+          float k = mix(0.9, 0.45, uTerraform);
+          vec3 pn = normalize(vWNrm + vec3(-(hx - h0), 0.0, -(hz - h0)) * (k / e) * 0.12);
+          normal = normalize(normal + (mat3(viewMatrix) * (pn - normalize(vWNrm))) * 1.0);
+        }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -69,7 +91,7 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
 
 interface Chunk {
   mesh: THREE.Mesh;
-  veg: Vegetation;
+  veg: Vegetation | null;
 }
 
 export class TerrainRenderer {
@@ -86,6 +108,26 @@ export class TerrainRenderer {
   }
 
   private key = (cx: number, cz: number) => `${cx},${cz}`;
+  private vegRadius = 2;
+  /** Set by the game: true where props must not spawn (inside or next to buildings). */
+  blocked: (x: number, z: number) => boolean = () => false;
+
+  /** Rebuild props for chunks overlapping the rectangle (after buildings change). */
+  invalidateRect(x0: number, z0: number, x1: number, z1: number) {
+    for (const [k, c] of this.chunks) {
+      const [cx, cz] = k.split(',').map(Number);
+      const ox = cx * CHUNK_SIZE;
+      const oz = cz * CHUNK_SIZE;
+      if (x1 > ox && x0 < ox + CHUNK_SIZE && z1 > oz && z0 < oz + CHUNK_SIZE) this.dropVeg(c);
+    }
+  }
+
+  private dropVeg(c: Chunk) {
+    if (!c.veg) return;
+    this.group.remove(c.veg.group);
+    c.veg.dispose();
+    c.veg = null;
+  }
 
   private load(cx: number, cz: number) {
     const data = buildChunkMesh(cx, cz, this.seed);
@@ -101,9 +143,8 @@ export class TerrainRenderer {
     const [ox, oz] = chunkOrigin(cx, cz);
     mesh.position.set(ox, 0, oz);
     mesh.receiveShadow = true;
-    const veg = new Vegetation(cx, cz, this.seed, this.terraform);
-    this.group.add(mesh, veg.group);
-    this.chunks.set(this.key(cx, cz), { mesh, veg });
+    this.group.add(mesh);
+    this.chunks.set(this.key(cx, cz), { mesh, veg: null });
   }
 
   /** Streams chunks around the focus point. `budget` limits new chunks per call to avoid hitches. */
@@ -114,10 +155,26 @@ export class TerrainRenderer {
     for (const [k, c] of this.chunks) {
       const [cx, cz] = k.split(',').map(Number);
       if (Math.abs(cx - pcx) > R + 1 || Math.abs(cz - pcz) > R + 1) {
-        this.group.remove(c.mesh, c.veg.group);
+        this.group.remove(c.mesh);
         c.mesh.geometry.dispose();
-        c.veg.dispose();
+        this.dropVeg(c);
         this.chunks.delete(k);
+      } else if (
+        c.veg &&
+        (Math.abs(cx - pcx) > this.vegRadius + 1 || Math.abs(cz - pcz) > this.vegRadius + 1)
+      ) {
+        this.dropVeg(c);
+      }
+    }
+    // props only near the player (cuts draw calls); terrain streams further out
+    let vegBudget = budget;
+    for (const [k, c] of this.chunks) {
+      if (c.veg || vegBudget <= 0) continue;
+      const [cx, cz] = k.split(',').map(Number);
+      if (Math.abs(cx - pcx) <= this.vegRadius && Math.abs(cz - pcz) <= this.vegRadius) {
+        c.veg = new Vegetation(cx, cz, this.seed, this.terraform, this.blocked);
+        this.group.add(c.veg.group);
+        vegBudget--;
       }
     }
     const wanted: [number, number, number][] = [];

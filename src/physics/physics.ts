@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CHUNK_SIZE, buildChunkMesh, chunkOrigin } from '../sim/terrain';
+import { worldBoxes, type Structure } from '../sim/build';
 
 export { RAPIER };
 
@@ -7,6 +8,7 @@ export { RAPIER };
 export class Physics {
   readonly world: RAPIER.World;
   private colliders = new Map<string, RAPIER.Collider>();
+  private structureColliders = new Map<number, RAPIER.Collider[]>();
 
   private constructor(
     private seed: number,
@@ -49,8 +51,25 @@ export class Physics {
     return missing.length <= budget;
   }
 
-  addStaticBox(x: number, y: number, z: number, hx: number, hy: number, hz: number) {
-    this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z));
+  /** Diffs the structure list against the colliders that exist (add new, remove deleted). */
+  syncStructures(structures: Structure[]) {
+    const live = new Set(structures.map((s) => s.id));
+    for (const [id, list] of this.structureColliders)
+      if (!live.has(id)) {
+        list.forEach((c) => this.world.removeCollider(c, false));
+        this.structureColliders.delete(id);
+      }
+    for (const s of structures) {
+      if (this.structureColliders.has(s.id)) continue;
+      this.structureColliders.set(
+        s.id,
+        worldBoxes(s).map((b) =>
+          this.world.createCollider(
+            RAPIER.ColliderDesc.cuboid(b.hx, b.hy, b.hz).setTranslation(b.cx, b.cy, b.cz),
+          ),
+        ),
+      );
+    }
   }
 
   step() {

@@ -1,51 +1,68 @@
 import * as THREE from 'three';
 
-/** Everything that changes as the world heals, keyed off one 0..1 value. Later: derived from the 4 meters. */
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const C = (hex: number) => new THREE.Color(hex);
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
+/** Daytime look at the two ends of restoration. Everything is lerped by the 0..1 restoration value. */
 const RUINED = {
-  fog: C(0x9a7a5c),
   zenith: C(0x5a4a42),
   horizon: C(0xc79a6c),
   sunColor: C(0xffb070),
   sunIntensity: 3.2,
-  sunElevation: 17,
   hemiSky: C(0x9a7e66),
   hemiGround: C(0x3a2c24),
   hemiIntensity: 0.55,
   fogDensity: 0.0125,
   exposure: 0.95,
-  bloom: 0.38,
-  sat: 0.72,
+  bloom: 0.3,
+  sat: 0.74,
+  nightZenith: C(0x07060a),
+  nightHorizon: C(0x1c1518),
+  twilight: C(0xff5a22),
+  stars: 0.4,
 };
 const GREEN = {
-  fog: C(0xa9c4d8),
   zenith: C(0x2f6fb5),
   horizon: C(0xbcd6e8),
   sunColor: C(0xfff0d0),
   sunIntensity: 3.6,
-  sunElevation: 40,
   hemiSky: C(0xa8cdee),
   hemiGround: C(0x4a5a33),
   hemiIntensity: 0.85,
   fogDensity: 0.0042,
   exposure: 1.0,
-  bloom: 0.22,
+  bloom: 0.18,
   sat: 1.12,
+  nightZenith: C(0x040a1c),
+  nightHorizon: C(0x0d1a33),
+  twilight: C(0xff8a3a),
+  stars: 1,
 };
+const MOON = C(0x9db8ff);
 
 export interface Environment {
   sun: THREE.DirectionalLight;
   grade: { sat: number; bloom: number; exposure: number };
-  apply(terraform: number, focus: THREE.Vector3): void;
+  /** 0 = full day, 1 = deep night; drives artificial lighting. */
+  night: number;
+  sunDir: THREE.Vector3;
+  horizon: THREE.Color;
+  zenith: THREE.Color;
+  sunColor: THREE.Color;
+  fog: THREE.FogExp2;
+  apply(terraform: number, hour: number, focus: THREE.Vector3): void;
 }
 
-export function createEnvironment(scene: THREE.Scene): Environment {
+export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Environment {
   const fog = new THREE.FogExp2(0xffffff, 0.01);
   scene.fog = fog;
 
-  const sunDir = new THREE.Vector3();
+  const sunDir = new THREE.Vector3(0, 1, 0);
+  const moonDir = new THREE.Vector3(0, -1, 0);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -54,8 +71,11 @@ export function createEnvironment(scene: THREE.Scene): Environment {
       uZenith: { value: new THREE.Color() },
       uHorizon: { value: new THREE.Color() },
       uSunDir: { value: sunDir },
+      uMoonDir: { value: moonDir },
       uSunColor: { value: new THREE.Color() },
       uHaze: { value: 0 },
+      uNight: { value: 0 },
+      uStars: { value: 1 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -65,9 +85,10 @@ export function createEnvironment(scene: THREE.Scene): Environment {
         gl_Position = p.xyww;
       }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 uZenith, uHorizon, uSunDir, uSunColor;
-      uniform float uHaze;
+      uniform vec3 uZenith, uHorizon, uSunDir, uMoonDir, uSunColor;
+      uniform float uHaze, uNight, uStars;
       varying vec3 vDir;
+      float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
@@ -75,7 +96,15 @@ export function createEnvironment(scene: THREE.Scene): Environment {
         vec3 col = mix(uZenith, uHorizon, g);
         float s = max(dot(d, uSunDir), 0.0);
         col += uSunColor * (pow(s, 6.0) * 0.18 + pow(s, 64.0) * 0.45 + pow(s, 1800.0) * 14.0);
-        // below the horizon: fade to horizon colour so the fog line is seamless
+        // stars
+        vec3 sp = d * 260.0;
+        vec3 id = floor(sp);
+        float r = hash(id);
+        float star = step(0.9955, r) * smoothstep(0.55, 0.0, length(fract(sp) - 0.5)) * (0.5 + 1.5 * hash(id + 7.0));
+        col += vec3(0.85, 0.9, 1.0) * star * uNight * uStars * smoothstep(0.02, 0.25, d.y) * 1.3;
+        // moon + halo
+        float m = max(dot(d, uMoonDir), 0.0);
+        col += vec3(0.75, 0.85, 1.0) * (smoothstep(0.99935, 0.9997, m) * 3.0 + pow(m, 90.0) * 0.12) * uNight;
         col = mix(col, uHorizon, smoothstep(0.0, -0.15, d.y));
         gl_FragColor = vec4(col, 1.0);
       }`,
@@ -84,6 +113,14 @@ export function createEnvironment(scene: THREE.Scene): Environment {
   sky.frustumCulled = false;
   sky.renderOrder = -1;
   scene.add(sky);
+
+  // Image-based lighting: bake the procedural sky into a PMREM so PBR/metal surfaces have something to reflect.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const iblScene = new THREE.Scene();
+  iblScene.add(new THREE.Mesh(sky.geometry, skyMat));
+  let iblTarget: THREE.WebGLRenderTarget | null = null;
+  let iblKey = '';
+  let iblAt = -1;
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 0.6);
   scene.add(hemi);
@@ -95,46 +132,94 @@ export function createEnvironment(scene: THREE.Scene): Environment {
   sc.left = sc.bottom = -70;
   sc.right = sc.top = 70;
   sc.near = 1;
-  sc.far = 400;
+  sc.far = 500;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.6;
   scene.add(sun, sun.target);
 
-  const grade = { sat: 1, bloom: 0.3, exposure: 1 };
   const tmp = new THREE.Color();
-  const azimuth = THREE.MathUtils.degToRad(215);
+  const orange = new THREE.Color();
+  const day = new THREE.Color();
+  const night = new THREE.Color();
 
-  return {
+  const env: Environment = {
     sun,
-    grade,
-    apply(t, focus) {
+    grade: { sat: 1, bloom: 0.3, exposure: 1 },
+    night: 0,
+    sunDir,
+    horizon: skyMat.uniforms.uHorizon.value,
+    zenith: skyMat.uniforms.uZenith.value,
+    sunColor: skyMat.uniforms.uSunColor.value,
+    fog,
+    apply(t, hour, focus) {
       const e = t * t * (3 - 2 * t);
-      fog.color.copy(RUINED.fog).lerp(GREEN.fog, e);
-      fog.density = lerp(RUINED.fogDensity, GREEN.fogDensity, e);
-      scene.background = null;
+      // sun path: rises at 6, sets at 18, slightly tilted so shadows are never straight down
+      const ang = ((hour - 6) / 24) * Math.PI * 2;
+      sunDir.set(Math.cos(ang), Math.sin(ang) * 0.85, 0.42).normalize();
+      moonDir.copy(sunDir).negate();
+      const sy = sunDir.y;
+      const dayF = smooth(-0.12, 0.25, sy);
+      const twi = Math.exp(-Math.pow(sy / 0.2, 2));
+      const nightF = 1 - dayF;
+      env.night = nightF;
 
-      skyMat.uniforms.uZenith.value.copy(RUINED.zenith).lerp(GREEN.zenith, e);
-      tmp.copy(RUINED.horizon).lerp(GREEN.horizon, e);
-      skyMat.uniforms.uHorizon.value.copy(tmp);
-      fog.color.copy(tmp).multiplyScalar(0.96); // fog matches the horizon
+      // sky colours: day palette -> night palette, warm tint near the horizon at dawn/dusk
+      day.copy(RUINED.zenith).lerp(GREEN.zenith, e);
+      night.copy(RUINED.nightZenith).lerp(GREEN.nightZenith, e);
+      env.zenith.copy(night).lerp(day, dayF);
+      day.copy(RUINED.horizon).lerp(GREEN.horizon, e);
+      night.copy(RUINED.nightHorizon).lerp(GREEN.nightHorizon, e);
+      env.horizon.copy(night).lerp(day, dayF);
+      orange.copy(RUINED.twilight).lerp(GREEN.twilight, e);
+      env.horizon.lerp(orange, twi * 0.65);
+      env.zenith.lerp(tmp.copy(orange).multiplyScalar(0.25), twi * 0.2);
+      fog.color.copy(env.horizon).multiplyScalar(0.96);
+      fog.density = lerp(RUINED.fogDensity, GREEN.fogDensity, e) * (1 + nightF * 0.25);
       skyMat.uniforms.uHaze.value = 1 - e;
+      skyMat.uniforms.uNight.value = nightF;
+      skyMat.uniforms.uStars.value = lerp(RUINED.stars, GREEN.stars, e);
 
-      const elev = THREE.MathUtils.degToRad(lerp(RUINED.sunElevation, GREEN.sunElevation, e));
-      sunDir.set(Math.cos(elev) * Math.sin(azimuth), Math.sin(elev), Math.cos(elev) * Math.cos(azimuth));
-      skyMat.uniforms.uSunColor.value.copy(RUINED.sunColor).lerp(GREEN.sunColor, e);
-
-      sun.color.copy(RUINED.sunColor).lerp(GREEN.sunColor, e);
-      sun.intensity = lerp(RUINED.sunIntensity, GREEN.sunIntensity, e);
-      sun.position.copy(focus).addScaledVector(sunDir, 200);
+      env.sunColor
+        .copy(RUINED.sunColor)
+        .lerp(GREEN.sunColor, e)
+        .lerp(orange, twi * 0.7);
+      // one directional light: the sun by day, the moon by night
+      const useSun = sy > -0.03;
+      const sunI = lerp(RUINED.sunIntensity, GREEN.sunIntensity, e) * smooth(-0.02, 0.14, sy);
+      const moonI = 0.55 * smooth(0.02, -0.15, sy);
+      sun.color.copy(useSun ? env.sunColor : MOON);
+      sun.intensity = useSun ? sunI : moonI;
+      sun.position.copy(focus).addScaledVector(useSun ? sunDir : moonDir, 200);
       sun.target.position.copy(focus);
-      hemi.color.copy(RUINED.hemiSky).lerp(GREEN.hemiSky, e);
-      hemi.groundColor.copy(RUINED.hemiGround).lerp(GREEN.hemiGround, e);
-      hemi.intensity = lerp(RUINED.hemiIntensity, GREEN.hemiIntensity, e);
+
+      hemi.color
+        .copy(RUINED.hemiSky)
+        .lerp(GREEN.hemiSky, e)
+        .lerp(tmp.set(0x2a3f78), nightF * 0.85);
+      hemi.groundColor
+        .copy(RUINED.hemiGround)
+        .lerp(GREEN.hemiGround, e)
+        .multiplyScalar(lerp(0.4, 1, dayF));
+      hemi.intensity =
+        lerp(RUINED.hemiIntensity, GREEN.hemiIntensity, e) * lerp(0.3, 0.6, dayF) * (1 + twi * 0.6);
 
       sky.position.copy(focus);
-      grade.sat = lerp(RUINED.sat, GREEN.sat, e);
-      grade.bloom = lerp(RUINED.bloom, GREEN.bloom, e);
-      grade.exposure = lerp(RUINED.exposure, GREEN.exposure, e);
+      // re-bake reflections when the sky has changed enough (throttled)
+      const key = `${t.toFixed(2)}|${hour.toFixed(1)}`;
+      const nowMs = performance.now();
+      if (key !== iblKey && nowMs - iblAt > 400) {
+        iblKey = key;
+        iblAt = nowMs;
+        const next = pmrem.fromScene(iblScene, 0.02);
+        scene.environment = next.texture;
+        iblTarget?.dispose();
+        iblTarget = next;
+      }
+      scene.environmentIntensity = (lerp(0.55, 0.95, dayF) + twi * 0.35) * lerp(0.75, 1, e);
+      env.grade.sat = lerp(RUINED.sat, GREEN.sat, e) * lerp(0.85, 1, dayF);
+      env.grade.bloom = lerp(RUINED.bloom, GREEN.bloom, e) + nightF * 0.22;
+      env.grade.exposure = lerp(RUINED.exposure, GREEN.exposure, e) * lerp(1.35, 1, dayF);
     },
   };
+  return env;
 }

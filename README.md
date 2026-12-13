@@ -11,13 +11,17 @@ npm run build      # typecheck + production build into dist/
 npm run lint && npm test
 ```
 
-Phase 0 spike: click to play, WASD + Shift + Space, and drag the **World restoration** slider to preview the world healing.
-Debug URL params: `?t=0.5` (restoration), `?seed=7`, `?cam=x,y,z,yawDeg,pitchDeg`, `?hud=0`.
+Phase 0 spike: click to play, WASD + Shift + Space. Drag **World restoration** to preview the world healing and **Time of day** for day/night.
+
+**Build mode (B):** pick a piece with 1-7 (dome, large module, corridor, junction, corner, greenhouse, airlock). Aim near an open doorway and the ghost snaps port-to-port (R cycles which doorway of the new piece joins); aim at open ground for free placement (R rotates). Left click places, right click removes. Pieces are walkable inside.
+
+Debug URL params: `?t=0.5` (restoration), `?time=18` (hour), `?freeze=1` (stop the clock), `?seed=7`, `?cam=x,y,z,yawDeg,pitchDeg`, `?build=1&piece=room`, `?ao=0` (disable ambient occlusion), `?hud=0`.
 
 ## Architecture
 
 - `src/sim/` is the game simulation. Pure TypeScript and plain data: no three.js, DOM or physics imports (enforced by ESLint and a test). State is JSON-serializable and mutated through commands, stepped at a fixed 60 Hz. This is what lets phases 2 and 3 (cloud saves, authoritative server) reuse it.
-- `src/render/` turns sim state into three.js objects: chunked terrain, instanced vegetation, sky/fog/lighting, post-processing.
+- `src/sim/build.ts` holds the modular building rules: pieces are box shells with doorway ports; snapping, overlap checks and collision boxes are pure data shared by renderer, physics and (later) the server.
+- `src/render/` turns sim state into three.js objects: chunked terrain, instanced vegetation, buildings, water, sky/fog/lighting with a day/night cycle, and post-processing (GTAO, bloom, tone mapping, grade).
 - `src/physics/` is Rapier: streamed trimesh terrain colliders and a kinematic character controller.
 - `src/main.ts` wires them together.
 
