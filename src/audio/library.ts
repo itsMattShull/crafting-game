@@ -1,5 +1,8 @@
 import * as D from './dsp';
-import { Rng, SR, type Buf } from './dsp';
+import { Rng, type Buf } from './dsp';
+import { footstepSounds } from './footsteps';
+import { music } from './music';
+import { vehicleSounds } from './vehicles';
 
 export type Category =
   | 'Ambience'
@@ -200,28 +203,26 @@ const ambience: SoundDef[] = [
     id: 'amb-recovering-day',
     category: 'Ambience',
     title: 'Recovering, day',
-    desc: 'Stage 2-3. Lighter breeze, first trickle of water, a few insects and one or two hesitant birds.',
+    desc: 'Stage 2-3. A calm, sparse bed: soft breeze, a faint distant stream and one or two gentle bird calls. Deliberately quiet and uncluttered.',
     loop: true,
     make: () => {
-      const T = 14;
+      const T = 18;
       const rng = new Rng(41);
-      const out = wind(T, 41, { lo: 380, hi: 1500, gust: 0.7, rumble: 0.25 });
-      D.scale(out, 0.7);
-      // trickle: random rising blips
-      let t = 0.2;
-      while (t < T - 0.2) {
-        const f = rng.range(900, 2600);
-        D.mixInto(
-          out,
-          D.chirp(f, f * rng.range(1.3, 1.8), 0.03, (x) => Math.sin((Math.PI * x) / 0.03)),
-          t,
-          rng.range(0.03, 0.09),
-        );
-        t += rng.range(0.02, 0.12);
-      }
-      D.mixInto(out, crickets(T, rng, 2, 0.02), 0, 1);
-      scatterBirds(out, rng, 3, 0.09, [0, 1]);
-      return finishLoop(out, 0.45);
+      const out = wind(T, 41, { lo: 350, hi: 1100, gust: 0.5, rumble: 0.2 });
+      D.scale(out, 0.55);
+      // faint stream: smooth band-passed noise that swells slowly (no individual blips)
+      const stream = D.mul(
+        D.bp(D.pink(T, new Rng(43)), (t) => 1100 + 250 * sinLfo(t, 0.15), 0.6),
+        (t) => 0.1 * (0.6 + 0.4 * sinLfo(t, 0.11)),
+      );
+      D.mixInto(out, stream, 0, 1);
+      // two soft, unhurried bird calls
+      for (const [kind, at] of [
+        [1, 5.5],
+        [3, 13],
+      ])
+        D.mixInto(out, D.lp(D.hp(bird(kind, rng), 400), 3500), at, 0.05);
+      return finishLoop(out, 0.38);
     },
   },
   {
@@ -602,147 +603,6 @@ function note(n: string) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// footsteps (quiet by design: peak ~0.3 so they sit under everything)
-// ---------------------------------------------------------------------------------------------
-type Surface = 'dust' | 'grass' | 'rock' | 'metal' | 'water';
-function step(surface: Surface, seed: number, weight = 1): Buf {
-  const rng = new Rng(seed);
-  const out = D.buf(0.4);
-  const v = rng.range(0.85, 1.15);
-  switch (surface) {
-    case 'dust':
-      D.mixInto(
-        out,
-        D.lp(
-          D.mul(D.white(0.2, rng), (t) => Math.exp(-t / 0.035) * Math.min(1, t / 0.006)),
-          1000 * v,
-        ),
-        0,
-        1,
-      );
-      D.mixInto(out, thump(75 * v, 0.1, 0.03), 0, 0.5 * weight);
-      D.mixInto(
-        out,
-        D.hp(
-          D.mul(D.white(0.15, rng), (t) => Math.exp(-t / 0.05)),
-          3000,
-        ),
-        0.01,
-        0.06,
-      );
-      break;
-    case 'grass':
-      D.mixInto(
-        out,
-        D.bp(
-          D.mul(D.white(0.25, rng), (t) => Math.exp(-t / 0.07) * Math.min(1, t / 0.012)),
-          2400 * v,
-          0.7,
-        ),
-        0,
-        0.9,
-      );
-      D.mixInto(
-        out,
-        D.lp(
-          D.mul(D.white(0.1, rng), (t) => Math.exp(-t / 0.03)),
-          600,
-        ),
-        0,
-        0.5,
-      );
-      break;
-    case 'rock':
-      for (let i = 0; i < 4; i++)
-        D.mixInto(
-          out,
-          D.bp(
-            D.mul(D.white(0.03, rng), (t) => Math.exp(-t / 0.007)),
-            rng.range(1200, 3200),
-            1.5,
-          ),
-          rng.range(0, 0.07),
-          rng.range(0.4, 1),
-        );
-      D.mixInto(out, thump(95 * v, 0.1, 0.03), 0, 0.5 * weight);
-      break;
-    case 'metal':
-      D.mixInto(out, thump(120 * v, 0.1, 0.03), 0, 0.8 * weight);
-      D.mixInto(out, D.bell(rng.range(300, 420), 0.35, 0.22, [1, 2.3, 3.9, 5.7], [1, 0.4, 0.25, 0.1]), 0, 1);
-      D.mixInto(out, click(rng, 3000, 0.002), 0, 0.2);
-      break;
-    case 'water':
-      D.mixInto(
-        out,
-        D.bp(
-          D.mul(D.white(0.3, rng), (t) => Math.exp(-t / 0.08) * Math.min(1, t / 0.01)),
-          900 * v,
-          0.6,
-        ),
-        0,
-        0.8,
-      );
-      for (let i = 0; i < 3; i++) {
-        const f = rng.range(400, 800);
-        D.mixInto(
-          out,
-          D.chirp(f, f * 2.2, 0.04, (t) => Math.sin((Math.PI * t) / 0.04)),
-          rng.range(0.02, 0.18),
-          0.35,
-        );
-      }
-      break;
-  }
-  return out;
-}
-function walk(surface: Surface, seed: number): Buf[] {
-  const out = D.buf(3.6);
-  for (let i = 0; i < 7; i++)
-    D.mixInto(
-      out,
-      step(surface, seed + i * 17, i % 2 ? 0.85 : 1),
-      0.12 + i * 0.5 + (i % 2 ? 0.01 : 0),
-      i % 2 ? 0.85 : 1,
-    );
-  return D.normalize([D.fade(D.dcBlock(out), 0.002, 0.2)], 0.3);
-}
-const footsteps: SoundDef[] = (
-  [
-    [
-      'dust',
-      'Dust and dry soil',
-      'Ruined stages. Soft and low with a little grit, designed to fade into the background.',
-    ],
-    ['grass', 'Grass and moss', 'Restored ground. A gentle brush, no hard attack.'],
-    ['rock', 'Rock and gravel', 'Scattered grit and a light knock. Used on cliffs and the Frost Spine.'],
-    [
-      'metal',
-      'Habitat floor',
-      'Muffled boot on a metal deck. Light ring so it is clearly different from outdoors.',
-    ],
-    ['water', 'Shallow water', 'Soft splash with a couple of bubbles for lake edges and flooded areas.'],
-  ] as [Surface, string, string][]
-).map(([s, title, desc], k) => ({
-  id: `step-${s}`,
-  category: 'Footsteps' as Category,
-  title: `Walking: ${title}`,
-  desc: `${desc} Seven steps at a calm walking pace; each step is a different variation. Quiet on purpose.`,
-  make: () => walk(s, 1000 + k * 100),
-}));
-footsteps.push({
-  id: 'land',
-  category: 'Footsteps',
-  title: 'Jump landing',
-  desc: 'A slightly heavier version of the dust step for landing.',
-  make: () => {
-    const out = D.buf(0.4);
-    D.mixInto(out, step('dust', 77, 1.8), 0, 1);
-    D.mixInto(out, thump(60, 0.15, 0.05), 0, 0.7);
-    return D.normalize([D.fade(D.dcBlock(out), 0.002, 0.05)], 0.38);
-  },
-});
-
-// ---------------------------------------------------------------------------------------------
 // grapple
 // ---------------------------------------------------------------------------------------------
 const grapple: SoundDef[] = [
@@ -750,25 +610,38 @@ const grapple: SoundDef[] = [
     id: 'grapple-fire',
     category: 'Grapple',
     title: 'Grapple fire',
-    desc: 'Pneumatic launch "thwip", a rising air rush and a low string twang as the line pays out.',
+    desc: 'A compressed-air launcher: a firm thump, a short gas release, and the cable hissing out and fading into the distance. No synthy chirp.',
     make: () => {
-      const out = D.buf(0.9);
+      const out = D.buf(1.2);
+      // trigger click, then launcher thump
+      D.mixInto(out, click(new Rng(18), 2500, 0.0012), 0, 0.3);
+      D.mixInto(out, thump(95, 0.22, 0.07, 0.5), 0.015, 1);
       D.mixInto(
         out,
-        D.bp(D.white(0.35, new Rng(12)), (t) => 500 + 5500 * (t / 0.35), 0.8),
-        0,
+        D.lp(
+          D.mul(D.white(0.1, new Rng(19)), (t) => Math.exp(-t / 0.025)),
+          1400,
+        ),
+        0.015,
+        0.6,
+      );
+      // gas release
+      D.mixInto(
+        out,
+        D.bp(
+          D.mul(D.pink(0.4, new Rng(20)), (t) => Math.exp(-t / 0.09) * Math.min(1, t / 0.008)),
+          2600,
+          0.7,
+        ),
+        0.02,
         0.5,
       );
-      D.mul(out, (t) => (t < 0.35 ? Math.sin((Math.PI * t) / 0.35) ** 0.7 : 0));
-      D.mixInto(
-        out,
-        D.chirp(1800, 380, 0.14, (t) => Math.exp(-t / 0.05)),
-        0,
-        0.4,
-      );
-      D.mixInto(out, D.lp(D.ks(165, 0.7, 0.5), 2500), 0.02, 0.6);
-      D.mixInto(out, thump(95, 0.15, 0.04), 0, 0.5);
-      return finishShot(out, 0.8, 0.08);
+      // cable running out: thin airy hiss that darkens and fades as it flies away
+      const cable = D.bp(D.white(0.7, new Rng(21)), (t) => 3800 - 2400 * (t / 0.7), 1.4);
+      D.mul(cable, (t) => 0.5 * Math.pow(1 - t / 0.7, 1.6) * Math.min(1, t / 0.03));
+      D.mixInto(out, cable, 0.06, 0.45);
+      const dry = D.fade(D.dcBlock(out), 0.001, 0.15);
+      return D.normalize([D.mono(D.reverb(dry, 0.16, 0.7, 0.6, 0.6))], 0.8);
     },
   },
   {
@@ -864,134 +737,6 @@ const grapple: SoundDef[] = [
 // ---------------------------------------------------------------------------------------------
 // vehicles
 // ---------------------------------------------------------------------------------------------
-const vehicles: SoundDef[] = [
-  {
-    id: 'rover-idle',
-    category: 'Vehicles',
-    title: 'Rover idle (loop)',
-    desc: 'Electric rover standing still: low motor hum, a thin whine, soft suspension thumps.',
-    loop: true,
-    make: () => {
-      const T = 5;
-      const rng = new Rng(21);
-      const motor = D.gen(T, (t) => {
-        let s = 0;
-        const ph = TAU * 52 * t;
-        for (let h = 1; h <= 9; h++) s += Math.sin(ph * h + h) / h;
-        return s * (1 + 0.04 * sinLfo(t, 3));
-      });
-      const out = D.lp(motor, 900);
-      D.scale(out, 0.35);
-      D.mixInto(
-        out,
-        D.gen(T, (t) => Math.sin(TAU * 820 * (1 + 0.006 * sinLfo(t, 2)) * t)),
-        0,
-        0.03,
-      );
-      D.mixInto(out, D.lp(D.pink(T, rng), 400), 0, 0.12);
-      for (let i = 0; i < 10; i++)
-        D.mixInto(out, thump(80, 0.1, 0.03), rng.range(0, T - 0.2), rng.range(0.05, 0.12));
-      return finishLoop(
-        D.buf(T + 1.5).map((_, i) => (i < out.length ? out[i] : out[i - out.length])),
-        0.5,
-      );
-    },
-  },
-  {
-    id: 'rover-drive',
-    category: 'Vehicles',
-    title: 'Rover driving (loop)',
-    desc: 'Higher motor pitch, a rising whine, tyre rumble and gravel crunch. Pitch-shift in game to match speed.',
-    loop: true,
-    make: () => {
-      const T = 5;
-      const rng = new Rng(22);
-      const motor = D.gen(T, (t) => {
-        let s = 0;
-        const ph = TAU * (96 + 3 * sinLfo(t, 0.6)) * t;
-        for (let h = 1; h <= 11; h++) s += Math.sin(ph * h + h * 2) / h;
-        return s;
-      });
-      const out = D.lp(motor, 2200);
-      D.scale(out, 0.3);
-      D.mixInto(
-        out,
-        D.gen(T, (t) => Math.sin(TAU * 1500 * (1 + 0.01 * sinLfo(t, 0.6)) * t)),
-        0,
-        0.045,
-      );
-      D.mixInto(out, D.lp(D.brown(T, new Rng(23)), 260), 0, 0.5);
-      const gravel = D.mul(
-        D.hp(D.white(T, new Rng(24)), 2200),
-        (t) => 0.05 * (0.5 + 0.5 * sinLfo(t, 11) * sinLfo(t, 4.3)),
-      );
-      D.mixInto(out, gravel, 0, 1);
-      for (let i = 0; i < 6; i++)
-        D.mixInto(out, thump(70, 0.12, 0.04), rng.range(0, T - 0.2), rng.range(0.1, 0.25));
-      return finishLoop(
-        D.buf(T + 1.5).map((_, i) => (i < out.length ? out[i] : out[i - out.length])),
-        0.55,
-      );
-    },
-  },
-  {
-    id: 'rover-start',
-    category: 'Vehicles',
-    title: 'Rover power-up',
-    desc: 'Relay click, then the motor spools up to idle. Plays when you enter the vehicle.',
-    make: () => {
-      const T = 2;
-      const out = D.buf(T);
-      let ph = 0;
-      for (let i = 0; i < out.length; i++) {
-        const t = i / SR;
-        const f = 18 + 34 * D.smooth(0.2, 1.6, t);
-        ph += (TAU * f) / SR;
-        let s = 0;
-        for (let h = 1; h <= 9; h++) s += Math.sin(ph * h + h) / h;
-        out[i] = s * D.smooth(0.15, 0.9, t) * 0.4;
-      }
-      const sig = D.lp(out, 900);
-      D.mixInto(
-        sig,
-        D.gen(T, (t) => Math.sin(TAU * (300 + 520 * D.smooth(0.2, 1.7, t)) * t)),
-        0,
-        0.03,
-      );
-      D.mixInto(sig, click(new Rng(25), 2500, 0.003), 0.05, 0.6);
-      D.mixInto(sig, thump(90, 0.1, 0.03), 0.05, 0.5);
-      return finishShot(sig, 0.7, 0.15);
-    },
-  },
-  {
-    id: 'hover-drone',
-    category: 'Vehicles',
-    title: 'Hover drone / lift (loop)',
-    desc: 'Airy rotor flutter over a steady tone. An alternative flyer or jetpack texture.',
-    loop: true,
-    make: () => {
-      const T = 4;
-      const rng = new Rng(26);
-      const flutter = D.mul(
-        D.bp(D.white(T, rng), 900, 0.7),
-        (t) => 0.45 + 0.55 * Math.pow(0.5 + 0.5 * sinLfo(t, 38), 1.5),
-      );
-      const out = D.scale(flutter, 0.5);
-      D.mixInto(
-        out,
-        D.gen(T, (t) => Math.sin(TAU * 190 * t) + 0.5 * Math.sin(TAU * 380.8 * t)),
-        0,
-        0.08,
-      );
-      D.mixInto(out, D.lp(D.brown(T, new Rng(27)), 180), 0, 0.4);
-      D.mixInto(out, D.hp(D.white(T, new Rng(28)), 5000), 0, 0.02);
-      return finishLoop(
-        D.buf(T + 1.5).map((_, i) => (i < out.length ? out[i] : out[i - out.length])),
-        0.5,
-      );
-    },
-  },
-];
 
 // ---------------------------------------------------------------------------------------------
 // ui & feedback
@@ -1150,237 +895,12 @@ const moments: SoundDef[] = [
   },
 ];
 
-// ---------------------------------------------------------------------------------------------
-// music: three moods
-// ---------------------------------------------------------------------------------------------
-function finishMusic(mix: Buf, wet: number, decay: number, level = 0.7): Buf[] {
-  const st = D.reverb(mix, wet, decay, 0.4, 4);
-  return D.normalize([D.fade(D.dcBlock(st[0]), 0.3, 2.5), D.fade(D.dcBlock(st[1]), 0.3, 2.5)], level);
-}
-
-const music: SoundDef[] = [
-  {
-    id: 'music-wonder',
-    category: 'Music',
-    title: 'Music: Wonder (exploration)',
-    desc: 'Slow evolving pads in D Lydian with sparse bell figures and a deep sub. For discovering a new zone or a vista. About 34 s.',
-    make: () => {
-      const rng = new Rng(201);
-      const T = 32;
-      const mix = D.buf(T + 4);
-      const chords: string[][] = [
-        ['D3', 'A3', 'C#4', 'F#4'],
-        ['G3', 'D4', 'F#4', 'B4'],
-        ['E3', 'B3', 'D4', 'G#4'],
-        ['B2', 'F#3', 'A3', 'D4'],
-      ];
-      chords.forEach((c, k) => {
-        c.forEach((n) => D.mixInto(mix, D.pad(D.note(n), 8.5, 2.6, 3, 0.55), k * 8, 0.22));
-      });
-      ['D1', 'G1', 'E1', 'B0'].forEach((n, k) =>
-        D.mixInto(mix, D.pad(D.note(n), 8.5, 2.5, 3, 0.1), k * 8, 0.35),
-      );
-      const scale = ['D5', 'E5', 'F#5', 'G#5', 'A5', 'B5', 'C#6', 'D6', 'E6', 'F#6'];
-      for (let t = 4; t < T - 2; t += 0.75) {
-        if (rng.next() < 0.5)
-          D.mixInto(
-            mix,
-            D.bell(D.note(rng.pick(scale)), 3.5, 0.5, [1, 2.0, 3.0, 4.2], [1, 0.5, 0.3, 0.15]),
-            t,
-            rng.range(0.4, 0.9) * 0.45,
-          );
-      }
-      D.mixInto(
-        mix,
-        D.mul(D.hp(D.white(T + 4, new Rng(202)), 3000), (t) => 0.004 * (0.5 + 0.5 * sinLfo(t, 0.07))),
-        0,
-        1,
-      );
-      return finishMusic(mix, 0.42, 0.9, 0.7);
-    },
-  },
-  {
-    id: 'music-hope',
-    category: 'Music',
-    title: 'Music: Hope (rebuilding)',
-    desc: 'Warm piano-like melody over broken chords and a soft string bed in C major. For quiet building moments. About 30 s.',
-    make: () => {
-      const bpm = 72;
-      const beat = 60 / bpm;
-      const mix = D.buf(8 * 4 * beat + 4);
-      const progression: [string, string[]][] = [
-        ['C', ['C3', 'G3', 'E4']],
-        ['G', ['B2', 'D3', 'G3', 'D4']],
-        ['Am', ['A2', 'E3', 'C4']],
-        ['F', ['F2', 'C3', 'A3']],
-        ['C', ['C3', 'G3', 'E4']],
-        ['G', ['G2', 'D3', 'B3']],
-        ['F', ['F2', 'C3', 'A3']],
-        ['C', ['C3', 'G3', 'E4']],
-      ];
-      progression.forEach(([, ns], bar) => {
-        const t0 = bar * 4 * beat;
-        ns.forEach((n) => D.mixInto(mix, D.pad(D.note(n), 4 * beat, 1.2, 1.6, 0.4), t0, 0.18));
-        // broken chord in eighths
-        for (let e = 0; e < 8; e++) {
-          const n = ns[e % ns.length];
-          const up = D.note(n) * (e % ns.length === 0 ? 1 : 2);
-          D.mixInto(mix, D.pluck(up, 1.6, 0.4, 0.7), t0 + e * beat * 0.5, e % 2 ? 0.1 : 0.15);
-        }
-      });
-      const mel: [string, number, number][][] = [
-        [
-          ['E5', 0, 1.5],
-          ['G5', 1.5, 0.5],
-          ['A5', 2, 1],
-          ['G5', 3, 1],
-        ],
-        [
-          ['D5', 0, 1.5],
-          ['G5', 1.5, 0.5],
-          ['B5', 2, 2],
-        ],
-        [
-          ['E5', 0, 1],
-          ['A5', 1, 1.5],
-          ['C6', 2.5, 0.5],
-          ['B5', 3, 1],
-        ],
-        [
-          ['A5', 0, 1.5],
-          ['G5', 1.5, 0.5],
-          ['F5', 2, 2],
-        ],
-        [
-          ['E5', 0, 1],
-          ['G5', 1, 1],
-          ['C6', 2, 2],
-        ],
-        [
-          ['B5', 0, 1.5],
-          ['A5', 1.5, 0.5],
-          ['G5', 2, 2],
-        ],
-        [
-          ['A5', 0, 1],
-          ['C6', 1, 1],
-          ['A5', 2, 1],
-          ['F5', 3, 1],
-        ],
-        [
-          ['E5', 0, 3],
-          ['G5', 3, 1],
-        ],
-      ];
-      mel.forEach((bar, b) =>
-        bar.forEach(([n, at, len]) =>
-          D.mixInto(
-            mix,
-            D.pluck(D.note(n), Math.max(1.4, len * beat * 1.4 + 0.8), 0.7, 0.9),
-            b * 4 * beat + at * beat,
-            0.5,
-          ),
-        ),
-      );
-      return finishMusic(mix, 0.3, 0.84, 0.7);
-    },
-  },
-  {
-    id: 'music-heroic',
-    category: 'Music',
-    title: 'Music: Heroic (triumph)',
-    desc: 'Rising brass theme in G major with timpani, strings and a cymbal bloom. For big milestones and boss-like environmental events. About 26 s.',
-    make: () => {
-      const bpm = 100;
-      const beat = 60 / bpm;
-      const bars = 8;
-      const mix = D.buf(bars * 4 * beat + 5);
-      const prog: [string[], string, number][] = [
-        [['G3', 'B3', 'D4'], 'G2', 98],
-        [['F#3', 'A3', 'D4'], 'D2', 73],
-        [['E3', 'G3', 'B3'], 'E2', 82],
-        [['E3', 'G3', 'C4'], 'C2', 65],
-        [['G3', 'B3', 'D4'], 'G2', 98],
-        [['F#3', 'A3', 'D4'], 'D2', 73],
-        [['E3', 'G3', 'C4'], 'C2', 65],
-        [['G3', 'B3', 'D4'], 'G2', 98],
-      ];
-      prog.forEach(([ns, bass, timp], bar) => {
-        const t0 = bar * 4 * beat;
-        ns.forEach((n) => D.mixInto(mix, D.pad(D.note(n), 4 * beat, 0.5, 0.6, 0.9), t0, 0.3));
-        D.mixInto(mix, D.brass(D.note(bass), 4 * beat, 0.08, 0.3), t0, 0.28);
-        D.mixInto(mix, D.timpani(timp, 1.3, 1), t0, 0.7);
-        D.mixInto(mix, D.timpani(timp, 1.3, 1), t0 + 2 * beat, 0.45);
-        if (bar >= 4) D.mixInto(mix, D.timpani(timp * 1.5, 0.9, 1), t0 + 3 * beat, 0.35);
-      });
-      const mel: [string, number, number][][] = [
-        [
-          ['D5', 0, 1],
-          ['G5', 1, 1],
-          ['B5', 2, 2],
-        ],
-        [
-          ['D5', 0, 1.5],
-          ['E5', 1.5, 0.5],
-          ['F#5', 2, 2],
-        ],
-        [
-          ['G5', 0, 1],
-          ['B5', 1, 1],
-          ['E6', 2, 2],
-        ],
-        [
-          ['D6', 0, 1.5],
-          ['C6', 1.5, 0.5],
-          ['G5', 2, 2],
-        ],
-        [
-          ['D5', 0, 1],
-          ['G5', 1, 1],
-          ['B5', 2, 1],
-          ['D6', 3, 1],
-        ],
-        [
-          ['E6', 0, 1.5],
-          ['D6', 1.5, 0.5],
-          ['A5', 2, 2],
-        ],
-        [
-          ['C6', 0, 1],
-          ['E6', 1, 1],
-          ['G6', 2, 2],
-        ],
-        [['G6', 0, 4]],
-      ];
-      mel.forEach((bar, b) =>
-        bar.forEach(([n, at, len]) => {
-          const t = b * 4 * beat + at * beat;
-          D.mixInto(mix, D.brass(D.note(n), len * beat * 0.95, 0.1, 0.35), t, 0.38);
-          D.mixInto(mix, D.brass(D.note(n) / 2, len * beat * 0.95, 0.12, 0.35), t, 0.16);
-        }),
-      );
-      const end = bars * 4 * beat;
-      D.mixInto(
-        mix,
-        D.mul(
-          D.hp(D.white(4, new Rng(301)), 5500),
-          (t) => Math.pow(D.smooth(0, 1.2, t), 2) * Math.exp(-Math.max(0, t - 1.2) / 1.2),
-        ),
-        end - 1.2,
-        0.05,
-      );
-      D.mixInto(mix, D.timpani(98, 2, 1), end, 0.9);
-      return finishMusic(mix, 0.3, 0.85, 0.72);
-    },
-  },
-];
-
 export const LIBRARY: SoundDef[] = [
   ...ambience,
   ...interaction,
-  ...footsteps,
+  ...footstepSounds,
   ...grapple,
-  ...vehicles,
+  ...vehicleSounds,
   ...ui,
   ...moments,
   ...music,

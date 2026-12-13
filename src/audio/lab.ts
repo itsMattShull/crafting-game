@@ -3,6 +3,8 @@ import { SR, toWav } from './dsp';
 
 /** Sound lab: audition every sound in the library. The worker source is injected by the build. */
 declare const __WORKER_SRC__: string | undefined;
+/** id -> data URI of a pre-rendered file (set by the standalone build). */
+declare const __PRERENDERED__: Record<string, string> | undefined;
 
 const root = document.getElementById('lab')!;
 let ctx: AudioContext | null = null;
@@ -21,9 +23,22 @@ const waiting = new Map<string, (b: Float32Array[]) => void>();
 worker.onmessage = (e: MessageEvent<{ id: string; chs: Float32Array[] }>) =>
   waiting.get(e.data.id)?.(e.data.chs);
 
+async function loadFile(id: string): Promise<AudioBuffer> {
+  const url =
+    (typeof __PRERENDERED__ !== 'undefined' && __PRERENDERED__?.[id]) ||
+    `${import.meta.env?.BASE_URL ?? '/'}audio/music/${id}.mp3`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`missing ${url}; run npm run audio:music`);
+  ctx ??= new AudioContext();
+  const ab = await ctx.decodeAudioData(await res.arrayBuffer());
+  cache.set(id, ab);
+  return ab;
+}
+
 function render(id: string): Promise<AudioBuffer> {
   const hit = cache.get(id);
   if (hit) return Promise.resolve(hit);
+  if (LIBRARY.find((s) => s.id === id)?.category === 'Music') return loadFile(id);
   return new Promise((resolve) => {
     waiting.set(id, (c) => {
       ctx ??= new AudioContext();
@@ -82,6 +97,7 @@ async function play(def: SoundDef, card: HTMLElement) {
 
 async function download(def: SoundDef) {
   await render(def.id);
+  if (!chans.has(def.id)) return;
   const blob = new Blob([toWav(chans.get(def.id)!) as BlobPart], { type: 'audio/wav' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

@@ -34,3 +34,5 @@ The look is driven by one value, `terraform` (0 ruined, 1 restored), which contr
 ## Sound
 
 All audio is synthesized in code (`src/audio/`), with no recorded assets: `dsp.ts` is the toolkit, `library.ts` defines every sound (ambience per stage and time of day, interaction, footsteps, grapple, vehicles, UI, regrowth moments, music). Audition them with `npm run dev` then open `/sound-lab.html`, or render WAVs with `npx tsx tools/render-audio.ts out/`.
+
+Music is soft solo piano built from real sampled piano (Salamander Grand Piano, CC BY 3.0, see `assets/samples/salamander/LICENSE.md`; credit it in the game). Because it needs the samples, the music is pre-rendered to `public/audio/music/*.mp3` with `npm run audio:music` (needs ffmpeg).
