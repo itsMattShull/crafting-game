@@ -7,6 +7,9 @@ import type { TerraformUniform } from './terrain';
 import { buildRocks } from './rocks';
 import { hasVegKit, vegMaterial, vegVariants, type VegKind } from './vegkit';
 
+/** Off by design: grass and flowers are machine-grown, not world-scattered. */
+const NATURAL_GROUND_COVER = false;
+
 function colorize(g: THREE.BufferGeometry, hex: number, jitter = 0.08): THREE.BufferGeometry {
   const c = new THREE.Color(hex);
   const src = g.index ? g.toNonIndexed() : g;
@@ -118,37 +121,69 @@ function buildGeometries() {
     branch(1.5, 0.8, 3.0, 4.2),
     branch(1.1, -0.7, 4.4, 4.8),
   ])!;
-  // grass tuft: crossed curved blades, dark roots to bright tips
+  // grass tuft: a fan of tapered, bent blades of varied height, width and colour (dark roots to bright tips)
   const blades: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 4; i++) {
-    const p = new THREE.PlaneGeometry(0.18, 1.1, 1, 3);
-    p.translate(0, 0.55, 0);
+  const bladeCount = 11;
+  for (let i = 0; i < bladeCount; i++) {
+    const r1 = Math.abs(Math.sin(i * 12.9898 + 1.3));
+    const r2 = Math.abs(Math.sin(i * 78.233 + 4.1));
+    const r3 = Math.abs(Math.sin(i * 37.719 + 2.7));
+    const h = 0.55 + r1 * 0.75;
+    const w = 0.07 + r2 * 0.06;
+    const p = new THREE.PlaneGeometry(w, h, 1, 5);
+    p.translate(0, h / 2, 0);
     const pos = p.attributes.position;
+    const lean = 0.25 + r3 * 0.55;
     for (let v = 0; v < pos.count; v++) {
-      const y = pos.getY(v) / 1.1;
-      pos.setX(v, pos.getX(v) * (1 - y * 0.95));
-      pos.setZ(v, y * y * 0.3);
+      const y = pos.getY(v) / h;
+      pos.setX(v, pos.getX(v) * (1 - y * y * 0.97)); // wide at the root, needle tip
+      pos.setZ(v, y * y * lean * h); // arc outward
     }
-    p.rotateY((i * Math.PI) / 4 + 0.2);
+    p.rotateY(i * 2.399 + r2 * 0.6); // golden-angle fan
+    p.translate(Math.sin(i * 5.1) * 0.07, 0, Math.cos(i * 3.7) * 0.07);
     const nn = p.attributes.normal;
     for (let v = 0; v < nn.count; v++) nn.setXYZ(v, 0, 1, 0);
-    const cg = colorize(stripUv(p), 0x86bb4a, 0.2);
+    const cg = colorize(stripUv(p), 0xffffff, 0);
     const col = cg.attributes.color;
+    const base = new THREE.Color().setHSL(0.2 + r2 * 0.07, 0.5 + r1 * 0.15, 0.5 + r3 * 0.12);
     for (let v = 0; v < col.count; v++) {
-      const k = 0.4 + cg.attributes.position.getY(v) * 0.8;
-      col.setXYZ(v, col.getX(v) * k, col.getY(v) * k, col.getZ(v) * k);
+      const k = 0.32 + (cg.attributes.position.getY(v) / h) * 0.95;
+      col.setXYZ(v, base.r * k, base.g * k, base.b * k);
     }
     blades.push(cg);
   }
   const grass = mergeGeometries(blades)!;
-  const flower = colorize(stripUv(new THREE.IcosahedronGeometry(0.11, 0)), 0xffffff, 0.1);
-  flower.translate(0, 0.42, 0);
+  // flower: thin stem (grass-tinted) and a separate head (flower-tinted): five petals round a dark eye
+  const stem = new THREE.CylinderGeometry(0.012, 0.02, 0.45, 4, 2);
+  stem.translate(0, 0.225, 0);
+  const stemG = colorize(stripUv(stem), 0x6e9a40, 0.1);
+  const petals: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 6; i++) {
+    const pt = new THREE.PlaneGeometry(0.075, 0.13, 1, 2);
+    pt.translate(0, 0.075, 0);
+    const pp = pt.attributes.position;
+    for (let v = 0; v < pp.count; v++) {
+      const y = pp.getY(v) / 0.14;
+      pp.setX(v, pp.getX(v) * (1 - y * 0.35));
+      pp.setZ(v, y * y * 0.03);
+    }
+    pt.rotateX(-1.15); // open like a cup
+    pt.rotateY((i / 6) * Math.PI * 2);
+    const nn = pt.attributes.normal;
+    for (let v = 0; v < nn.count; v++) nn.setXYZ(v, 0, 1, 0);
+    petals.push(colorize(stripUv(pt), 0xffffff, 0.06));
+  }
+  const eye = colorize(stripUv(new THREE.IcosahedronGeometry(0.035, 0)), 0x3a2a10, 0);
+  eye.translate(0, 0.012, 0);
+  const flower = mergeGeometries([...petals, eye])!;
+  flower.translate(0, 0.45, 0);
+  const flowerStem = stemG;
   const pillar = mergeGeometries([
     colorize(stripUv(new THREE.BoxGeometry(0.7, 3.4, 0.7)), 0x8a8780, 0.15).translate(0, 1.7, 0),
     cyl(0.04, 0.04, 1.1, 3.3, 0x6a3b25, 4),
     colorize(stripUv(new THREE.BoxGeometry(0.5, 0.5, 0.5)), 0x8a8780, 0.1).translate(0.5, 0.25, 0.3),
   ])!;
-  return { pine, broad, dead, grass, flower, pillar };
+  return { pine, broad, dead, grass, flower, flowerStem, pillar };
 }
 
 let shared: ReturnType<typeof buildGeometries> | null = null;
@@ -208,7 +243,7 @@ export class Vegetation {
         .setHSL(0.27 + (s.threshold - 0.5) * 0.08, 0.55, 0.62 + s.scale * 0.1)
         .multiplyScalar(1.5);
     const grassTint = (s: Scatter) =>
-      new THREE.Color().setHSL(0.22 + (s.threshold - 0.5) * 0.12, 0.5, 0.6).multiplyScalar(1.4);
+      new THREE.Color().setHSL(0.22 + (s.threshold - 0.5) * 0.12, 0.55, 0.52).multiplyScalar(1.1);
     const flowerPalette = [0xffffff, 0xffe066, 0xff8fb8, 0xb892ff, 0xff7a59];
     const flowerTint = (s: Scatter) =>
       new THREE.Color(flowerPalette[Math.floor(s.rot * 10) % 5]).multiplyScalar(1.4);
@@ -236,8 +271,13 @@ export class Vegetation {
       this.add(g.broad, live, broads, 1.2, true, +1, treeTint);
       this.add(g.dead, dry, trees, 1.0, true, -1);
     }
-    this.add(g.grass, leafy, grass, 1.0, false, +1, grassTint);
-    this.add(g.flower, leafy, flowers, 1.0, false, +1, flowerTint, 0.55);
+    // Grass and flowers only exist where the player grows them (Grass / Flower machines, flowers need seeds),
+    // so the world no longer scatters them on its own. The ground still turns green via the terrain shader.
+    if (NATURAL_GROUND_COVER) {
+      this.add(g.grass, leafy, grass, 1.0, false, +1, grassTint);
+      this.add(g.flowerStem, leafy, flowers, 1.0, false, +1, grassTint, 0.55);
+      this.add(g.flower, leafy, flowers, 1.0, false, +1, flowerTint, 0.55);
+    }
     for (const r of buildRocks(cx, cz, seed, density, blocked, hf, rng)) {
       this.rockMeshes.push(r);
       this.group.add(r);
