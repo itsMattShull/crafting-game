@@ -127,7 +127,7 @@ export function buildRocks(
         sc.set(scale, scale * (0.9 + s.threshold * 0.2), scale);
         m.compose(pos, q, sc);
         mesh.setMatrixAt(i, m);
-        const k = 1.5 + s.threshold * 0.5;
+        const k = 0.9 + s.threshold * 0.3;
         mesh.setColorAt(i, col.setRGB(k, k, k * 0.98));
       });
       mesh.castShadow = true;
