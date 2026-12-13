@@ -28,6 +28,33 @@ function play(
 function chord(mix: Buf, bar: number, notes: string[], beat: number, vel: number, len = 4, at = 0) {
   notes.forEach((n, i) => play(mix, bar, `${at + i * 0.12}:${n}:${len}:${vel}`, beat, vel));
 }
+/** Soft sustained pad under a chord: slow attack, heavily low-passed so it never sounds like a synth. */
+function warm(mix: Buf, bar: number, notes: string[], beat: number, level = 0.1, bars = 1) {
+  const len = 4 * beat * bars;
+  for (const n of notes) {
+    const f = D.note(n);
+    const p = D.lp(D.lp(D.pad(f, len, 1.6, 2.2, 0.15, 0.0015), 900, 0.5), 1100, 0.5);
+    D.mixInto(mix, p, bar * 4 * beat, level / notes.length ** 0.5);
+  }
+}
+/** Very gentle flute-like sine voice doubling a melody (same event format as play). */
+function flute(mix: Buf, bar: number, evs: Ev, beat: number, level = 0.1) {
+  for (const e of evs.split(/\s+/).filter(Boolean)) {
+    const [b, n, l] = e.split(':');
+    const f = D.note(n);
+    const len = parseFloat(l) * beat + 0.4;
+    const at = bar * 4 * beat + parseFloat(b) * beat + 0.03;
+    const t = D.tone(
+      f,
+      len,
+      [1, 0.14, 0.03],
+      (x) => Math.min(1, x / 0.35) * Math.exp(-Math.max(0, x - (len - 0.6)) / 0.25) * 0.9,
+      0.0025,
+      4.8,
+    );
+    D.mixInto(mix, D.lp(t, 2200, 0.5), at, level);
+  }
+}
 function finish(mix: Buf, wet: number, level = 0.55): Buf[] {
   const soft = D.lp(mix, 3400, 0.6);
   const st = D.reverb(soft, wet, 0.86, 0.55, 4);
@@ -39,7 +66,7 @@ export const music: SoundDef[] = [
     id: 'music-wonder',
     category: 'Music',
     title: 'Music: Wonder (exploration)',
-    desc: 'Solo soft piano in D major, slow and sparse with plenty of silence, like a calm walk. About 50 s.',
+    desc: 'Soft piano with a warm pad and a gentle flute-like voice, D major, slow and sparse, like a calm walk. About 50 s.',
     make: () => {
       const beat = 60 / 52;
       const mix = D.buf(11 * 4 * beat + 6);
@@ -67,6 +94,8 @@ export const music: SoundDef[] = [
         '0.5:F#5:1.5 2.5:D5:3',
       ];
       mel.forEach((m, i) => play(mix, i, m, beat, 0.5));
+      lh.forEach((c, i) => warm(mix, i, c.slice(1), beat, 0.12));
+      mel.forEach((m, i) => flute(mix, i, m, beat, 0.07));
       play(mix, 4, '3.5:D6:1:0.22', beat);
       play(mix, 8, '3:A6:1:0.2', beat);
       return finish(mix, 0.38);
@@ -76,7 +105,7 @@ export const music: SoundDef[] = [
     id: 'music-hope',
     category: 'Music',
     title: 'Music: Hope (rebuilding)',
-    desc: 'Gentle piano arpeggios with a simple tune in C major, a little warmer and more flowing. About 52 s.',
+    desc: 'Gentle piano arpeggios with a soft pad and flute-like tune in C major, a little warmer and more flowing. About 52 s.',
     make: () => {
       const beat = 60 / 64;
       const bars = 12;
@@ -117,6 +146,8 @@ export const music: SoundDef[] = [
         '0:G5:2 2:D5:1 3:B4:1',
       ];
       mel.forEach((m, i) => play(mix, i, m, beat, 0.52));
+      prog.forEach((c, i) => warm(mix, i, c, beat, 0.12));
+      mel.forEach((m, i) => flute(mix, i, m, beat, 0.07));
       play(mix, 11, '3.5:C5:4:0.3', beat);
       return finish(mix, 0.34);
     },
@@ -125,7 +156,7 @@ export const music: SoundDef[] = [
     id: 'music-heroic',
     category: 'Music',
     title: 'Music: Courage (triumph, soft)',
-    desc: 'Warm piano with octave bass and a very soft string swell, uplifting but gentle. Replaces the brass version. About 45 s.',
+    desc: 'Warm piano with octave bass, a soft pad and a gentle flute-like line, uplifting but gentle. Replaces the brass version. About 45 s.',
     make: () => {
       const beat = 60 / 68;
       const bars = 10;
@@ -164,6 +195,8 @@ export const music: SoundDef[] = [
         '0:B5:1 1:D6:1 2:G6:4',
       ];
       mel.forEach((m, i) => play(mix, i, m, beat, 0.6));
+      prog.forEach(([, bass, up], i) => warm(mix, i, [...bass, ...up], beat, 0.14));
+      mel.forEach((m, i) => flute(mix, i, m, beat, 0.08));
       return finish(mix, 0.4, 0.58);
     },
   },

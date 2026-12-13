@@ -131,21 +131,21 @@ export const vehicleSounds: SoundDef[] = [
       const T = 8;
       const eng = engine(
         T,
-        (t) => 2250 + 220 * Math.sin(TAU * 0.25 * t) + 50 * Math.sin(TAU * 1.3 * t + 2),
+        (t) => 1750 + 160 * Math.sin(TAU * 0.25 * t) + 40 * Math.sin(TAU * 1.3 * t + 2),
         311,
-        { drive: 0.8 },
+        { drive: 0.4 },
       );
       D.scale(eng, 0.7);
       const out = new Float32Array(eng.length);
       D.mixInto(out, eng, 0, 1);
-      D.mixInto(out, roadNoise(T, 312, 1), 0, 0.9);
+      D.mixInto(out, roadNoise(T, 312, 0.55), 0, 0.9);
       D.mixInto(
         out,
         D.mul(D.bp(D.pink(T, new Rng(313)), 650, 0.6), () => 0.05),
         0,
         1,
       );
-      return loopFrom(out, 0.55);
+      return loopFrom(D.lp(D.lp(out, 1400, 0.6), 1800, 0.5), 0.3);
     },
   },
   {
