@@ -4,6 +4,7 @@ import { scatterChunk, type HeightFn, type Scatter } from '../sim/terrain';
 import { hash2 } from '../sim/rng';
 import { injectGrow } from './grow';
 import type { TerraformUniform } from './terrain';
+import { buildRocks } from './rocks';
 
 function colorize(g: THREE.BufferGeometry, hex: number, jitter = 0.08): THREE.BufferGeometry {
   const c = new THREE.Color(hex);
@@ -141,14 +142,12 @@ function buildGeometries() {
   const grass = mergeGeometries(blades)!;
   const flower = colorize(stripUv(new THREE.IcosahedronGeometry(0.11, 0)), 0xffffff, 0.1);
   flower.translate(0, 0.42, 0);
-  const rock = blob(1, 1, 9, 0x77695a, 0.62);
-  const slab = colorize(stripUv(new THREE.BoxGeometry(2.8, 0.4, 1.9)), 0x8a8780, 0.15);
   const pillar = mergeGeometries([
     colorize(stripUv(new THREE.BoxGeometry(0.7, 3.4, 0.7)), 0x8a8780, 0.15).translate(0, 1.7, 0),
     cyl(0.04, 0.04, 1.1, 3.3, 0x6a3b25, 4),
     colorize(stripUv(new THREE.BoxGeometry(0.5, 0.5, 0.5)), 0x8a8780, 0.1).translate(0.5, 0.25, 0.3),
   ])!;
-  return { pine, broad, dead, grass, flower, rock, slab, pillar };
+  return { pine, broad, dead, grass, flower, pillar };
 }
 
 let shared: ReturnType<typeof buildGeometries> | null = null;
@@ -176,6 +175,8 @@ function material(
 export class Vegetation {
   readonly group = new THREE.Group();
   private meshes: THREE.InstancedMesh[] = [];
+  /** Rocks share the kit's geometry, so only the instance buffers are released. */
+  private rockMeshes: THREE.InstancedMesh[] = [];
 
   constructor(
     cx: number,
@@ -197,9 +198,6 @@ export class Vegetation {
     const broads = trees.filter((_, i) => i % 2 === 1);
     const grass = keep(scatterChunk(cx, cz, seed, 2, Math.round(1000 * density), rng, 0.8, hf));
     const flowers = keep(scatterChunk(cx, cz, seed, 4, Math.round(170 * density), rng, 0.85, hf));
-    const rocks = keep(scatterChunk(cx, cz, seed, 3, Math.round(8 * density), rng, 0, hf));
-    const boulders = keep(scatterChunk(cx, cz, seed, 5, Math.round(1 * density), rng, 0, hf));
-    const slabs = keep(scatterChunk(cx, cz, seed, 6, Math.round(6 * density), rng, 0.9, hf));
     const pillars = keep(scatterChunk(cx, cz, seed, 7, Math.round(3 * density), rng, 0.9, hf));
 
     const treeTint = (s: Scatter) =>
@@ -211,8 +209,6 @@ export class Vegetation {
     const flowerPalette = [0xffffff, 0xffe066, 0xff8fb8, 0xb892ff, 0xff7a59];
     const flowerTint = (s: Scatter) =>
       new THREE.Color(flowerPalette[Math.floor(s.rot * 10) % 5]).multiplyScalar(1.4);
-    const rockTint = (s: Scatter) =>
-      new THREE.Color().setHSL(0.08, 0.12, 0.45 + s.threshold * 0.3).multiplyScalar(1.6);
 
     const live = material('veg-grow', terraform, { rough: 0.85 });
     const dry = material('veg-dead', terraform, { rough: 1 });
@@ -225,9 +221,10 @@ export class Vegetation {
     this.add(g.dead, dry, trees, 1.0, true, -1);
     this.add(g.grass, leafy, grass, 1.0, false, +1, grassTint);
     this.add(g.flower, leafy, flowers, 1.0, false, +1, flowerTint, 0.55);
-    this.add(g.rock, solid, rocks, 1.5, true, 0, rockTint);
-    this.add(g.rock, solid, boulders, 4.2, true, 0, rockTint);
-    this.add(g.slab, solid, slabs, 1.0, true, 0, undefined, 0, 0.3);
+    for (const r of buildRocks(cx, cz, seed, density, blocked, hf, rng)) {
+      this.rockMeshes.push(r);
+      this.group.add(r);
+    }
     this.add(g.pillar, solid, pillars, 1.0, true, 0, undefined, 0, 0.12);
   }
 
@@ -273,6 +270,7 @@ export class Vegetation {
   }
 
   dispose() {
+    for (const m of this.rockMeshes) m.dispose();
     for (const m of this.meshes) {
       m.geometry.dispose();
       m.dispose();

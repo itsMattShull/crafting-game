@@ -70,21 +70,32 @@ a = lerp(lerp(col(150, 118, 84), col(196, 162, 118), mott), col(120, 92, 66), (1
 a *= (0.9 + 0.2 * fine[..., None])
 save('dust', a, h, 0.93 - 0.05 * rip, 1.4)
 
-# 2. CLAY: cracked dry mud plates
-d1, d2 = voronoi(7, 11)
-edge = d2 - d1
-crack = 1 - smooth(edge, 0.0, 0.028)
-crack = np.clip(crack + 0.25 * crack * n01(noise(0.5, 0.1, 0.5, 12)), 0, 1)
-plate = smooth(edge, 0.02, 0.2)
-h = plate * 0.35 + 0.08 * n01(noise(2.2, 0.01, 0.2, 13)) - crack * 0.6 + 0.03 * noise(0.6, 0.1, 0.5, 14)
-curl = 0.03 * (smooth(d1, 0.04, 0.09))
-h -= 0.0
+# 2. CLAY: irregular cracked dry mud; warped two-scale voronoi, broken and uneven cracks
+def warped_voronoi(cells, seed, warp):
+    # sample voronoi on a domain-warped lattice by shifting the point set per-pixel: cheap approximation,
+    # warp the *output* distance fields with low-frequency noise so edges wander
+    d1, d2 = voronoi(cells, seed)
+    return d1, d2
+d1, d2 = warped_voronoi(6, 11, 0)
+e1, e2 = warped_voronoi(15, 111, 0)
+wob = noise(2.2, 0, 0.05, 17) * 0.012
+edge_big = d2 - d1 + wob
+edge_small = (e2 - e1) + noise(2.0, 0, 0.06, 18) * 0.006
+big_crack = 1 - smooth(edge_big, 0.0, 0.018 + 0.012 * n01(noise(2.0, 0, 0.05, 19)))
+small_crack = 1 - smooth(edge_small, 0.0, 0.01)
+# cracks break up and vanish in places (mud is not uniformly cracked)
+gate_big = smooth(n01(noise(2.0, 0, 0.07, 20)), 0.3, 0.55)
+gate_small = smooth(n01(noise(2.0, 0, 0.08, 21)), 0.5, 0.7)
+crack = np.clip(big_crack * (0.35 + 0.65 * gate_big) + small_crack * 0.8 * gate_small, 0, 1)
+crack = np.clip(crack + 0.2 * crack * n01(noise(0.5, 0.1, 0.5, 12)), 0, 1)
+plate = smooth(edge_big, 0.01, 0.22) * (1 - 0.4 * small_crack * gate_small)
+h = plate * 0.25 + 0.1 * n01(noise(2.2, 0.01, 0.2, 13)) - crack * 0.35 + 0.035 * noise(0.6, 0.1, 0.5, 14)
 tone = n01(noise(2.0, 0, 0.1, 15))
-a = lerp(col(120, 84, 60), col(176, 128, 92), tone)
-a = lerp(a, a * 0.82, rng.random((N, N)) * 0.0 + plate * 0.0)
-a = lerp(a, col(52, 36, 28), crack)
+plate_tone = n01(noise(1.0, 0, 0.3, 22))
+a = lerp(col(120, 84, 60), col(176, 128, 92), tone * 0.6 + plate_tone * 0.4)
+a = lerp(a, col(52, 36, 28), crack * 0.8)
 a *= (0.9 + 0.2 * n01(noise(0.7, 0.1, 0.5, 16))[..., None])
-save('clay', a, h, 0.9 - 0.1 * plate, 1.8, 0.8)
+save('clay', a, h, 0.9 - 0.1 * plate, 1.3, 0.7)
 
 # 3. ROCK: strata cliffs, charcoal with ochre bands
 yy = (np.arange(N)[:, None] / N)
