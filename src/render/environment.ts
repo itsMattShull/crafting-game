@@ -143,6 +143,7 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
   scene.add(sun, sun.target);
 
   const tmp = new THREE.Color();
+  const lightDir = new THREE.Vector3();
   const orange = new THREE.Color();
   const day = new THREE.Color();
   const night = new THREE.Color();
@@ -202,12 +203,17 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
         .lerp(GREEN.sunColor, e)
         .lerp(orange, twi * 0.7);
       // one directional light: the sun by day, the moon by night
-      const useSun = sy > -0.03;
-      const sunI = lerp(RUINED.sunIntensity, GREEN.sunIntensity, e) * smooth(-0.02, 0.14, sy);
-      const moonI = 0.55 * smooth(0.02, -0.15, sy);
+      // after sunset a low warm "afterglow" keeps raking the ground (light dir clamped just above the horizon)
+      const useSun = sy > -0.22;
+      const sunBase = lerp(RUINED.sunIntensity, GREEN.sunIntensity, e);
+      const sunI = sunBase * Math.max(smooth(-0.04, 0.09, sy), 0.5 * smooth(-0.22, -0.03, sy));
+      const moonI = 0.55 * smooth(-0.22, -0.36, sy);
       sun.color.copy(useSun ? env.sunColor : MOON);
       sun.intensity = useSun ? sunI : moonI;
-      sun.position.copy(focus).addScaledVector(useSun ? sunDir : moonDir, 200);
+      if (useSun) {
+        lightDir.set(sunDir.x, Math.max(sunDir.y, 0.1), sunDir.z).normalize();
+      } else lightDir.copy(moonDir);
+      sun.position.copy(focus).addScaledVector(lightDir, 200);
       sun.target.position.copy(focus);
 
       hemi.color
@@ -217,9 +223,10 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       hemi.groundColor
         .copy(RUINED.hemiGround)
         .lerp(GREEN.hemiGround, e)
-        .multiplyScalar(lerp(0.4, 1, dayF));
+        .multiplyScalar(lerp(0.4, 1, dayF))
+        .lerp(tmp.copy(orange).multiplyScalar(0.55), twi * 0.7); // warm dusk bounce off the ground
       hemi.intensity =
-        lerp(RUINED.hemiIntensity, GREEN.hemiIntensity, e) * lerp(0.3, 0.6, dayF) * (1 + twi * 0.6);
+        lerp(RUINED.hemiIntensity, GREEN.hemiIntensity, e) * lerp(0.3, 0.6, dayF) * (1 + twi * 1.7);
 
       sky.position.copy(focus);
       // re-bake reflections when the sky has changed enough (throttled)
@@ -236,7 +243,7 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       scene.environmentIntensity = (lerp(0.55, 0.95, dayF) + twi * 0.35) * lerp(0.75, 1, e);
       env.grade.sat = lerp(RUINED.sat, GREEN.sat, e) * lerp(0.85, 1, dayF);
       env.grade.bloom = lerp(RUINED.bloom, GREEN.bloom, e) + nightF * 0.22;
-      env.grade.exposure = lerp(RUINED.exposure, GREEN.exposure, e) * lerp(1.35, 1, dayF);
+      env.grade.exposure = lerp(RUINED.exposure, GREEN.exposure, e) * lerp(1.35, 1, dayF) * (1 + twi * 0.22);
     },
   };
   return env;
