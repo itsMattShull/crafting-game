@@ -31,6 +31,7 @@ const params = new URLSearchParams(location.search);
 const world = createWorld(Number(params.get('seed') ?? 1337));
 applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
 if (params.has('time')) applyCommand(world, { type: 'setTime', hour: Number(params.get('time')) });
+const waterWarp = Number(params.get('waterwarp') ?? 1); // debug: speed up the water rise
 const freezeTime = params.get('freeze') === '1';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -67,6 +68,25 @@ scene.add(groundCover.group);
   });
 const post = createPost(renderer, scene, camera, terrain.terraform, { ao: params.get('ao') !== '0' });
 const water = createWater(scene);
+{
+  // in-the-moment alert only: no forecasts or markers (design decision), just a warning and the rise itself
+  const toast = document.createElement('div');
+  toast.style.cssText =
+    'position:fixed;top:14%;left:50%;transform:translateX(-50%);padding:8px 18px;border-radius:6px;background:rgba(10,30,40,.72);color:#cfeeff;font:600 15px system-ui;letter-spacing:.04em;opacity:0;transition:opacity .6s;pointer-events:none;z-index:20';
+  document.body.appendChild(toast);
+  let hide = 0;
+  water.onEvent((e) => {
+    toast.textContent =
+      e.phase === 'warning'
+        ? 'The water will rise in 2 minutes'
+        : e.phase === 'rising'
+          ? 'The water is rising'
+          : 'The water has settled';
+    toast.style.opacity = '1';
+    clearTimeout(hide);
+    hide = window.setTimeout(() => (toast.style.opacity = '0'), e.phase === 'rising' ? 8000 : 5000);
+  });
+}
 water.material.uniforms.uSunDir.value = env.sunDir;
 water.material.uniforms.uHorizon.value = env.horizon;
 water.material.uniforms.uZenith.value = env.zenith;
@@ -342,7 +362,7 @@ function frame(now: number) {
   camera.quaternion.setFromEuler(euler);
 
   env.apply(shown, world.time, camera.position);
-  water.update(shown, camera);
+  water.update(shown, camera, dt * waterWarp);
   water.material.uniforms.uTime.value = now / 1000;
   water.material.uniforms.uFogDensity.value = env.fog.density;
   water.material.uniforms.uDay.value = 1 - env.night;

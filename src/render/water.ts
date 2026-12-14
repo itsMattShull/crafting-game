@@ -1,6 +1,25 @@
 import * as THREE from 'three';
 import { waterLevel, waterTime } from './terrain';
 
+/** Seven announced water levels (metres, world Y). Step 0 is the starting lake; each later step is announced, then rises. */
+export const WATER_STEPS = Array.from({ length: 7 }, (_, k) => {
+  const u = k / 6;
+  return -26 + 22 * u * u * (3 - 2 * u);
+});
+export const WARN_SECONDS = 120;
+export const RISE_SECONDS = 60;
+export type WaterPhase = 'idle' | 'warning' | 'rising';
+export interface WaterEvent {
+  phase: 'warning' | 'rising' | 'risen';
+  step: number;
+}
+
+/** Which step the restoration level has reached: step k unlocks at terraform 0.12 + 0.88 * k / 6. */
+export function waterStepFor(terraform: number): number {
+  if (terraform < 0.1) return -1;
+  return Math.min(6, Math.max(0, Math.floor(((terraform - 0.12) / 0.88) * 6 + 1e-6)));
+}
+
 /** Large animated water plane that follows the camera. Level and visibility are driven by restoration. */
 export function createWater(scene: THREE.Scene) {
   const mat = new THREE.ShaderMaterial({
@@ -70,12 +89,62 @@ export function createWater(scene: THREE.Scene) {
   mesh.renderOrder = 2;
   mesh.frustumCulled = false;
   scene.add(mesh);
+  // stepped rise: when restoration reaches a new step the player gets a warning, then the lake climbs over a minute
+  let level = WATER_STEPS[0];
+  let step = -1;
+  let from = level;
+  let phase: WaterPhase = 'idle';
+  let clock = 0;
+  let initialised = false;
+  const listeners: ((e: WaterEvent) => void)[] = [];
   return {
     mesh,
-    update(terraform: number, camera: THREE.Camera) {
+    onEvent(fn: (e: WaterEvent) => void) {
+      listeners.push(fn);
+    },
+    /** Time until the next rise lands, for HUD use; 0 when nothing is pending. */
+    get secondsToRise() {
+      return phase === 'warning'
+        ? WARN_SECONDS - clock + RISE_SECONDS
+        : phase === 'rising'
+          ? RISE_SECONDS - clock
+          : 0;
+    },
+    update(terraform: number, camera: THREE.Camera, dt = 0) {
       const t = terraform;
-      const rise = Math.min(1, Math.max(0, (t - 0.12) / 0.88));
-      const level = -26 + 22 * rise * rise * (3 - 2 * rise);
+      const target = waterStepFor(t);
+      if (!initialised) {
+        initialised = true;
+        step = Math.max(target, 0);
+        level = WATER_STEPS[step];
+      } else if (target > step && phase === 'idle') {
+        phase = 'warning';
+        clock = 0;
+        listeners.forEach((f) => f({ phase: 'warning', step: step + 1 }));
+      } else if (target < step) {
+        // restoration slid back (debug slider): follow instantly, no drama
+        step = Math.max(target, 0);
+        level = WATER_STEPS[step];
+        phase = 'idle';
+      }
+      if (phase !== 'idle') {
+        clock += dt;
+        if (phase === 'warning' && clock >= WARN_SECONDS) {
+          phase = 'rising';
+          clock = 0;
+          from = level;
+          listeners.forEach((f) => f({ phase: 'rising', step: step + 1 }));
+        }
+        if (phase === 'rising') {
+          const k = Math.min(1, clock / RISE_SECONDS);
+          level = from + (WATER_STEPS[step + 1] - from) * (k * k * (3 - 2 * k));
+          if (k >= 1) {
+            step += 1;
+            phase = 'idle';
+            listeners.forEach((f) => f({ phase: 'risen', step }));
+          }
+        }
+      }
       waterLevel.value = t < 0.1 ? -100 : level;
       mesh.visible = t >= 0.1;
       mesh.position.set(
