@@ -50,6 +50,20 @@ export async function loadVegKit(url = `${import.meta.env.BASE_URL}models/terr_v
       }
       v.parts.push({ geometry: g, leaf });
     });
+    // The leaf atlas is hot-swappable: if public/terrain/veg/leaf_atlas.png exists it replaces the GLB's baked copy
+    // (same 2x2 layout), so foliage art can improve without rebuilding the model.
+    try {
+      const tex = await new THREE.TextureLoader().loadAsync(
+        `${import.meta.env.BASE_URL}terrain/veg/leaf_atlas.png`,
+      );
+      tex.flipY = false;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      tex.needsUpdate = true;
+      leafMap = tex;
+    } catch {
+      /* keep the baked atlas */
+    }
     kit = [...byName.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => v);
   } catch (err) {
     console.warn('vegetation kit failed to load', err);
