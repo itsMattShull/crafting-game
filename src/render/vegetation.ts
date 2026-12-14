@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { scatterChunk, type HeightFn, type Scatter } from '../sim/terrain';
+import { CHUNK_SIZE, scatterChunk, type HeightFn, type Scatter } from '../sim/terrain';
 import { hash2 } from '../sim/rng';
 import { injectGrow } from './grow';
 import type { TerraformUniform } from './terrain';
 import { buildRocks } from './rocks';
-import { hasVegKit, vegMaterial, vegVariants, type VegKind } from './vegkit';
+import { hasVegKit, leafLod, vegMaterial, vegVariants, type VegKind } from './vegkit';
 
 /** Off by design: grass and flowers are machine-grown, not world-scattered. */
 const NATURAL_GROUND_COVER = false;
@@ -219,12 +219,22 @@ export function groundCoverKit(terraform: TerraformUniform) {
   };
 }
 
+/** ?lod=0 pins full detail everywhere, for before/after comparison. */
+const NO_LOD = new URLSearchParams(location.search).get('lod') === '0';
+
 export class Vegetation {
   readonly group = new THREE.Group();
   private meshes: THREE.InstancedMesh[] = [];
   /** Rocks share the kit's geometry, so only the instance buffers are released. */
   private rockMeshes: THREE.InstancedMesh[] = [];
   private terraform: TerraformUniform | null = null;
+  /** Foliage meshes by level of detail (0 = full). Only one level per chunk is visible at a time. */
+  private lodMeshes: THREE.InstancedMesh[][] = [[], [], []];
+  private level = 0;
+  private tKey = -1;
+  private shadows = true;
+  private readonly centreX: number;
+  private readonly centreZ: number;
 
   constructor(
     cx: number,
@@ -237,6 +247,8 @@ export class Vegetation {
     density = 1,
   ) {
     this.terraform = terraform;
+    this.centreX = (cx + 0.5) * CHUNK_SIZE;
+    this.centreZ = (cz + 0.5) * CHUNK_SIZE;
     shared ??= buildGeometries();
     const g = shared;
     const rng = (a: number, b: number, i: number, salt: number) =>
@@ -245,8 +257,12 @@ export class Vegetation {
     const trees = keep(scatterChunk(cx, cz, seed, 1, Math.round(30 * density), rng, 0.84, hf));
     const pines = trees.filter((_, i) => i % 2 === 0);
     const broads = trees.filter((_, i) => i % 2 === 1);
-    const grass = keep(scatterChunk(cx, cz, seed, 2, Math.round(1000 * density), rng, 0.8, hf));
-    const flowers = keep(scatterChunk(cx, cz, seed, 4, Math.round(170 * density), rng, 0.85, hf));
+    const grass = NATURAL_GROUND_COVER
+      ? keep(scatterChunk(cx, cz, seed, 2, Math.round(1000 * density), rng, 0.8, hf))
+      : [];
+    const flowers = NATURAL_GROUND_COVER
+      ? keep(scatterChunk(cx, cz, seed, 4, Math.round(170 * density), rng, 0.85, hf))
+      : [];
     const pillars = keep(scatterChunk(cx, cz, seed, 7, Math.round(3 * density), rng, 0.9, hf));
 
     const treeTint = (s: Scatter) =>
@@ -307,8 +323,8 @@ export class Vegetation {
     threshold = -1,
     tilt = 0,
     opts: { swap?: (s: Scatter) => number; leaf?: boolean; thr?: (s: Scatter) => number } = {},
-  ) {
-    if (!items.length) return;
+  ): THREE.InstancedMesh | undefined {
+    if (!items.length) return undefined;
     const g = geo.clone();
     const thr = new Float32Array(items.length);
     const swp = new Float32Array(items.length);
@@ -334,12 +350,26 @@ export class Vegetation {
     g.setAttribute('aThr', new THREE.InstancedBufferAttribute(thr, 1));
     g.setAttribute('aSwap', new THREE.InstancedBufferAttribute(swp, 1));
     if (opts.leaf) mesh.userData.noAO = true;
+    // terraform range in which any instance has a non-zero scale (mirrors injectGrow); outside it the whole mesh is hidden
+    if (mode !== 0) {
+      let lo = 9;
+      let hi = -9;
+      let sw = 0;
+      for (let i = 0; i < thr.length; i++) {
+        const th = Math.abs(thr[i]) * 0.85;
+        lo = Math.min(lo, th);
+        hi = Math.max(hi, th + 0.15);
+        sw = Math.max(sw, swp[i] > 0 ? swp[i] + 0.1 : 9);
+      }
+      mesh.userData.visRange = mode < 0 ? [-1, hi] : [lo, sw >= 9 ? 9 : sw];
+    }
     mesh.castShadow = cast;
     mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
     mesh.instanceMatrix.needsUpdate = true;
     this.meshes.push(mesh);
     this.group.add(mesh);
+    return mesh;
   }
 
   /** Place instances of a kit plant: items are spread over the kit's variants, one InstancedMesh per variant part. */
@@ -360,24 +390,69 @@ export class Vegetation {
         const tint = part.leaf
           ? (s: Scatter) => new THREE.Color().setScalar(0.82 + 0.36 * ((s.threshold * 7.31 + s.scale) % 1))
           : undefined;
-        this.add(
-          part.geometry,
-          vegMaterial(part.leaf, this.terraform!),
-          groups[vi],
-          sizeMul,
-          true,
-          mode,
-          tint,
-          -1,
-          0,
-          {
-            swap,
-            leaf: part.leaf,
-            thr,
-          },
-        );
+        const levels = part.leaf || kind === 'dead' || kind === 'broad' || kind === 'pine' ? 3 : 1;
+        for (let lv = 0; lv < levels; lv++) {
+          const mesh = this.add(
+            leafLod(part, lv),
+            vegMaterial(part.leaf, this.terraform!),
+            groups[vi],
+            sizeMul,
+            true,
+            mode,
+            tint,
+            -1,
+            0,
+            { swap, leaf: part.leaf, thr },
+          );
+          if (mesh && levels > 1) {
+            mesh.visible = lv === 0;
+            mesh.userData.lod = lv + 1;
+            this.lodMeshes[lv].push(mesh);
+          }
+        }
       }
     });
+  }
+
+  /**
+   * Distance LOD, called every frame with the camera position: nearby chunks use full foliage, further ones use
+   * cards-thinned copies (same silhouette), and only close chunks cast shadows (the shadow box is ~70 m anyway).
+   * Thresholds have a little hysteresis so a chunk on a boundary does not flicker.
+   */
+  updateLod(x: number, z: number) {
+    const d = NO_LOD ? 0 : Math.hypot(x - this.centreX, z - this.centreZ);
+    const h = 8;
+    let lv = this.level;
+    if (lv === 0 && d > 100 + h) lv = 1;
+    else if (lv === 1 && d < 100 - h) lv = 0;
+    else if (lv === 1 && d > 185 + h) lv = 2;
+    else if (lv === 2 && d < 185 - h) lv = 1;
+    const t = this.terraform?.value ?? 1;
+    const tKey = Math.round(t * 200);
+    if (lv !== this.level || tKey !== this.tKey) {
+      this.level = lv;
+      this.tKey = tKey;
+      // hide meshes whose instances are all still zero-scale (unsprouted or fully withered): they would only cost triangles
+      this.lodMeshes.forEach((list, i) => list.forEach((m) => (m.visible = i === lv && this.inRange(m, t))));
+      for (const m of this.meshes) if (!m.userData.lod && m.userData.visRange) m.visible = this.inRange(m, t);
+      // distant rocks: thin the (randomly ordered) instances instead of drawing every small stone
+      const frac = [1, 0.55, 0.3][lv];
+      for (const m of this.rockMeshes) {
+        m.userData.full ??= m.count;
+        m.count = Math.max(1, Math.ceil((m.userData.full as number) * frac));
+      }
+    }
+    const shadows = this.shadows ? d < 130 + h : d < 130 - h;
+    if (shadows !== this.shadows) {
+      this.shadows = shadows;
+      for (const m of this.meshes) m.castShadow = shadows;
+      for (const m of this.rockMeshes) m.castShadow = shadows;
+    }
+  }
+
+  private inRange(m: THREE.Object3D, t: number) {
+    const r = m.userData.visRange as [number, number] | undefined;
+    return !r || (t >= r[0] && t <= r[1]);
   }
 
   dispose() {

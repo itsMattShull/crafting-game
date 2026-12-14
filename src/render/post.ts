@@ -100,6 +100,15 @@ export function createPost(
         }
       });
     };
+    // AO is soft and edge-aware denoised, so it is computed at reduced resolution (the biggest single post cost on big
+    // displays) and upsampled; ?aoscale=1 restores full resolution for comparison
+    const aoScale = Math.min(
+      1,
+      Math.max(0.25, Number(new URLSearchParams(location.search).get('aoscale') ?? 0.5)),
+    );
+    const aoSetSize = gtao.setSize.bind(gtao);
+    gtao.setSize = (w: number, h: number) =>
+      aoSetSize(Math.max(1, Math.round(w * aoScale)), Math.max(1, Math.round(h * aoScale)));
     composer.addPass(gtao);
   }
   const bloom = new UnrealBloomPass(size, 0.3, 0.7, 1.05);

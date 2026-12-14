@@ -288,6 +288,7 @@ export class TerrainRenderer {
         vegBudget--;
       }
     }
+    for (const c of this.chunks.values()) c.veg?.updateLod(x, z);
     const wanted: [number, number, number][] = [];
     for (let dz = -R; dz <= R; dz++)
       for (let dx = -R; dx <= R; dx++)
