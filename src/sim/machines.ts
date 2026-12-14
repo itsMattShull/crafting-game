@@ -166,7 +166,8 @@ export function nearMachine(machines: readonly Machine[], x: number, z: number, 
 
 /** Advance machine processes by `dt` seconds of game time. */
 export function stepMachines(machines: Machine[], dt: number, rate: number) {
-  for (const m of machines) if (m.working && m.crop) m.crop.growth += dt * rate;
+  for (const m of machines)
+    if (m.working && m.crop) m.crop.growth = Math.min(CROP_STAGE_SECONDS * 3, m.crop.growth + dt * rate); // ripe crops wait to be harvested
 }
 
 /** First machine along a ray (origin, unit dir), within `maxDist` metres. */
