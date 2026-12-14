@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, type HeightFn } from '../sim/terrain';
-import { makeDetailTexture, loadDustBasinTextures, TERRAIN_ZONES, type TerrainZone } from './textures';
+import { makeDetailTexture, loadDustBasinTextures } from './textures';
 import { Vegetation } from './vegetation';
 
 export interface TerraformUniform {
@@ -11,9 +11,9 @@ export const waterLevel: TerraformUniform = { value: -100 };
 /** Seconds, for shoreline foam and lake-bed caustics (set by the water each frame). */
 export const waterTime: TerraformUniform = { value: 0 };
 
-function makeTerrainMaterial(terraform: TerraformUniform, zone: TerrainZone): THREE.MeshStandardMaterial {
+function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMaterial {
   const detail = makeDetailTexture();
-  const pbr = loadDustBasinTextures(512, zone);
+  const pbr = loadDustBasinTextures();
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTerraform = terraform;
@@ -181,12 +181,8 @@ export class TerrainRenderer {
   constructor(
     private seed: number,
     public radius = 3,
-    zone: string | null = null,
   ) {
-    const z = (TERRAIN_ZONES as readonly string[]).includes(zone ?? '')
-      ? (zone as TerrainZone)
-      : 'dust-basin';
-    this.material = makeTerrainMaterial(this.terraform, z);
+    this.material = makeTerrainMaterial(this.terraform);
     this.field = (x, z) => heightAt(x, z, seed);
   }
 
