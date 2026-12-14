@@ -3,6 +3,17 @@
  * All mutations go through commands so a server can later validate and replicate them.
  */
 import { findPlacement, type PieceType, type Structure } from './build';
+import {
+  CROP_KINDS,
+  cropStage,
+  findMachinePlacement,
+  isGrowCell,
+  levelOf,
+  stepMachines,
+  type CropKind,
+  type Machine,
+  type MachineType,
+} from './machines';
 
 export const SIM_DT = 1 / 60;
 
@@ -13,6 +24,11 @@ export interface WorldState {
   /** 0 = ruined and harsh, 1 = fully restored. Placeholder for the real 4-meter Vitality Index. */
   terraform: number;
   structures: Structure[];
+  machines: Machine[];
+  /** Harvested food by crop. */
+  inventory: Record<CropKind, number>;
+  /** Multiplier on crop growth time (debug: ?grow=10). */
+  growRate: number;
   nextId: number;
   /** Hour of day, 0..24. */
   time: number;
@@ -26,10 +42,28 @@ export type Command =
   /** Placement is re-derived and validated from the aim point, so a server can run the same command. */
   | { type: 'place'; piece: PieceType; aimX: number; aimZ: number; variant: number; rot: number }
   | { type: 'remove'; id: number }
+  | { type: 'placeMachine'; machine: MachineType; aimX: number; aimZ: number; rot: number }
+  | { type: 'removeMachine'; id: number }
+  /** Swap a Grass Spreader / Flower Bloomer / Storage for its next (+1) or previous (-1) level. */
+  | { type: 'levelMachine'; id: number; delta: number }
+  | { type: 'toggleMachine'; id: number }
+  | { type: 'plantCrop'; id: number; crop: CropKind }
+  | { type: 'harvest'; id: number }
   | { type: 'setTime'; hour: number };
 
 export function createWorld(seed = 1337): WorldState {
-  return { version: 1, seed, tick: 0, terraform: 0, structures: [], nextId: 1, time: 10.5 };
+  return {
+    version: 1,
+    seed,
+    tick: 0,
+    terraform: 0,
+    structures: [],
+    machines: [],
+    inventory: { berry: 0, potato: 0, gourd: 0 },
+    growRate: 1,
+    nextId: 1,
+    time: 10.5,
+  };
 }
 
 /** Returns false if the command was rejected. */
@@ -47,6 +81,53 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'setTime':
       state.time = ((cmd.hour % 24) + 24) % 24;
       return true;
+    case 'placeMachine': {
+      const p = findMachinePlacement(state, cmd.machine, cmd.aimX, cmd.aimZ, cmd.rot);
+      if (!p.valid) return false;
+      state.machines.push({
+        id: state.nextId++,
+        type: p.type,
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        rot: p.rot,
+        working: true,
+      });
+      return true;
+    }
+    case 'removeMachine': {
+      const i = state.machines.findIndex((m) => m.id === cmd.id);
+      if (i < 0) return false;
+      state.machines.splice(i, 1);
+      return true;
+    }
+    case 'levelMachine': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m) return false;
+      const next = levelOf(m.type, cmd.delta);
+      if (next === m.type) return false;
+      m.type = next;
+      return true;
+    }
+    case 'toggleMachine': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m) return false;
+      m.working = !m.working;
+      return true;
+    }
+    case 'plantCrop': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !isGrowCell(m.type) || m.crop || !CROP_KINDS.includes(cmd.crop)) return false;
+      m.crop = { kind: cmd.crop, growth: 0 };
+      return true;
+    }
+    case 'harvest': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m?.crop || !cropStage(m.crop.growth).ripe) return false;
+      state.inventory[m.crop.kind]++;
+      m.crop.growth = 0; // the bed replants itself
+      return true;
+    }
     case 'remove': {
       const i = state.structures.findIndex((s) => s.id === cmd.id);
       if (i < 0) return false;
@@ -72,6 +153,7 @@ export function addStarterBase(state: WorldState, cx: number, cz: number): void 
 
 export function stepWorld(state: WorldState, advanceTime = true): void {
   state.tick++;
+  stepMachines(state.machines, SIM_DT, state.growRate);
   if (advanceTime) state.time = (state.time + (SIM_DT * 24) / DAY_SECONDS) % 24;
 }
 
