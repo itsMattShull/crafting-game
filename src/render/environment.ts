@@ -115,7 +115,7 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
         // cloud layer: a flat deck projected from above, thin and streaky when ruined, billowy when restored
         if (d.y > 0.02) {
           vec2 cp = d.xz / (d.y + 0.18) * 1.6 + vec2(uTime * 0.004, uTime * 0.0015);
-          float dens = fbm(cp * vec2(1.0, 1.0 + uHaze * 1.4));
+          float dens = fbm(cp * vec2(1.0, 1.0 + uHaze * 0.45));
           float cov = mix(0.5, 0.62, uCloud);
           float c = smoothstep(cov, cov + 0.22, dens);
           c *= smoothstep(0.02, 0.28, d.y);

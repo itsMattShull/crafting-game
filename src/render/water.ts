@@ -55,11 +55,13 @@ export function createWater(scene: THREE.Scene) {
         // warp the wave domain so the sinusoids never line up into a visible grid
         p += vec2(sin(p.y * 0.21 + uTime * 0.35), cos(p.x * 0.17 - uTime * 0.3)) * 2.2 + vec2(sin(p.y * 0.83 - uTime * 0.6), cos(p.x * 0.71 + uTime * 0.5)) * 0.35;
         // layered travelling waves, plus fine ripples that only matter up close
-        float dx = wave(p, vec2(1.0, 0.2), 0.9, 1.3) * 0.07 + wave(p, vec2(0.3, 1.0), 2.1, 1.9) * 0.045 + wave(p, vec2(-0.7, 0.6), 4.3, 2.7) * 0.03
-                 + wave(p, vec2(0.8, -0.6), 8.7, 3.4) * 0.02 + wave(p, vec2(-0.2, -0.9), 13.1, 4.1) * 0.012;
-        float dz = wave(p, vec2(0.1, 1.0), 1.1, 1.1) * 0.07 + wave(p, vec2(1.0, -0.4), 2.7, 2.3) * 0.045 + wave(p, vec2(0.5, 0.8), 5.1, 3.1) * 0.03
-                 + wave(p, vec2(-0.9, 0.3), 9.3, 3.7) * 0.02 + wave(p, vec2(0.6, 0.7), 14.7, 4.5) * 0.012;
         float dist = length(cameraPosition - vWP);
+        // the fine ripples alias into stripes at range (worst when the sun is low), so they fade out with distance
+        float fineK = 1.0 - smoothstep(18.0, 70.0, dist);
+        float dx = wave(p, vec2(1.0, 0.2), 0.9, 1.3) * 0.07 + wave(p, vec2(0.3, 1.0), 2.1, 1.9) * 0.045 + wave(p, vec2(-0.7, 0.6), 4.3, 2.7) * 0.03
+                 + (wave(p, vec2(0.8, -0.6), 8.7, 3.4) * 0.02 + wave(p, vec2(-0.2, -0.9), 13.1, 4.1) * 0.012) * fineK;
+        float dz = wave(p, vec2(0.1, 1.0), 1.1, 1.1) * 0.07 + wave(p, vec2(1.0, -0.4), 2.7, 2.3) * 0.045 + wave(p, vec2(0.5, 0.8), 5.1, 3.1) * 0.03
+                 + (wave(p, vec2(-0.9, 0.3), 9.3, 3.7) * 0.02 + wave(p, vec2(0.6, 0.7), 14.7, 4.5) * 0.012) * fineK;
         float calm = 1.0 / (1.0 + dist * 0.02);
         vec3 n = normalize(vec3(dx * calm, 1.0, dz * calm));
         vec3 V = normalize(cameraPosition - vWP);
