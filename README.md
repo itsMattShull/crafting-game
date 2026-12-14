@@ -27,6 +27,17 @@ Debug URL params: `?t=0.5` (restoration), `?time=18` (hour), `?freeze=1` (stop t
 
 The look is driven by one value, `terraform` (0 ruined, 1 restored), which controls sky, fog, sun, terrain colouring, vegetation, bloom and grading. It becomes the 4 meters (Air, Water, Soil, Life) later.
 
+## Machines
+
+39 machine models (power, water, industry, life, terraforming) live in `public/models/machines`. They are built from the Blender exports by `node tools/build-machines.mjs [path/to/art/export]`, which copies the GLBs, shrinks their embedded 2048 px AO maps with `tools/shrink_glb_textures.py` (Python + Pillow; geometry stays Meshopt-compressed and untouched) and regenerates `src/sim/machine-data.gen.ts` (footprints from model bounds, animation clips, mist nozzle points). Re-run it whenever the art changes.
+
+- **Build mode, Tab** switches between buildings and machines. `[` `]` or the wheel pick a machine, `-` `=` pick the level of Grass Spreader / Flower Bloomer / Storage, R rotates. Footprint = the model's ground bounding box; machines collide, keep props out from under them and refuse overlaps and ground that varies by more than 1 m.
+- **Aim at a machine:** `T` pause/resume its work animation, `U` / `J` level up/down, right click (build mode) removes. Storage, Battery and Solar Cell Array are static by design.
+- **Grow Cell:** `C` chooses a crop, `F` plants it. It grows through three stage models (stock seedlings are hidden while a crop is planted), shows food when ripe, and `F` harvests it into the food counter. Debug: `?grow=20` speeds up growth.
+- **Grass Spreader / Flower Bloomer** drive `GroundCover` (radius and flower tiers per level) and emit mist from the exported nozzle points, which ride on the spinning head. Grass nozzle points were not exported, so `build-machines.mjs` derives them from `_grass_machine()` in `art/tools/kit_machines.py`.
+- **Performance:** each model's primitives are merged into one draw call per node (vertex-colour material plus the baked AO map). Quality presets set machine draw distance (70/110/160 m), animation distance (25/45/70 m) and mist density; machines beyond 70 m drop out of the shadow pass.
+- Debug: `?machines=grass_2,x,z,rot;grow_cell,x,z,0` places machines at startup, `?build=1&tab=machines&machine=flower` opens the machine palette.
+
 ## Building on slopes
 
 Each piece levels a rectangular pad of ground under itself (`padOf` in `src/sim/build.ts`): the terrain is cut or filled to the floor height and blends back to the natural ground over a few metres, so doors meet the ground instead of a tall wall. Terrain meshes and physics colliders under a changed pad are rebuilt on the spot, and removing the piece restores the natural ground. Sites needing more than 3.5 m of cut or fill are refused (the ghost goes red). Pads are derived from the structure list, never stored, so saves stay "seed + changes".

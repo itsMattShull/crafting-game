@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, type HeightFn } from '../sim/terrain';
 import { worldBoxes, type Structure } from '../sim/build';
+import { MACHINE_DATA, machineBox, type Machine } from '../sim/machines';
 
 export { RAPIER };
 
@@ -9,6 +10,7 @@ export class Physics {
   readonly world: RAPIER.World;
   private colliders = new Map<string, RAPIER.Collider>();
   private structureColliders = new Map<number, RAPIER.Collider[]>();
+  private machineColliders = new Map<number, { type: string; collider: RAPIER.Collider }>();
 
   /** Terrain height including levelled building pads; set by the game when structures change. */
   field: HeightFn;
@@ -90,6 +92,32 @@ export class Physics {
           ),
         ),
       );
+    }
+  }
+
+  /** One footprint-sized box per machine, so the player cannot walk through them. */
+  syncMachines(machines: Machine[]) {
+    const live = new Map(machines.map((m) => [m.id, m]));
+    for (const [id, c] of this.machineColliders) {
+      const m = live.get(id);
+      // a levelled-up machine keeps its id but has a new footprint
+      if (!m || m.type !== c.type) {
+        this.world.removeCollider(c.collider, false);
+        this.machineColliders.delete(id);
+      }
+    }
+    for (const m of machines) {
+      if (this.machineColliders.has(m.id)) continue;
+      const b = machineBox(m);
+      const h = MACHINE_DATA[m.type].h;
+      const collider = this.world.createCollider(
+        RAPIER.ColliderDesc.cuboid(b.hx, h / 2 + 0.3, b.hz).setTranslation(
+          b.cx,
+          m.y + h / 2 - 0.3 + 0.3,
+          b.cz,
+        ),
+      );
+      this.machineColliders.set(m.id, { type: m.type, collider });
     }
   }
 

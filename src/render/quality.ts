@@ -25,6 +25,10 @@ export interface QualitySettings {
   vegRadius: number;
   /** Real point lights near the camera (each one adds work to every lit pixel). */
   lamps: number;
+  /** Machines: draw distance and animation distance in metres, and mist particle density (0 = off). */
+  machineDraw: number;
+  machineAnim: number;
+  mist: number;
 }
 
 export const QUALITY: Record<QualityName, QualitySettings> = {
@@ -42,6 +46,9 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     terrainRadius: 2,
     vegRadius: 1,
     lamps: 1,
+    machineDraw: 70,
+    machineAnim: 25,
+    mist: 0,
   },
   medium: {
     label: 'Medium',
@@ -57,6 +64,9 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     terrainRadius: 3,
     vegRadius: 2,
     lamps: 2,
+    machineDraw: 110,
+    machineAnim: 45,
+    mist: 0.6,
   },
   high: {
     label: 'High',
@@ -72,6 +82,9 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     terrainRadius: 3,
     vegRadius: 2,
     lamps: 4,
+    machineDraw: 160,
+    machineAnim: 70,
+    mist: 1,
   },
 };
 export const QUALITY_ORDER: QualityName[] = ['low', 'medium', 'high'];

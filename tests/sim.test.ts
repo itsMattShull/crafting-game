@@ -62,6 +62,9 @@ describe('world', () => {
       tick: 1,
       terraform: 1,
       structures: [],
+      machines: [],
+      inventory: { berry: 0, potato: 0, gourd: 0 },
+      growRate: 1,
       nextId: 1,
       time: 10.5,
     });

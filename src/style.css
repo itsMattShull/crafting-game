@@ -182,3 +182,33 @@ body.playing #start {
     monospace;
   pointer-events: none;
 }
+
+#machine-hud {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(10, 30, 40, 0.6);
+  color: #cfeeff;
+  font: 600 13px system-ui;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+}
+#machine-prompt {
+  position: fixed;
+  left: 50%;
+  top: 56%;
+  transform: translateX(-50%);
+  max-width: 70vw;
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: rgba(10, 30, 40, 0.72);
+  color: #e8f6ff;
+  font: 600 14px system-ui;
+  text-align: center;
+  pointer-events: none;
+}
+#machine-prompt:empty {
+  display: none;
+}

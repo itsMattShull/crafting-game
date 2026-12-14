@@ -5,6 +5,24 @@ import { GroundCover } from './render/groundcover';
 import { Physics } from './physics/physics';
 import { PlayerBody, type PlayerInput } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
+import { MachineRenderer, machineGlow, type MachineInstance } from './render/machines';
+import { CropVisuals } from './render/crops';
+import { Mist } from './render/mist';
+import {
+  CROP_KINDS,
+  CROP_STAGE_SECONDS,
+  MACHINE_DATA,
+  MACHINE_FAMILIES,
+  aimMachineRay,
+  cropStage,
+  findMachinePlacement,
+  isStatic,
+  machineBox,
+  nearMachine,
+  type CropKind,
+  type Machine,
+  type MachinePlacement,
+} from './sim/machines';
 import { createEnvironment } from './render/environment';
 import { createPost } from './render/post';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from './render/quality';
@@ -30,6 +48,7 @@ import { FixedStepper, SIM_DT, addStarterBase, applyCommand, createWorld, stepWo
 const params = new URLSearchParams(location.search);
 const world = createWorld(Number(params.get('seed') ?? 1337));
 applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
+world.growRate = Number(params.get('grow') ?? 1);
 if (params.has('time')) applyCommand(world, { type: 'setTime', hour: Number(params.get('time')) });
 const waterWarp = Number(params.get('waterwarp') ?? 1); // debug: speed up the water rise
 const freezeTime = params.get('freeze') === '1';
@@ -93,6 +112,12 @@ water.material.uniforms.uZenith.value = env.zenith;
 water.material.uniforms.uSunColor.value = env.sunColor;
 water.material.uniforms.uFogColor.value = env.fog.color;
 
+const machines = new MachineRenderer();
+scene.add(machines.group);
+const crops = new CropVisuals();
+const mist = new Mist();
+scene.add(mist.points);
+
 // ---- quality presets ----------------------------------------------------------------------------
 let quality: QualityName = initialQuality(params.get('quality'));
 let activeLamps: number = QUALITY[quality].lamps;
@@ -113,6 +138,8 @@ function applyQuality(name: QualityName) {
   terrain.vegDensity = q.vegDensity;
   terrain.resetVegetation();
   activeLamps = q.lamps;
+  machines.options = { drawRadius: q.machineDraw, animRadius: q.machineAnim };
+  mist.density = q.mist;
   qualitySelect.value = name;
 }
 const qualitySelect = document.getElementById('quality') as HTMLSelectElement;
@@ -125,7 +152,8 @@ qualitySelect.addEventListener('change', () => {
 });
 applyQuality(quality);
 
-terrain.blocked = (x, z) => nearStructure(world.structures, x, z, 2.5);
+terrain.blocked = (x, z) =>
+  nearStructure(world.structures, x, z, 2.5) || nearMachine(world.machines, x, z, 1.2);
 const buildings = new BuildingRenderer();
 scene.add(buildings.group);
 
@@ -142,7 +170,25 @@ const spawnZ = 6;
 const baseAt = params.get('base')?.split(',').map(Number) ?? [0, -14];
 addStarterBase(world, baseAt[0], baseAt[1]);
 
+// Debug: ?machines=type,x,z,rot;... places machines (type is a key of MACHINE_DATA, e.g. grass_2 or grow_cell)
+(params.get('machines') ?? '')
+  .split(';')
+  .filter(Boolean)
+  .forEach((t) => {
+    const [type, x, z, rot] = t.split(',');
+    if (MACHINE_DATA[type])
+      applyCommand(world, {
+        type: 'placeMachine',
+        machine: type,
+        aimX: Number(x),
+        aimZ: Number(z),
+        rot: Number(rot ?? 0),
+      });
+  });
+
 let builtKey = '';
+let machineKey = '';
+const coverTypes = new Map<number, string>();
 let footprints = new Map<number, (typeof world.structures)[number]>();
 const invalidate = (st: (typeof world.structures)[number]) => {
   const f = footprint(st);
@@ -152,7 +198,48 @@ const invalidate = (st: (typeof world.structures)[number]) => {
   dirty.push([p.x0 - p.fall, p.z0 - p.fall, p.x1 + p.fall, p.z1 + p.fall]);
 };
 const dirty: [number, number, number, number][] = [];
+function syncMachines() {
+  // cheap change signature: ids, types and working flags
+  let h = world.machines.length;
+  for (const m of world.machines)
+    h =
+      (Math.imul(h, 31) +
+        m.id * 7 +
+        m.type.length * 131 +
+        m.type.charCodeAt(m.type.length - 1) +
+        (m.working ? 1 : 0)) |
+      0;
+  const key = String(h);
+  if (key === machineKey) return;
+  machineKey = key;
+  machines.sync(world.machines);
+  physics.syncMachines(world.machines);
+  // grass and flower machines spread ground cover around themselves
+  const live = new Set<number>();
+  for (const m of world.machines) {
+    const d = MACHINE_DATA[m.type];
+    if (d.family !== 'grass' && d.family !== 'flower') continue;
+    live.add(m.id);
+    if (coverTypes.get(m.id) === m.type) continue;
+    coverTypes.set(m.id, m.type);
+    const b = machineBox(m);
+    groundCover.set({
+      id: `m${m.id}`,
+      kind: d.family === 'grass' ? 'grass' : 'flower',
+      level: d.level as 1 | 2 | 3 | 4,
+      x: b.cx,
+      z: b.cz,
+    });
+  }
+  for (const id of [...coverTypes.keys()])
+    if (!live.has(id)) {
+      groundCover.remove(`m${id}`);
+      coverTypes.delete(id);
+    }
+}
+
 function syncStructures() {
+  syncMachines();
   const key = `${world.nextId}:${world.structures.length}`;
   if (key === builtKey) return;
   builtKey = key;
@@ -191,20 +278,65 @@ const input = (): PlayerInput => ({
 });
 
 // ---- build mode -------------------------------------------------------------------------------
+type BuildTab = 'structures' | 'machines';
 let buildMode = params.get('build') === '1';
+let buildTab: BuildTab = params.get('tab') === 'machines' ? 'machines' : 'structures';
 let selected: PieceType = (params.get('piece') as PieceType) ?? 'room';
 let variant = Number(params.get('variant') ?? 0);
 let freeRot = 0;
 let placement: Placement | null = null;
+// machines tab: a family (Grass Spreader, Grow Cell, ...), its level, and the crop a Grow Cell will be planted with
+let famIdx = Math.max(
+  0,
+  MACHINE_FAMILIES.findIndex((f) => f.family === params.get('machine')),
+);
+let levelIdx = 0;
+let machineRot = 0;
+let machinePlacement: MachinePlacement | null = null;
+let cropPick: CropKind = 'berry';
+const machineType = () => {
+  const f = MACHINE_FAMILIES[famIdx];
+  return f.types[Math.min(levelIdx, f.types.length - 1)];
+};
 const hotbar = document.getElementById('hotbar')!;
 function renderHotbar() {
   hotbar.style.display = buildMode ? 'flex' : 'none';
+  if (buildTab === 'machines') {
+    // a window of nine families around the selected one
+    const n = MACHINE_FAMILIES.length;
+    const start = Math.min(Math.max(0, famIdx - 4), Math.max(0, n - 9));
+    const f = MACHINE_FAMILIES[famIdx];
+    hotbar.innerHTML =
+      MACHINE_FAMILIES.slice(start, start + 9)
+        .map(
+          (x, i) =>
+            `<div class="slot${start + i === famIdx ? ' on' : ''}"><b>${start + i + 1}</b>${x.label}</div>`,
+        )
+        .join('') +
+      `<div class="hint">${f.label}${f.types.length > 1 ? ` · level ${Math.min(levelIdx, f.types.length - 1) + 1}/${f.types.length} (- / = to change)` : ''} · [ ] or wheel: choose · Click place · Right-click remove · R rotate · Tab: buildings</div>`;
+    return;
+  }
   hotbar.innerHTML =
     PIECE_ORDER.map(
       (t, i) => `<div class="slot${t === selected ? ' on' : ''}"><b>${i + 1}</b>${PIECES[t].label}</div>`,
-    ).join('') + `<div class="hint">Click place · Right-click remove · R rotate/cycle port · B exit</div>`;
+    ).join('') +
+    `<div class="hint">Click place · Right-click remove · R rotate/cycle port · Tab: machines · B exit</div>`;
 }
 renderHotbar();
+function pickFamily(delta: number) {
+  const n = MACHINE_FAMILIES.length;
+  famIdx = (((famIdx + delta) % n) + n) % n;
+  levelIdx = 0;
+  renderHotbar();
+}
+
+// HUD: harvested food, and a prompt for the machine under the crosshair
+const machineHud = document.createElement('div');
+machineHud.id = 'machine-hud';
+document.getElementById('hud')!.appendChild(machineHud);
+const machinePrompt = document.createElement('div');
+machinePrompt.id = 'machine-prompt';
+document.getElementById('hud')!.appendChild(machinePrompt);
 
 addEventListener('keydown', (e) => {
   keys.add(e.code);
@@ -212,16 +344,62 @@ addEventListener('keydown', (e) => {
     buildMode = !buildMode;
     renderHotbar();
   }
+  if (buildMode && e.code === 'Tab') {
+    e.preventDefault();
+    buildTab = buildTab === 'structures' ? 'machines' : 'structures';
+    renderHotbar();
+  }
   const n = Number(e.code.replace('Digit', ''));
-  if (buildMode && n >= 1 && n <= PIECE_ORDER.length) {
+  if (buildMode && buildTab === 'structures' && n >= 1 && n <= PIECE_ORDER.length) {
     selected = PIECE_ORDER[n - 1];
     variant = 0;
     renderHotbar();
+  } else if (buildMode && buildTab === 'machines' && n >= 1 && n <= 9) {
+    const n9 = MACHINE_FAMILIES.length;
+    const start = Math.min(Math.max(0, famIdx - 4), Math.max(0, n9 - 9));
+    if (start + n - 1 < n9) {
+      famIdx = start + n - 1;
+      levelIdx = 0;
+      renderHotbar();
+    }
   }
   if (buildMode && e.code === 'KeyR') {
-    if (placement?.snapped) variant++;
+    if (buildTab === 'machines') machineRot++;
+    else if (placement?.snapped) variant++;
     else freeRot++;
   }
+  if (buildMode && buildTab === 'machines') {
+    if (e.code === 'BracketRight') pickFamily(1);
+    if (e.code === 'BracketLeft') pickFamily(-1);
+    if (e.code === 'Equal' || e.code === 'Minus') {
+      levelIdx = Math.max(
+        0,
+        Math.min(MACHINE_FAMILIES[famIdx].types.length - 1, levelIdx + (e.code === 'Equal' ? 1 : -1)),
+      );
+      renderHotbar();
+    }
+  }
+  // machine interaction works in or out of build mode
+  if (document.pointerLockElement === canvas && !e.repeat) {
+    const m = currentAim().machine;
+    if (e.code === 'KeyC') {
+      cropPick = CROP_KINDS[(CROP_KINDS.indexOf(cropPick) + 1) % CROP_KINDS.length];
+    } else if (m) {
+      if (e.code === 'KeyF') {
+        if (m.type === 'grow_cell') {
+          if (!m.crop) applyCommand(world, { type: 'plantCrop', id: m.id, crop: cropPick });
+          else applyCommand(world, { type: 'harvest', id: m.id });
+        }
+      } else if (e.code === 'KeyT') applyCommand(world, { type: 'toggleMachine', id: m.id });
+      else if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
+      else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
+      syncStructures();
+    }
+  }
+});
+addEventListener('wheel', (e) => {
+  if (buildMode && buildTab === 'machines' && document.pointerLockElement === canvas)
+    pickFamily(e.deltaY > 0 ? 1 : -1);
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -229,6 +407,20 @@ addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('mousedown', (e) => {
   if (!buildMode || document.pointerLockElement !== canvas) return;
   const ray = currentAim();
+  if (buildTab === 'machines') {
+    if (e.button === 0 && machinePlacement)
+      applyCommand(world, {
+        type: 'placeMachine',
+        machine: machinePlacement.type,
+        aimX: ray.aimX,
+        aimZ: ray.aimZ,
+        rot: machineRot,
+      });
+    else if (e.button === 2 && ray.machine)
+      applyCommand(world, { type: 'removeMachine', id: ray.machine.id });
+    syncStructures();
+    return;
+  }
   if (e.button === 0 && placement) {
     applyCommand(world, {
       type: 'place',
@@ -247,13 +439,61 @@ addEventListener('mousedown', (e) => {
 
 const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const fwd = new THREE.Vector3();
-function currentAim() {
+const aimOrigin: [number, number, number] = [0, 0, 0];
+const aimDir: [number, number, number] = [0, 0, 0];
+function currentAim(): {
+  hit: ReturnType<typeof aimRay>;
+  machine: Machine | null;
+  aimX: number;
+  aimZ: number;
+} {
   fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
-  const hit = aimRay(world, [camera.position.x, camera.position.y, camera.position.z], [fwd.x, fwd.y, fwd.z]);
+  aimOrigin[0] = camera.position.x;
+  aimOrigin[1] = camera.position.y;
+  aimOrigin[2] = camera.position.z;
+  aimDir[0] = fwd.x;
+  aimDir[1] = fwd.y;
+  aimDir[2] = fwd.z;
+  const hit = aimRay(world, aimOrigin, aimDir);
+  // a machine in front of the terrain or building hit is what the player is pointing at
+  const mh = aimMachineRay(world.machines, aimOrigin, aimDir);
+  const hitDist = hit
+    ? Math.hypot(
+        hit.point[0] - camera.position.x,
+        hit.point[1] - camera.position.y,
+        hit.point[2] - camera.position.z,
+      )
+    : Infinity;
+  const machine = mh && mh.dist <= hitDist + 0.3 ? mh.machine : null;
   const aimX = hit ? hit.point[0] : camera.position.x + fwd.x * 8;
   const aimZ = hit ? hit.point[2] : camera.position.z + fwd.z * 8;
-  return { hit, aimX, aimZ };
+  return { hit, machine, aimX, aimZ };
 }
+
+/** One line about the machine under the crosshair, and the food counter. */
+function machineText(m: Machine | null): string {
+  if (!m) return '';
+  const d = MACHINE_DATA[m.type];
+  const parts = [
+    `${d.label}${d.level ? ` · level ${d.level}` : ''}${isStatic(m.type) ? '' : m.working ? '' : ' (paused)'}`,
+  ];
+  if (m.type === 'grow_cell') {
+    if (!m.crop) parts.push(`F plant ${cropPick} · C change crop`);
+    else {
+      const { stage, ripe } = cropStage(m.crop.growth);
+      parts.push(
+        ripe
+          ? `${m.crop.kind} ripe · F harvest`
+          : `${m.crop.kind} stage ${stage}/3 · ${Math.max(0, Math.ceil((CROP_STAGE_SECONDS * 3 - m.crop.growth) / world.growRate))}s left`,
+      );
+    }
+  }
+  if (!isStatic(m.type)) parts.push('T pause/resume');
+  if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage')
+    parts.push('U upgrade · J downgrade');
+  return parts.join(' · ');
+}
+let hudKey = '';
 
 const startEl = document.getElementById('start')!;
 startEl.addEventListener('click', () => canvas.requestPointerLock());
@@ -353,6 +593,14 @@ function frame(now: number) {
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
   syncStructures();
+  machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
+  crops.update(world.machines, machines.all, camera, now / 1000);
+  {
+    const near: MachineInstance[] = [];
+    if (mist.density > 0)
+      for (const inst of machines.all.values()) if (machines.isNear(inst, camera, 40)) near.push(inst);
+    mist.update(dt, camera, near, innerHeight * renderer.getPixelRatio());
+  }
 
   shown += (world.terraform - shown) * Math.min(1, dt * 4);
   terrain.terraform.value = shown;
@@ -369,6 +617,7 @@ function frame(now: number) {
 
   // artificial light ramps up at night; lamps glow a little by day
   lampMaterial.emissiveIntensity = 0.6 + env.night * 0.7;
+  machineGlow.value = 0.7 + env.night * 0.9;
   lampSort.length = 0;
   world.structures.forEach((s, i) =>
     lampSort.push({ d: Math.hypot(s.x - camera.position.x, s.z - camera.position.z), i }),
@@ -384,13 +633,31 @@ function frame(now: number) {
   });
 
   // build ghost
-  if (buildMode) {
-    const { aimX, aimZ } = currentAim();
-    placement = findPlacement(world, selected, aimX, aimZ, variant, freeRot);
+  const aim = buildMode || document.pointerLockElement === canvas ? currentAim() : null;
+  if (buildMode && aim && buildTab === 'structures') {
+    placement = findPlacement(world, selected, aim.aimX, aim.aimZ, variant, freeRot);
     buildings.showGhost(placement);
   } else {
     placement = null;
     buildings.showGhost(null);
+  }
+  if (buildMode && aim && buildTab === 'machines') {
+    machinePlacement = findMachinePlacement(world, machineType(), aim.aimX, aim.aimZ, machineRot);
+    machines.showGhost(machinePlacement);
+  } else {
+    machinePlacement = null;
+    machines.showGhost(null);
+  }
+  {
+    const f = world.inventory;
+    const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}`;
+    const prompt = machineText(aim?.machine ?? null);
+    const k = text + '|' + prompt;
+    if (k !== hudKey) {
+      hudKey = k;
+      machineHud.textContent = text;
+      machinePrompt.textContent = prompt;
+    }
   }
 
   renderer.toneMappingExposure = env.grade.exposure;
