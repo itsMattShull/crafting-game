@@ -34,6 +34,18 @@ export function makeDetailTexture(size = 256): THREE.DataTexture {
   return tex;
 }
 
+/** Zone ids with a generated texture set in public/terrain/<id>/ (art/terrain/zone_textures.py; Dust Basin has its own script). */
+export const TERRAIN_ZONES = [
+  'dust-basin',
+  'drowned-city',
+  'glass-flats',
+  'the-rot',
+  'frost-spine',
+  'underdeep',
+  'the-scar',
+] as const;
+export type TerrainZone = (typeof TERRAIN_ZONES)[number];
+
 /** Dust Basin PBR material layers, in texture-array layer order. */
 export const DUST_BASIN_LAYERS = ['dust', 'clay', 'rock', 'grass', 'soil'] as const;
 
@@ -62,7 +74,8 @@ async function decode(url: string, size: number): Promise<Uint8ClampedArray> {
  */
 export function loadDustBasinTextures(
   size = 512,
-  base = `${import.meta.env.BASE_URL}terrain/dust-basin/`,
+  zone: TerrainZone = 'dust-basin',
+  base = `${import.meta.env.BASE_URL}terrain/${zone}/`,
 ): TerrainTextureSet {
   const layers = DUST_BASIN_LAYERS.length;
   const make = (fill: [number, number, number], srgb: boolean) => {

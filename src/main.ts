@@ -45,10 +45,10 @@ renderer.setSize(innerWidth, innerHeight);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 1500);
 const sunNdc = new THREE.Vector3();
-const env = createEnvironment(scene, renderer);
+const env = createEnvironment(scene, renderer, params.get('zone'));
 await loadRockKit();
 await loadVegKit();
-const terrain = new TerrainRenderer(world.seed, 3);
+const terrain = new TerrainRenderer(world.seed, 3, params.get('zone'));
 scene.add(terrain.group);
 // Machine-grown grass/flowers. Debug: ?spreaders=x,z,kind,level;... (kind g|f) until the machines exist.
 const groundCover = new GroundCover(terrain.terraform, (x, z) => heightAt(x, z, world.seed));
