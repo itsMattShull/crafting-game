@@ -251,7 +251,8 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       hemi.color
         .copy(RUINED.hemiSky)
         .lerp(GREEN.hemiSky, e)
-        .lerp(tmp.set(0x2a3f78), nightF * 0.85);
+        .lerp(tmp.set(0x2a3f78), nightF * 0.85)
+        .lerp(tmp.set(0x6477b0), twi * 0.4 * (1 - nightF)); // cool sky fill so dusk shadows are not one flat red
       hemi.groundColor
         .copy(RUINED.hemiGround)
         .lerp(GREEN.hemiGround, e)
@@ -275,7 +276,7 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       scene.environmentIntensity = (lerp(0.55, 0.95, dayF) + twi * 0.35) * lerp(0.75, 1, e);
       env.grade.sat = lerp(RUINED.sat, GREEN.sat, e) * lerp(0.85, 1, dayF);
       env.grade.bloom = lerp(RUINED.bloom, GREEN.bloom, e) + nightF * 0.22;
-      env.grade.exposure = lerp(RUINED.exposure, GREEN.exposure, e) * lerp(1.35, 1, dayF) * (1 + twi * 0.22);
+      env.grade.exposure = lerp(RUINED.exposure, GREEN.exposure, e) * lerp(1.35, 1, dayF) * (1 + twi * 0.3);
     },
   };
   return env;
