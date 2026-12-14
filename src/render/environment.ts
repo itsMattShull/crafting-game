@@ -329,7 +329,8 @@ export function createEnvironment(
       hemi.color
         .copy(ruined.hemiSky)
         .lerp(GREEN.hemiSky, e)
-        .lerp(tmp.set(0x2a3f78), nightF * 0.85);
+        .lerp(tmp.set(0x2a3f78), nightF * 0.85)
+        .lerp(tmp.set(0x6477b0), twi * 0.4 * (1 - nightF)); // cool sky fill so dusk shadows are not one flat red
       hemi.groundColor
         .copy(ruined.hemiGround)
         .lerp(GREEN.hemiGround, e)
@@ -353,7 +354,7 @@ export function createEnvironment(
       scene.environmentIntensity = (lerp(0.55, 0.95, dayF) + twi * 0.35) * lerp(0.75, 1, e);
       env.grade.sat = lerp(ruined.sat, GREEN.sat, e) * lerp(0.85, 1, dayF);
       env.grade.bloom = lerp(ruined.bloom, GREEN.bloom, e) + nightF * 0.22;
-      env.grade.exposure = lerp(ruined.exposure, GREEN.exposure, e) * lerp(1.35, 1, dayF) * (1 + twi * 0.22);
+      env.grade.exposure = lerp(ruined.exposure, GREEN.exposure, e) * lerp(1.35, 1, dayF) * (1 + twi * 0.3);
     },
   };
   return env;
