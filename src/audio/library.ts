@@ -444,6 +444,149 @@ const click = (rng: Rng, hpf = 2500, tau = 0.002, len = 0.02) =>
 const thump = (f: number, len: number, tau: number, drop = 0.5) =>
   D.chirp(f, f * drop, len, (t) => Math.exp(-t / tau));
 
+// ---- exploration caches: digging, prying, opening. Soft, warm, low-passed (nothing above ~4.5 kHz carries weight). ----
+/** One shovel stroke into dust: soft scrape, low thud, sandy hiss, a lighter drag and a little spill of sand. */
+function digStroke(len: number, seed: number): Buf {
+  const rng = new Rng(seed);
+  const out = D.buf(len);
+  const swell = (a: number, tau: number) => (t: number) => D.smooth(0, a, t) * Math.exp(-t / tau);
+  // blade bites in: band-limited scrape that slows down as it loads
+  D.mixInto(
+    out,
+    D.lp(
+      D.bp(D.mul(D.pink(0.45, rng), swell(0.05, 0.13)), (t) => 1500 - 800 * Math.min(1, t / 0.4), 0.8),
+      2600,
+    ),
+    0,
+    1.6,
+  );
+  // sandy hiss riding on it
+  D.mixInto(out, D.lp(D.hp(D.mul(D.white(0.5, rng), swell(0.06, 0.17)), 1500), 3000), 0.01, 0.42);
+  // weight of the blade settling into the ground
+  D.mixInto(out, thump(88, 0.22, 0.07, 0.6), 0.1, 0.75);
+  D.mixInto(
+    out,
+    D.lp(
+      D.mul(D.white(0.12, rng), (t) => Math.exp(-t / 0.025)),
+      520,
+    ),
+    0.1,
+    0.3,
+  );
+  // levering the load: lighter, lower drag
+  D.mixInto(out, D.lp(D.bp(D.mul(D.pink(0.4, rng), swell(0.08, 0.12)), 900, 0.7), 1800), 0.27, 0.5);
+  // sand sliding off the blade
+  for (let i = 0; i < 46; i++) {
+    const at = 0.31 + Math.pow(rng.next(), 1.6) * 0.5;
+    D.mixInto(
+      out,
+      D.bp(
+        D.mul(D.white(0.02, rng), (t) => Math.exp(-t / 0.004)),
+        rng.range(1100, 2600),
+        1.6,
+      ),
+      at,
+      rng.range(0.1, 0.5) * 0.2,
+    );
+  }
+  return D.lp(out, 3800);
+}
+/** Rusty latch giving way: low groan with stick-slip chatter, a flaky rasp, then a soft snap. */
+function pryLatch(): Buf {
+  const rng = new Rng(81);
+  const out = D.buf(1.15);
+  const env = (t: number) =>
+    D.smooth(0, 0.25, t) * (1 - D.smooth(0.62, 0.8, t)) * (0.6 + 0.4 * D.smooth(0, 0.6, t));
+  let ph = 0;
+  const groan = D.gen(0.82, (t) => {
+    const f = 118 + 95 * D.smooth(0, 0.75, t) + 6 * Math.sin(TAU * 7 * t);
+    ph += (TAU * f) / D.SR;
+    let s = 0;
+    for (let h = 1; h <= 9; h++) s += Math.sin(ph * h) / Math.sqrt(h);
+    const slip = 0.55 + 0.45 * Math.sin(TAU * (24 + 10 * t) * t + 2 * Math.sin(TAU * 3.1 * t));
+    return s * slip * env(t);
+  });
+  D.mixInto(out, D.lp(groan, 1500, 0.8), 0.02, 0.5);
+  D.mixInto(
+    out,
+    D.lp(
+      D.bp(
+        D.mul(D.white(0.82, rng), (t) => env(t) * (0.4 + 0.6 * Math.abs(Math.sin(TAU * 31 * t)))),
+        620,
+        2.2,
+      ),
+      1400,
+    ),
+    0.02,
+    0.3,
+  );
+  // the snap: soft crack, a dull metal ring and a low knock
+  D.mixInto(
+    out,
+    D.lp(
+      D.mul(D.white(0.06, rng), (t) => Math.exp(-t / 0.008)),
+      2400,
+    ),
+    0.82,
+    0.7,
+  );
+  D.mixInto(out, D.lp(D.bell(430, 0.3, 0.6, [1, 2.45, 4.1], [1, 0.4, 0.2]), 2000), 0.82, 0.4);
+  D.mixInto(out, thump(120, 0.16, 0.05), 0.82, 0.6);
+  // flakes of rust letting go
+  for (const [at, g] of [
+    [0.93, 0.2],
+    [1.0, 0.12],
+  ])
+    D.mixInto(
+      out,
+      D.lp(
+        D.bp(
+          D.mul(D.white(0.04, rng), (t) => Math.exp(-t / 0.01)),
+          1100,
+          2,
+        ),
+        2200,
+      ),
+      at,
+      g,
+    );
+  return out;
+}
+/** Cache lid/door opening: hollow clunk, a short hinge creak, a soft airy puff and the lid settling. */
+function cacheOpen(): Buf {
+  const rng = new Rng(93);
+  const out = D.buf(1.05);
+  D.mixInto(out, thump(96, 0.25, 0.07), 0, 0.7);
+  D.mixInto(out, D.lp(D.bell(168, 0.6, 0.55, [1, 1.9, 2.9, 4.4], [1, 0.6, 0.35, 0.15]), 2200), 0, 0.5);
+  D.mixInto(out, D.lp(click(rng, 1200, 0.003, 0.03), 2200), 0, 0.25);
+  // hinge creak: a few harmonics gliding up with a stick-slip wobble
+  let cph = 0;
+  const creak = D.gen(0.5, (t) => {
+    cph += (TAU * (300 + 180 * D.smooth(0, 0.5, t))) / D.SR;
+    let v = 0;
+    for (let h = 1; h <= 5; h++) v += Math.sin(cph * h) / h;
+    return v * Math.sin((Math.PI * t) / 0.5) ** 1.5 * (0.7 + 0.3 * Math.sin(TAU * 19 * t));
+  });
+  D.mixInto(out, D.lp(creak, 1900), 0.12, 0.5);
+  // air rushing out of the sealed box
+  D.mixInto(
+    out,
+    D.lp(
+      D.hp(
+        D.mul(D.pink(0.8, rng), (t) => D.smooth(0, 0.12, t) * Math.exp(-t / 0.28)),
+        250,
+      ),
+      1900,
+    ),
+    0.12,
+    2.2,
+  );
+  // lid comes to rest
+  D.mixInto(out, thump(78, 0.2, 0.06), 0.78, 0.45);
+  D.mixInto(out, D.lp(click(rng, 800, 0.004, 0.03), 1500), 0.78, 0.18);
+  return out;
+}
+
 const interaction: SoundDef[] = [
   {
     id: 'pickup-small',
@@ -582,6 +725,41 @@ const interaction: SoundDef[] = [
       D.mixInto(out, D.bell(150, 0.5, 0.5, [1, 2.4, 3.7], [1, 0.4, 0.2]), 0.78, 0.4);
       return finishShot(out, 0.75, 0.1);
     },
+  },
+  {
+    id: 'dig',
+    category: 'Interaction',
+    title: 'Dig (shovel in dust, loop)',
+    desc: 'Repeated digs while the shovel is held on a mound: soft scrape, low thud, sandy hiss. One 0.55 s cycle that loops without a seam.',
+    loop: true,
+    make: () => {
+      const P = 0.55;
+      const stroke = D.dcBlock(digStroke(0.95, 71));
+      const loop = D.buf(P);
+      for (let i = 0; i < stroke.length; i++) loop[i % loop.length] += stroke[i];
+      return D.normalize([loop], 0.6);
+    },
+  },
+  {
+    id: 'dig-stroke',
+    category: 'Interaction',
+    title: 'Dig stroke (single)',
+    desc: 'One shovel stroke into dust with its natural tail: scrape, thud, sandy hiss, a little sand sliding off. For the first or last dig of a series.',
+    make: () => finishShot(digStroke(0.95, 72), 0.62, 0.12),
+  },
+  {
+    id: 'pry',
+    category: 'Interaction',
+    title: 'Pry a rusty latch',
+    desc: 'Low-passed groan with stick-slip chatter, then a soft snap and a few flakes of rust. Quiet on purpose: it plays while the player holds the action.',
+    make: () => finishShot(pryLatch(), 0.5, 0.12),
+  },
+  {
+    id: 'cache-open',
+    category: 'Interaction',
+    title: 'Cache opens',
+    desc: 'Hollow clunk, short hinge creak, a soft airy puff and the lid settling. Plays for crates, lockers, the cold box and the strongbox.',
+    make: () => finishShot(D.mono(D.reverb(cacheOpen(), 0.16, 0.7, 0.5, 0.12)), 0.68, 0.12),
   },
   {
     id: 'craft-complete',
