@@ -370,7 +370,7 @@ def arm_follow(mats, M, S=None, pole=None):
         m4 = (Q @ mats[nm].to_3x3()).to_4x4(); m4.translation = head; out[nm] = m4
     return out
 
-SHOVEL_GRIP = dict(beta_deg=8.0, elbow_dir=(0.25, -0.8, -0.55))
+SHOVEL_GRIP = dict(beta_deg=-50.0, elbow_dir=(0.6, -0.6, -0.5), wrist_straight=0.9)
 def shovel_pose():
     """Grip pose for the shovel's canvas-wrapped round shaft (index finger wraps like the other three, no trigger)."""
     return make_grip_pose(shovel_G(), None, index_z=SHOVEL_G0.z + 0.012, **SHOVEL_GRIP)
