@@ -9,6 +9,7 @@ import {
   type Cuts,
   type Door,
   type PieceType,
+  type Side,
   type StructureType,
   type Structure,
 } from '../sim/build';
@@ -316,18 +317,19 @@ export function buildPiece(type: StructureType, cuts: Cuts = {}): THREE.Group {
       }
     }
   if (!isGlass) {
+    // Corner posts stand 4 cm proud of the walls. Where a joined opening runs into a corner, the neighbour has
+    // a post in the same spot: two proud posts would overlap there with coplanar faces that z-fight (the
+    // flicker round joined doorways), so on that axis the post is slimmed to stay 2 cm inside the joint.
+    const joinedAt = (side: Side, end: number) =>
+      (cuts[side] ?? []).some((c) => c.full && (end > 0 ? c.a1 >= end - 0.05 : c.a0 <= end + 0.05));
+    const span = (len: number, sgn: number, joined: boolean): [number, number] =>
+      joined ? [sgn * (len / 2 - 0.19), 0.34] : [(sgn * (len - 0.34)) / 2, 0.42];
     for (const sx of [-1, 1])
-      for (const sz of [-1, 1])
-        box(
-          g,
-          hullDark,
-          (sx * (def.w - 0.34)) / 2,
-          def.h / 2,
-          (sz * (def.d - 0.34)) / 2,
-          0.42,
-          def.h + 0.3,
-          0.42,
-        );
+      for (const sz of [-1, 1]) {
+        const [px, wx] = span(def.w, sx, joinedAt(sx > 0 ? 'E' : 'W', (sz * def.d) / 2));
+        const [pz, wz] = span(def.d, sz, joinedAt(sz > 0 ? 'S' : 'N', (sx * def.w) / 2));
+        box(g, hullDark, px, def.h / 2, pz, wx, def.h + 0.3, wz);
+      }
     // roof gear
     box(g, hullDark, def.w * 0.22, def.h + 0.55, def.d * 0.2, 0.9, 0.5, 0.7);
     box(g, hull, -def.w * 0.2, def.h + 0.45, -def.d * 0.18, 0.5, 0.3, 1.1);
@@ -377,16 +379,23 @@ export function buildPiece(type: StructureType, cuts: Cuts = {}): THREE.Group {
   return g;
 }
 
-/** A door: accent frame spanning both wall thicknesses and a leaf that slides sideways into the wall. */
+/**
+ * A door: accent frame spanning both wall thicknesses and a leaf that slides sideways into the wall.
+ * The frame reaches DOOR_INSET into the opening so its faces never lie in the same plane as the cut wall's end
+ * faces or the lintel's underside (coplanar faces z-fight and flicker as the camera moves).
+ */
+const DOOR_INSET = 0.04;
+const DOOR_LEAF_W = HATCH_W - DOOR_INSET * 2 - 0.04;
 export function buildDoor(): { group: THREE.Group; leaf: THREE.Mesh } {
   const g = new THREE.Group();
-  const fw = 0.14;
+  const fw = 0.14 + DOOR_INSET;
   const thick = PIECES.door.d + 0.02;
-  for (const sx of [-1, 1])
-    box(g, accent, sx * (HATCH_W / 2 + fw / 2), HATCH_H / 2, 0, fw, HATCH_H, thick, false);
-  box(g, accent, 0, HATCH_H + fw / 2, 0, HATCH_W + fw * 2, fw, thick, false);
-  box(g, hullDark, 0, 0.03, 0, HATCH_W, 0.06, thick, false); // threshold
-  const leaf = box(g, hull, 0, HATCH_H / 2, 0, HATCH_W - 0.04, HATCH_H - 0.04, 0.12);
+  const iw = HATCH_W - DOOR_INSET * 2; // clear width inside the frame
+  const ih = HATCH_H - DOOR_INSET; // clear height under the header
+  for (const sx of [-1, 1]) box(g, accent, sx * (iw / 2 + fw / 2), ih / 2, 0, fw, ih, thick, false);
+  box(g, accent, 0, ih + fw / 2, 0, iw + fw * 2, fw, thick, false);
+  box(g, hullDark, 0, 0.03, 0, iw, 0.06, thick, false); // threshold
+  const leaf = box(g, hull, 0, ih / 2, 0, DOOR_LEAF_W, ih - 0.04, 0.12);
   box(g, lampMaterial, 0, HATCH_H - 0.2, 0.07, 0.5, 0.05, 0.02, false);
   return { group: g, leaf };
 }
@@ -468,7 +477,7 @@ export class BuildingRenderer {
       const e = v.t * v.t * (3 - 2 * v.t);
       // the leaf retracts toward one jamb (shrinks instead of sliding out past the wall)
       v.leaf.scale.x = Math.max(0.001, 1 - e);
-      v.leaf.position.x = (-e * (HATCH_W - 0.04)) / 2;
+      v.leaf.position.x = (-e * DOOR_LEAF_W) / 2;
     }
   }
 

@@ -6,7 +6,17 @@
  * footprint centre is offset from it by the model's own (cx, cz), rotated with the machine.
  */
 import { MACHINE_DATA, type MachineData } from './machine-data.gen';
-import { footprint as structureFootprint, rotXZ, terrainHeight, type Structure } from './build';
+import {
+  PIECES,
+  cutsFor,
+  footprint as structureFootprint,
+  rotXZ,
+  terrainHeight,
+  type Door,
+  type Side,
+  type Structure,
+  type StructureType,
+} from './build';
 
 export { MACHINE_DATA };
 export type MachineType = string;
@@ -90,10 +100,93 @@ interface MachineState {
   seed: number;
   structures: Structure[];
   machines: Machine[];
+  doors?: Door[];
 }
 
 /** Keep this much clear space between machines and between a machine and a building. */
 const GAP = 0.25;
+
+/**
+ * Benches and lockers can also stand inside a building, on its floor (Matt, 2026-12-16: the Workbench belongs
+ * indoors). Everything else stays outside.
+ */
+export const INDOOR_FAMILIES: ReadonlySet<string> = new Set([
+  'workbench',
+  'menders_bench',
+  'assembler',
+  'storage',
+]);
+export const canGoIndoors = (t: MachineType) => INDOOR_FAMILIES.has(MACHINE_DATA[t]?.family);
+/** Building types with a clear floor for machines (the greenhouse is full of planters, the airlock is a passage). */
+const INDOOR_PIECES: ReadonlySet<StructureType> = new Set(['dome', 'room', 'corridor', 'junction']);
+/** Keep this far in from the outer edge: wall thickness plus the corner posts. */
+const INDOOR_EDGE = 0.42;
+/** Keep this much floor clear in front of every doorway and joined opening, so nothing blocks the way through. */
+const DOORWAY_CLEAR = 1.0;
+
+const SIDES: Side[] = ['E', 'W', 'N', 'S'];
+
+/** World rectangles in front of each opening of building `s` that machines must leave clear. */
+function doorwayZones(s: Structure, state: MachineState): MachineBox[] {
+  const def = PIECES[s.type];
+  const cuts = cutsFor(s, { structures: state.structures, doors: state.doors ?? [] });
+  const out: MachineBox[] = [];
+  for (const side of SIDES)
+    for (const c of cuts[side] ?? []) {
+      // local rectangle: the opening's span along the wall, DOORWAY_CLEAR deep into the room
+      const a0 = c.a0 - 0.1;
+      const a1 = c.a1 + 0.1;
+      let x0: number, x1: number, z0: number, z1: number;
+      if (side === 'E' || side === 'W') {
+        const e = side === 'E' ? def.w / 2 : -def.w / 2;
+        x0 = Math.min(e, e - Math.sign(e) * DOORWAY_CLEAR);
+        x1 = Math.max(e, e - Math.sign(e) * DOORWAY_CLEAR);
+        z0 = a0;
+        z1 = a1;
+      } else {
+        const e = side === 'S' ? def.d / 2 : -def.d / 2;
+        z0 = Math.min(e, e - Math.sign(e) * DOORWAY_CLEAR);
+        z1 = Math.max(e, e - Math.sign(e) * DOORWAY_CLEAR);
+        x0 = a0;
+        x1 = a1;
+      }
+      const [ax, az] = rotXZ(x0, z0, s.rot);
+      const [bx, bz] = rotXZ(x1, z1, s.rot);
+      out.push({
+        cx: s.x + (ax + bx) / 2,
+        cz: s.z + (az + bz) / 2,
+        hx: Math.abs(ax - bx) / 2,
+        hz: Math.abs(az - bz) / 2,
+      });
+    }
+  return out;
+}
+
+/** The building whose floor the footprint centre is over, if any. */
+function hostOf(state: MachineState, box: MachineBox): Structure | null {
+  for (const s of state.structures) {
+    const f = structureFootprint(s);
+    if (box.cx > f.x0 && box.cx < f.x1 && box.cz > f.z0 && box.cz < f.z1) return s;
+  }
+  return null;
+}
+
+/** True if the footprint fits on the host building's floor: inside its walls, clear of doorways, under the ceiling. */
+function fitsIndoors(state: MachineState, type: MachineType, box: MachineBox, host: Structure): boolean {
+  if (!canGoIndoors(type) || !INDOOR_PIECES.has(host.type)) return false;
+  if (MACHINE_DATA[type].h > PIECES[host.type].h - 0.2) return false;
+  const f = structureFootprint(host);
+  if (
+    box.cx - box.hx < f.x0 + INDOOR_EDGE ||
+    box.cx + box.hx > f.x1 - INDOOR_EDGE ||
+    box.cz - box.hz < f.z0 + INDOOR_EDGE ||
+    box.cz + box.hz > f.z1 - INDOOR_EDGE
+  )
+    return false;
+  return !doorwayZones(host, state).some(
+    (z) => Math.abs(box.cx - z.cx) < box.hx + z.hx && Math.abs(box.cz - z.cz) < box.hz + z.hz,
+  );
+}
 
 /** Where `type` would go if the player aims at (ax, az): the footprint centre follows the aim point. */
 export function findMachinePlacement(
@@ -109,6 +202,14 @@ export function findMachinePlacement(
   const x = ax - ox;
   const z = az - oz;
   const box = machineBox({ type, x, z, rot });
+  const host = hostOf(state, box);
+  if (host) {
+    // aimed at a building's floor: benches and lockers stand on it, everything else is refused
+    const p: MachinePlacement = { type, x, y: host.y, z, rot, valid: false };
+    if (state.machines.length >= MAX_MACHINES || !fitsIndoors(state, type, box, host)) return p;
+    p.valid = !overlapsMachine(state.machines, box);
+    return p;
+  }
   const hf = terrainHeight(state);
   let lo = Infinity;
   let hi = -Infinity;
@@ -131,13 +232,25 @@ export function findMachinePlacement(
     )
       return p;
   }
-  for (const m of state.machines) {
-    const o = machineBox(m);
-    if (Math.abs(box.cx - o.cx) < box.hx + o.hx + GAP && Math.abs(box.cz - o.cz) < box.hz + o.hz + GAP)
-      return p;
-  }
+  if (overlapsMachine(state.machines, box)) return p;
   p.valid = true;
   return p;
+}
+
+function overlapsMachine(machines: readonly Machine[], box: MachineBox): boolean {
+  return machines.some((m) => {
+    const o = machineBox(m);
+    return Math.abs(box.cx - o.cx) < box.hx + o.hx + GAP && Math.abs(box.cz - o.cz) < box.hz + o.hz + GAP;
+  });
+}
+
+/** Machines standing on building `s`'s floor (taken apart with it). */
+export function machinesInside(machines: readonly Machine[], s: Structure): Machine[] {
+  const f = structureFootprint(s);
+  return machines.filter((m) => {
+    const b = machineBox(m);
+    return b.cx > f.x0 && b.cx < f.x1 && b.cz > f.z0 && b.cz < f.z1 && Math.abs(m.y - s.y) < 0.5;
+  });
 }
 
 /** Nearest machine whose footprint contains the point (for aiming and removal). */

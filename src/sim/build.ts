@@ -529,7 +529,11 @@ export function structureAt(
   return null;
 }
 
-/** Raycast from the eye along `dir` against terrain and structures. */
+/**
+ * Raycast from the eye along `dir` against terrain and structures. From outside, the first building volume the
+ * ray enters is the hit. From inside a building the ray travels through its rooms (and joined neighbours) and
+ * hits the floor, the ceiling or the wall where it would leave, so the player can aim at things indoors.
+ */
 export function aimRay(
   state: BuildState,
   origin: [number, number, number],
@@ -537,12 +541,22 @@ export function aimRay(
   maxDist = 14,
 ): { point: [number, number, number]; structure: Structure | null } | null {
   const hf = terrainHeight(state);
-  for (let t = 0.3; t < maxDist; t += 0.2) {
+  const indoors = structureAt(state.structures, origin[0], origin[1], origin[2], 0) !== null;
+  const step = indoors ? 0.05 : 0.2;
+  let last: { point: [number, number, number]; structure: Structure } | null = null;
+  for (let t = 0.3; t < maxDist; t += step) {
     const x = origin[0] + dir[0] * t;
     const y = origin[1] + dir[1] * t;
     const z = origin[2] + dir[2] * t;
     const s = structureAt(state.structures, x, y, z, 0);
-    if (s) return { point: [x, y, z], structure: s };
+    if (!indoors) {
+      if (s) return { point: [x, y, z], structure: s };
+    } else if (s) {
+      if (y <= s.y) return { point: [x, s.y, z], structure: s };
+      if (y >= s.y + PIECES[s.type].h) return { point: [x, y, z], structure: s };
+      last = { point: [x, y, z], structure: s };
+      continue;
+    } else if (last) return last; // left the building: the wall it passed through
     if (y < hf(x, z)) return { point: [x, y, z], structure: null };
   }
   return null;

@@ -13,6 +13,7 @@ import {
   type CropKind,
   type Machine,
   type MachineType,
+  machinesInside,
 } from './machines';
 import { GEAR_RECIPES, TOOL_RECIPES, WORKBENCH_RECIPES, type Items, type ToolId } from './items';
 import { addTo, roomFor, takeFrom } from './inventory';
@@ -395,6 +396,9 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       const i = state.structures.findIndex((s) => s.id === cmd.id);
       if (i < 0) return false;
       const st = state.structures[i];
+      // benches and lockers standing inside come apart with the building (same as taking each apart)
+      for (const m of machinesInside(state.machines, st))
+        applyCommand(state, { type: 'removeMachine', id: m.id });
       if (!state.free) refundOrDrop(state, pieceCost(st.type), st.x, st.y, st.z);
       state.structures.splice(i, 1);
       pruneDoors(state);
