@@ -45,6 +45,7 @@ describe('machine data', () => {
 describe('machine placement', () => {
   it('places on level ground and derives a rotated footprint', () => {
     const w = createWorld(7);
+    w.free = true;
     expect(place(w, 'assembler', 2, 2)).toBe(true);
     const m = w.machines[0];
     const b0 = machineBox(m);
@@ -57,6 +58,7 @@ describe('machine placement', () => {
   });
   it('rejects overlaps with machines and with buildings', () => {
     const w = createWorld(7);
+    w.free = true;
     expect(place(w, 'workbench', 3, 3)).toBe(true);
     expect(place(w, 'workbench', 3.5, 3)).toBe(false);
     expect(place(w, 'workbench', 6, 3)).toBe(true);
@@ -66,12 +68,14 @@ describe('machine placement', () => {
   });
   it('keeps props out from under machines', () => {
     const w = createWorld(7);
+    w.free = true;
     place(w, 'solar_cell_array', 0, 0);
     expect(nearMachine(w.machines, 0, 0, 1)).toBe(true);
     expect(nearMachine(w.machines, 30, 30, 1)).toBe(false);
   });
   it('removes and levels machines', () => {
     const w = createWorld(7);
+    w.free = true;
     place(w, 'grass_1', 0, 0);
     const id = w.machines[0].id;
     expect(applyCommand(w, { type: 'levelMachine', id, delta: 1 })).toBe(true);
@@ -87,6 +91,7 @@ describe('machine placement', () => {
 describe('grow cell', () => {
   it('walks a crop through its three stages and harvests it when ripe', () => {
     const w = createWorld(7);
+    w.free = true;
     place(w, 'grow_cell', 0, 0);
     place(w, 'battery', 10, 0);
     const [cell, other] = w.machines;
@@ -110,6 +115,7 @@ describe('grow cell', () => {
   });
   it('does not grow while paused', () => {
     const w = createWorld(7);
+    w.free = true;
     place(w, 'grow_cell', 0, 0);
     const cell = w.machines[0];
     applyCommand(w, { type: 'plantCrop', id: cell.id, crop: 'potato' });

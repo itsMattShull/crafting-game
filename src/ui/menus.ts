@@ -40,7 +40,7 @@ function fmtDate(t: number) {
 }
 
 /** Volume sliders and the graphics quality dropdown. `onQuality` lets the running game apply it live. */
-function settingsPanel(onBack: () => void, onQuality?: (q: QualityName) => void) {
+function settingsPanel(onBack: () => void, onQuality?: (q: QualityName) => void, devPanel?: HTMLElement) {
   const card = el('div', 'rg-card');
   card.append(el('h2', '', 'Settings'));
   const s = getSettings();
@@ -74,7 +74,20 @@ function settingsPanel(onBack: () => void, onQuality?: (q: QualityName) => void)
     onQuality?.(q);
   });
   row.append(sel);
-  card.append(row, btn('Back', onBack));
+  card.append(row);
+  if (devPanel) {
+    // collapsed "Developer" section holding the world-restoration and time-of-day sliders
+    const det = el('details', 'rg-dev');
+    det.append(el('summary', '', 'Developer'));
+    det.append(devPanel);
+    card.append(det);
+  }
+  card.append(
+    btn('Back', () => {
+      devPanel?.remove();
+      onBack();
+    }),
+  );
   return card;
 }
 
@@ -219,6 +232,8 @@ export interface PauseHooks {
   save: () => Promise<void>;
   quit: () => Promise<void>;
   setQuality: (q: QualityName) => void;
+  /** The debug sliders panel, shown under Settings > Developer. */
+  devPanel?: HTMLElement;
 }
 
 /** The Esc menu. `open()` / `close()` only manage the overlay; pause state is handled by the caller. */
@@ -260,7 +275,7 @@ export function createPauseMenu(hooks: PauseHooks) {
     });
     card.append(
       btn('Resume', hooks.resume),
-      btn('Settings', () => screen!.replaceChildren(settingsPanel(main, hooks.setQuality))),
+      btn('Settings', () => screen!.replaceChildren(settingsPanel(main, hooks.setQuality, hooks.devPanel))),
       save,
       quit,
     );

@@ -212,3 +212,8 @@ body.playing #start {
 #machine-prompt:empty {
   display: none;
 }
+/* the debug sliders live in Settings > Developer; the title is not shown in play */
+#hud > #panel,
+#title {
+  display: none;
+}

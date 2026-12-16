@@ -14,6 +14,8 @@ import {
   type Machine,
   type MachineType,
 } from './machines';
+import { starterItems, type Items } from './items';
+import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
 export const SIM_DT = 1 / 60;
 
@@ -25,6 +27,10 @@ export interface WorldState {
   terraform: number;
   structures: Structure[];
   machines: Machine[];
+  /** Carried resources by item id (see items.ts). Building spends these. */
+  items: Items;
+  /** Debug/creative: building costs nothing and nothing is refunded. */
+  free?: boolean;
   /** Harvested food by crop. */
   inventory: Record<CropKind, number>;
   /** Multiplier on crop growth time (debug: ?grow=10). */
@@ -59,6 +65,7 @@ export function createWorld(seed = 1337): WorldState {
     terraform: 0,
     structures: [],
     machines: [],
+    items: starterItems(),
     inventory: { berry: 0, potato: 0, gourd: 0 },
     growRate: 1,
     nextId: 1,
@@ -75,6 +82,11 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'place': {
       const p = findPlacement(state, cmd.piece, cmd.aimX, cmd.aimZ, cmd.variant, cmd.rot);
       if (!p.valid) return false;
+      if (!state.free) {
+        const cost = pieceCost(p.type);
+        if (!canAfford(state.items, cost)) return false;
+        spend(state.items, cost);
+      }
       state.structures.push({ id: state.nextId++, type: p.type, x: p.x, y: p.y, z: p.z, rot: p.rot });
       return true;
     }
@@ -84,6 +96,11 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'placeMachine': {
       const p = findMachinePlacement(state, cmd.machine, cmd.aimX, cmd.aimZ, cmd.rot);
       if (!p.valid) return false;
+      if (!state.free) {
+        const cost = machineCost(p.type);
+        if (!canAfford(state.items, cost)) return false;
+        spend(state.items, cost);
+      }
       state.machines.push({
         id: state.nextId++,
         type: p.type,
@@ -98,6 +115,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'removeMachine': {
       const i = state.machines.findIndex((m) => m.id === cmd.id);
       if (i < 0) return false;
+      if (!state.free) refund(state.items, machineCost(state.machines[i].type));
       state.machines.splice(i, 1);
       return true;
     }
@@ -106,6 +124,16 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       if (!m) return false;
       const next = levelOf(m.type, cmd.delta);
       if (next === m.type) return false;
+      if (!state.free) {
+        // pay the new level, get the old one back
+        refund(state.items, machineCost(m.type));
+        const cost = machineCost(next);
+        if (!canAfford(state.items, cost)) {
+          spend(state.items, machineCost(m.type));
+          return false;
+        }
+        spend(state.items, cost);
+      }
       m.type = next;
       return true;
     }
@@ -131,6 +159,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'remove': {
       const i = state.structures.findIndex((s) => s.id === cmd.id);
       if (i < 0) return false;
+      if (!state.free) refund(state.items, pieceCost(state.structures[i].type));
       state.structures.splice(i, 1);
       return true;
     }
@@ -139,6 +168,15 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
 
 /** A pre-joined starter habitat, built with the same placement rules the player uses. */
 export function addStarterBase(state: WorldState, cx: number, cz: number): void {
+  const wasFree = state.free;
+  state.free = true; // the vault is already built
+  try {
+    buildStarterBase(state, cx, cz);
+  } finally {
+    state.free = wasFree;
+  }
+}
+function buildStarterBase(state: WorldState, cx: number, cz: number): void {
   applyCommand(state, { type: 'place', piece: 'dome', aimX: cx, aimZ: cz, variant: 0, rot: 0 });
   const hub = state.structures[state.structures.length - 1];
   if (!hub) return; // site too steep to build on

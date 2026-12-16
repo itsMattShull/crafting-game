@@ -209,3 +209,19 @@ body.ui-modal .hud-meters,
 body.paused #hotbar {
   visibility: hidden;
 }
+.rg-dev {
+  margin: 12px 0;
+  text-align: left;
+  font-size: 13px;
+}
+.rg-dev summary {
+  cursor: pointer;
+  opacity: 0.7;
+}
+.rg-dev #panel {
+  position: static;
+  transform: none;
+  width: auto;
+  margin-top: 8px;
+  background: #0006;
+}
