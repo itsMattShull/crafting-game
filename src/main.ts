@@ -47,6 +47,10 @@ import { heightAt } from './sim/terrain';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
+import { stepVitals, respawnPlayer } from './sim/survival';
+import { createHud } from './ui/hud';
+import { createBackpack } from './ui/backpack';
+import './ui/ui.css';
 import { FixedStepper, SIM_DT, addStarterBase, applyCommand, createWorld, stepWorld } from './sim/world';
 import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
@@ -307,6 +311,7 @@ if (loadedSave) {
   restoreExtras(loadedSave.extras);
 }
 const keys = new Set<string>();
+const noInput = (): PlayerInput => ({ moveX: 0, moveZ: 0, jump: false, sprint: false, yaw: 0 });
 const input = (): PlayerInput =>
   isMenuOpen()
     ? { moveX: 0, moveZ: 0, jump: false, sprint: false, yaw }
@@ -409,10 +414,50 @@ const machinePrompt = document.createElement('div');
 machinePrompt.id = 'machine-prompt';
 document.getElementById('hud')!.appendChild(machinePrompt);
 
+// ---- survival HUD and backpack ----------------------------------------------------------------
+const hud = createHud(document.getElementById('hud')!);
+const foodIds = ['berry', 'potato', 'gourd'] as const;
+const backpack = createBackpack(document.body, {
+  items: () => {
+    const all: Record<string, number> = { ...world.items };
+    for (const f of foodIds) if (world.inventory[f] > 0) all[f] = (all[f] ?? 0) + world.inventory[f];
+    return all;
+  },
+  player: () => world.player,
+  equip: (id) => void applyCommand(world, { type: 'equipGear', id }),
+  unequip: (slot) => void applyCommand(world, { type: 'unequipGear', slot }),
+  use: (id) => void applyCommand(world, { type: 'useItem', id }),
+  onOpen: () => {
+    keys.clear();
+    document.exitPointerLock();
+  },
+  onClose: () => canvas.requestPointerLock(),
+});
+function vitalsToast(text: string) {
+  const t = document.createElement('div');
+  t.style.cssText =
+    'position:fixed;top:22%;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:6px;background:rgba(40,12,10,.8);color:#ffd9d4;font:600 16px system-ui;z-index:20;pointer-events:none;transition:opacity 1s';
+  t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => (t.style.opacity = '0'), 3500);
+  setTimeout(() => t.remove(), 4600);
+}
+
 addEventListener('keydown', (e) => {
   if (isPaused()) return;
+  if (e.code === 'Tab') {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (backpack.isOpen) backpack.close();
+    else if (!isMenuOpen() && !isPaused() && document.pointerLockElement === canvas) backpack.open();
+    return;
+  }
+  if (e.code === 'Escape' && backpack.isOpen) {
+    backpack.close();
+    return;
+  }
+  if (isMenuOpen()) return;
   keys.add(e.code);
-  if (isMenuOpen()) return; // menus own the keyboard while open
   if (e.code === 'KeyB') {
     buildMode = !buildMode;
     renderHotbar();
@@ -790,10 +835,23 @@ function frame(now: number) {
 
   const alpha = stepper.advance(dt, (step) => {
     stepWorld(world, !freezeTime);
-    player.step(step, input());
+    if (isPaused()) return;
+    player.step(step, isMenuOpen() ? noInput() : input());
+    const px = player.pos.x;
+    const pz = player.pos.z;
+    stepVitals(world.player, step, {
+      indoors: !!structureAt(world.structures, px, player.pos.y, pz),
+      terraform: world.terraform,
+    });
+    if (world.player.dead) {
+      respawnPlayer(world.player);
+      player.teleport(0, heightAt(0, spawnZ, world.seed) + 1.5, spawnZ);
+      vitalsToast('You blacked out and woke up back at the start');
+    }
   });
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
+  hud.update(world.player.vitals);
   syncStructures();
   buildings.animate(dt);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
