@@ -1,5 +1,6 @@
 // Renders sounds to WAV files.
 //   npx tsx tools/render-audio.ts [outDir]              every sound as WAV
+//   npx tsx tools/render-audio.ts outDir --only dig,pry  just those ids
 //   npx tsx tools/render-audio.ts public/audio/music --music-mp3   only the music, encoded to MP3 (needs ffmpeg)
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,8 +11,10 @@ import { loadSalamander } from './piano-loader';
 loadSalamander();
 const out = process.argv[2] ?? 'dist-audio';
 const musicMp3 = process.argv.includes('--music-mp3');
+const onlyArg = process.argv.indexOf('--only');
+const only = onlyArg >= 0 ? new Set(process.argv[onlyArg + 1].split(',')) : null;
 mkdirSync(out, { recursive: true });
-for (const s of LIBRARY.filter((d) => !musicMp3 || d.category === 'Music')) {
+for (const s of LIBRARY.filter((d) => (!musicMp3 || d.category === 'Music') && (!only || only.has(d.id)))) {
   const t0 = Date.now();
   const chs = s.make();
   const p = Math.max(...chs.map(peak));
