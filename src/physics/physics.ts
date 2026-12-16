@@ -121,6 +121,42 @@ export class Physics {
     }
   }
 
+  private solidColliders = new Map<string, RAPIER.Collider[]>();
+
+  /** Static triangle-mesh colliders (landmark models). Replaces any earlier set under the same key. */
+  setSolids(key: string, solids: { positions: Float32Array; indices: Uint32Array }[]) {
+    this.clearSolids(key);
+    this.solidColliders.set(
+      key,
+      solids.map((m) => this.world.createCollider(RAPIER.ColliderDesc.trimesh(m.positions, m.indices))),
+    );
+  }
+
+  clearSolids(key: string) {
+    for (const c of this.solidColliders.get(key) ?? []) this.world.removeCollider(c, false);
+    this.solidColliders.delete(key);
+  }
+
+  hasSolids(key: string) {
+    return this.solidColliders.has(key);
+  }
+
+  /** A single invisible cuboid (a closed door) that can be switched on and off. */
+  setBlock(
+    key: string,
+    on: boolean,
+    box?: { cx: number; cy: number; cz: number; hx: number; hy: number; hz: number },
+  ) {
+    const have = this.solidColliders.has(key);
+    if (on && !have && box)
+      this.solidColliders.set(key, [
+        this.world.createCollider(
+          RAPIER.ColliderDesc.cuboid(box.hx, box.hy, box.hz).setTranslation(box.cx, box.cy, box.cz),
+        ),
+      ]);
+    else if (!on && have) this.clearSolids(key);
+  }
+
   step() {
     this.world.step();
   }

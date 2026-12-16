@@ -42,7 +42,9 @@ import {
   type PieceType,
   type Placement,
 } from './sim/build';
-import { heightAt } from './sim/terrain';
+import { heightAt, landmarkFloor } from './sim/terrain';
+import { Landmarks } from './render/landmarks';
+import { LANDMARKS, SPAWN } from './sim/landmark-data';
 import { FixedStepper, SIM_DT, addStarterBase, applyCommand, createWorld, stepWorld } from './sim/world';
 
 const params = new URLSearchParams(location.search);
@@ -153,7 +155,14 @@ qualitySelect.addEventListener('change', () => {
 applyQuality(quality);
 
 terrain.blocked = (x, z) =>
-  nearStructure(world.structures, x, z, 2.5) || nearMachine(world.machines, x, z, 1.2);
+  nearStructure(world.structures, x, z, 2.5) ||
+  nearMachine(world.machines, x, z, 1.2) ||
+  LANDMARKS.some((l) => {
+    const dx = x - l.x;
+    const dz = z - l.z;
+    const r = Math.hypot(l.foot.x1 - l.foot.x0, l.foot.z1 - l.foot.z0) / 2 + 3;
+    return dx * dx + dz * dz < r * r;
+  });
 const buildings = new BuildingRenderer();
 scene.add(buildings.group);
 
@@ -165,10 +174,19 @@ const lamps = Array.from({ length: QUALITY.high.lamps }, () => {
 });
 
 const physics = await Physics.create(world.seed);
-const spawnZ = 6;
-// ?base=x,z moves the starter base (used to test building on slopes)
-const baseAt = params.get('base')?.split(',').map(Number) ?? [0, -14];
-addStarterBase(world, baseAt[0], baseAt[1]);
+// Dust Basin landmarks. The Vault (bay 7 and its airlock) is where the player wakes; the rest stream in behind it.
+const landmarks = new Landmarks(world.seed);
+scene.add(landmarks.group);
+await landmarks.load('vault');
+physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
+void landmarks.loadRest();
+const spawnX = SPAWN.x;
+const spawnZ = SPAWN.z;
+// ?base=x,z adds a pre-built starter base (used to test building on slopes); the real game starts with nothing
+if (params.has('base')) {
+  const baseAt = params.get('base')!.split(',').map(Number);
+  addStarterBase(world, baseAt[0], baseAt[1]);
+}
 
 // Debug: ?machines=type,x,z,rot;... places machines (type is a key of MACHINE_DATA, e.g. grass_2 or grow_cell)
 (params.get('machines') ?? '')
@@ -261,12 +279,12 @@ function syncStructures() {
 syncStructures();
 
 for (let i = 0; i < 30; i++) {
-  terrain.update(0, spawnZ, 100);
-  physics.update(0, spawnZ, 9);
+  terrain.update(spawnX, spawnZ, 100);
+  physics.update(spawnX, spawnZ, 9);
 }
-const player = new PlayerBody(physics, 0, heightAt(0, spawnZ, world.seed) + 1.5, spawnZ);
+const player = new PlayerBody(physics, spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
 
-let yaw = 0;
+let yaw = SPAWN.yawRad;
 let pitch = 0;
 const keys = new Set<string>();
 const input = (): PlayerInput => ({
@@ -537,6 +555,26 @@ if (camOverride) {
 }
 if (params.get('hud') === '0') document.getElementById('hud')!.style.display = 'none';
 
+// Landmark solids exist only near the player (big trimeshes), and the Vault airlock door blocks until it is open
+const vaultDoorBox = (() => {
+  const [x, y, z] = landmarks.vaultPoint(0, 1.3, 4.75);
+  return { cx: x, cy: y, cz: z, hx: 1.2, hy: 1.4, hz: 0.14 };
+})();
+function syncLandmarks(dt: number, t: number) {
+  landmarks.update(dt, player.pos.x, player.pos.z, t, env.night);
+  physics.setBlock('door:vault', landmarks.airlockBlocked, vaultDoorBox);
+  let built = 0;
+  for (const l of landmarks.items.values()) {
+    if (!l.loaded) continue;
+    const key = `lm:${l.def.id}`;
+    const d = Math.hypot(l.def.x - player.pos.x, l.def.z - player.pos.z);
+    if (d < l.radius + 90 && !physics.hasSolids(key) && built < 1) {
+      physics.setSolids(key, l.solids);
+      built++;
+    } else if (d > l.radius + 260 && physics.hasSolids(key) && l.def.id !== 'vault') physics.clearSolids(key);
+  }
+}
+
 const stepper = new FixedStepper(SIM_DT);
 let shown = world.terraform;
 let last = performance.now();
@@ -580,6 +618,13 @@ let statsAcc = 0;
 const hourText = (h: number) =>
   `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
 const lampSort: { d: number; i: number }[] = [];
+// interior lamps of the Vault hall and airlock (model-local x, y, z); they only reach the player when he is inside
+const VAULT_LAMPS = [
+  [0, 2.5, -2.2],
+  [0.6, 2.5, 1.6],
+  [0, 2.4, 6],
+];
+const vaultLampPos: [number, number, number][] = [];
 
 function frame(now: number) {
   requestAnimationFrame(frame);
@@ -593,6 +638,7 @@ function frame(now: number) {
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
   syncStructures();
+  syncLandmarks(dt, now / 1000);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
   crops.update(world.machines, machines.all, camera, now / 1000);
   {
@@ -622,11 +668,21 @@ function frame(now: number) {
   world.structures.forEach((s, i) =>
     lampSort.push({ d: Math.hypot(s.x - camera.position.x, s.z - camera.position.z), i }),
   );
+  VAULT_LAMPS.forEach((p, k) => {
+    const [x, y, z] = landmarks.vaultPoint(p[0], p[1], p[2]);
+    vaultLampPos[k] = [x, y, z];
+    lampSort.push({ d: Math.hypot(x - camera.position.x, z - camera.position.z), i: -1 - k });
+  });
   lampSort.sort((a, b) => a.d - b.d);
   lamps.forEach((l, k) => {
-    const s = k < activeLamps && lampSort[k] && world.structures[lampSort[k].i];
+    const e = k < activeLamps ? lampSort[k] : undefined;
     l.visible = k < activeLamps;
-    if (s) {
+    if (e && e.i < 0) {
+      const p = vaultLampPos[-1 - e.i];
+      l.position.set(p[0], p[1], p[2]);
+      l.intensity = 9;
+    } else if (e) {
+      const s = world.structures[e.i];
       l.position.set(s.x, s.y + PIECES[s.type].h - 0.5, s.z);
       l.intensity = 1.2 + env.night * 5;
     } else l.intensity = 0;
@@ -696,6 +752,8 @@ requestAnimationFrame(frame);
 
 (window as unknown as { __game: unknown }).__game = {
   world,
+  landmarks,
+  physics,
   player,
   camera,
   renderer,
