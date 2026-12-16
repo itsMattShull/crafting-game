@@ -45,7 +45,7 @@ import {
 } from './sim/build';
 import { heightAt, landmarkFloor } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
-import { LANDMARKS, SPAWN } from './sim/landmark-data';
+import { LANDMARKS, SPAWN, inVaultAir } from './sim/landmark-data';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
@@ -660,6 +660,8 @@ if (camOverride) {
   player.teleport(x, y, z);
 }
 if (params.get('hud') === '0') document.getElementById('hud')!.style.display = 'none';
+// the restoration and time-of-day sliders are debug tools now (?debug=1)
+if (!params.has('debug')) document.getElementById('panel')!.style.display = 'none';
 
 // Landmark solids exist only near the player (big trimeshes), and the Vault airlock door blocks until it is open
 const vaultDoorBox = (() => {
@@ -750,12 +752,14 @@ function frame(now: number) {
     const px = player.pos.x;
     const pz = player.pos.z;
     stepVitals(world.player, step, {
-      indoors: !!structureAt(world.structures, px, player.pos.y, pz),
+      indoors:
+        !!structureAt(world.structures, px, player.pos.y, pz) || inVaultAir(...landmarks.vaultLocal(px, pz)),
       terraform: world.terraform,
     });
     if (world.player.dead) {
       respawnPlayer(world.player);
-      player.teleport(0, heightAt(0, spawnZ, world.seed) + 1.5, spawnZ);
+      player.teleport(spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
+      yaw = SPAWN.yawRad;
       vitalsToast('You blacked out and woke up back at the start');
     }
   });
@@ -820,7 +824,7 @@ function frame(now: number) {
     if (e && e.i < 0) {
       const p = vaultLampPos[-1 - e.i];
       l.position.set(p[0], p[1], p[2]);
-      l.intensity = 9;
+      l.intensity = 45;
     } else if (e) {
       const s = world.structures[e.i];
       l.position.set(s.x, s.y + PIECES[s.type].h - 0.5, s.z);
@@ -903,7 +907,6 @@ requestAnimationFrame(frame);
   camera,
   renderer,
   structureAt,
-  physics,
   post,
   env,
   terrain,

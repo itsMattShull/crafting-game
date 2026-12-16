@@ -90,3 +90,8 @@ export const LANDMARK_BY_ID = Object.fromEntries(LANDMARKS.map((l) => [l.id, l])
 
 /** Where the player wakes: inside the Vault, in front of cryo bay 7 (east wall, south end), facing the aisle. */
 export const SPAWN = { x: 1.9, z: 2.6, yawRad: Math.PI / 2 };
+
+/** Vault interior (hall and airlock chamber) in model-local metres: always breathable, needs no power. */
+export function inVaultAir(lx: number, lz: number): boolean {
+  return lx > -4.7 && lx < 4.7 && lz > -4.6 && lz < 7.4;
+}

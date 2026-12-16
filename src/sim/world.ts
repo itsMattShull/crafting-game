@@ -19,6 +19,8 @@ import { applyConsumable, createPlayerState, isConsumable, type PlayerState } fr
 import { GEAR } from '../data/gear';
 import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
+import { MACHINE_DATA } from './machine-data.gen';
+
 export const SIM_DT = 1 / 60;
 
 export interface WorldState {
@@ -274,6 +276,14 @@ function buildStarterBase(state: WorldState, cx: number, cz: number): void {
 export function stepWorld(state: WorldState, advanceTime = true): void {
   state.tick++;
   stepMachines(state.machines, SIM_DT, state.growRate);
+  // Restoration grows from real play: every working machine nudges the world, terraformers most of all
+  let push = 0;
+  for (const m of state.machines) {
+    if (!m.working) continue;
+    const d = MACHINE_DATA[m.type];
+    push += d.category === 'terraform' || d.category === 'life' ? Math.max(1, d.level) : 0.25;
+  }
+  if (push > 0) state.terraform = Math.min(1, state.terraform + SIM_DT * 0.0003 * push);
   if (advanceTime) state.time = (state.time + (SIM_DT * 24) / DAY_SECONDS) % 24;
 }
 
