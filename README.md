@@ -2,6 +2,8 @@
 
 A Planet Crafter-style survival/terraforming game for the browser, themed around rewilding a collapsed Earth. Built with TypeScript, Vite, three.js and Rapier.
 
+**[▶ Play Regrowth in your browser](https://itsmattshull.github.io/crafting-game/)** (desktop Chrome, Edge or Firefox with a mouse and keyboard; saves stay in your browser)
+
 ## Run it
 
 ```bash
@@ -53,6 +55,10 @@ Each piece levels a rectangular pad of ground under itself (`padOf` in `src/sim/
 - **Quality presets** (`src/render/quality.ts`): Low / Medium / High, chosen in the HUD, with `Q` to cycle, or `?quality=`. They scale render resolution, shadow map (off / 1024 / 2048), AO samples (off / 6 / 12), bloom, SMAA, sky-reflection size and refresh rate, vegetation density and distance, terrain radius, and the number of real lamps. The choice is remembered in localStorage.
 - **Overlay**: The FPS counter is always shown in the top left; `F3` toggles the compact and detailed stats under it. Details show frame time with the worst 1%, draw calls, triangles, JS render-submit time and, in browsers with `EXT_disjoint_timer_query_webgl2` (desktop Chrome usually), GPU milliseconds for each post-processing pass plus the main scene.
 - **Benchmark**: press `F4`. It runs each preset for about 6 s from where the camera is, then shows a report. Press Esc and click the box to copy it. Browsers cap frame rate at the display refresh, so ~60 (or 144) on every preset means you are at the cap; the GPU ms line still shows the headroom.
+
+## Deploy (GitHub Pages)
+
+The live game is at https://itsmattshull.github.io/crafting-game/. `.github/workflows/pages.yml` builds it with `BASE_PATH=/crafting-game/` and publishes it on every push to `main` (it can also be run by hand from the Actions tab). Asset URLs must be built from `import.meta.env.BASE_URL`, never a leading `/`, so they work under that sub-path.
 
 ## Deploy (Cloudflare Pages)
 
