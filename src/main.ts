@@ -36,6 +36,7 @@ import {
   findPlacement,
   footprint,
   nearStructure,
+  doorAtRay,
   structureAt,
   padOf,
   terrainHeight,
@@ -242,7 +243,7 @@ function syncMachines() {
 
 function syncStructures() {
   syncMachines();
-  const key = `${world.nextId}:${world.structures.length}`;
+  const key = `${world.nextId}:${world.structures.length}:${world.doors.map((d) => (d.open ? 'o' : 'c') + d.id).join('')}`;
   if (key === builtKey) return;
   builtKey = key;
   // rebuild props where pieces were added or removed
@@ -257,8 +258,8 @@ function syncStructures() {
     terrain.reshapeRect(...r);
     physics.reshapeRect(...r);
   }
-  buildings.sync(world.structures);
-  physics.syncStructures(world.structures);
+  buildings.sync(world.structures, world.doors);
+  physics.syncStructures(world.structures, world.doors);
 }
 syncStructures();
 
@@ -322,7 +323,7 @@ function renderHotbar() {
     PIECE_ORDER.map(
       (t, i) => `<div class="slot${t === selected ? ' on' : ''}"><b>${i + 1}</b>${PIECES[t].label}</div>`,
     ).join('') +
-    `<div class="hint">Click place · Right-click remove · R rotate/cycle port · Tab: machines · B exit</div>`;
+    `<div class="hint">Click place · Right-click remove · R rotate/cycle side · pick Door to add one to a wall · E open/close · Tab: machines · B exit</div>`;
 }
 renderHotbar();
 function pickFamily(delta: number) {
@@ -384,6 +385,12 @@ addEventListener('keydown', (e) => {
   // machine interaction works in or out of build mode
   if (document.pointerLockElement === canvas && !e.repeat) {
     const m = currentAim().machine;
+    const door = doorAtRay(world.doors, aimOrigin, aimDir);
+    if (e.code === 'KeyE' && door && !m) {
+      applyCommand(world, { type: 'toggleDoor', id: door.id });
+      audio.play('hatch', { pos: [door.x, door.y + 1.2, door.z], volume: 0.7 });
+      syncStructures();
+    }
     if (e.code === 'KeyC') {
       cropPick = CROP_KINDS[(CROP_KINDS.indexOf(cropPick) + 1) % CROP_KINDS.length];
     } else if (m) {
@@ -441,6 +448,11 @@ addEventListener('mousedown', (e) => {
       variant,
       rot: freeRot,
     });
+    syncStructures();
+  } else if (e.button === 2 && doorAtRay(world.doors, aimOrigin, aimDir)) {
+    const door = doorAtRay(world.doors, aimOrigin, aimDir)!;
+    audio.play('build-remove', { pos: [door.x, door.y + 1, door.z] });
+    applyCommand(world, { type: 'removeDoor', id: door.id });
     syncStructures();
   } else if (e.button === 2 && ray.hit?.structure) {
     audio.play('build-remove', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
@@ -613,6 +625,7 @@ function frame(now: number) {
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
   syncStructures();
+  buildings.animate(dt);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
   crops.update(world.machines, machines.all, camera, now / 1000);
   {
@@ -685,7 +698,8 @@ function frame(now: number) {
   {
     const f = world.inventory;
     const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}`;
-    const prompt = machineText(aim?.machine ?? null);
+    const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
+    const prompt = aimDoor ? `E: ${aimDoor.open ? 'close' : 'open'} door` : machineText(aim?.machine ?? null);
     const k = text + '|' + prompt;
     if (k !== hudKey) {
       hudKey = k;
@@ -732,6 +746,8 @@ requestAnimationFrame(frame);
   audio,
   gameAudio,
   world,
+  applyCommand,
+  syncStructures,
   player,
   camera,
   renderer,

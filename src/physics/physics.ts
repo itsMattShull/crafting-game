@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, type HeightFn } from '../sim/terrain';
-import { worldBoxes, type Structure } from '../sim/build';
+import { cutsKey, doorLeafBox, worldBoxes, type Door, type Structure } from '../sim/build';
 import { MACHINE_DATA, machineBox, type Machine } from '../sim/machines';
 
 export { RAPIER };
@@ -9,7 +9,8 @@ export { RAPIER };
 export class Physics {
   readonly world: RAPIER.World;
   private colliders = new Map<string, RAPIER.Collider>();
-  private structureColliders = new Map<number, RAPIER.Collider[]>();
+  private structureColliders = new Map<number, { key: string; list: RAPIER.Collider[] }>();
+  private doorColliders = new Map<number, { x: number; z: number; collider: RAPIER.Collider }>();
   private machineColliders = new Map<number, { type: string; collider: RAPIER.Collider }>();
 
   /** Terrain height including levelled building pads; set by the game when structures change. */
@@ -74,24 +75,45 @@ export class Physics {
     }
   }
 
-  /** Diffs the structure list against the colliders that exist (add new, remove deleted). */
-  syncStructures(structures: Structure[]) {
-    const live = new Set(structures.map((s) => s.id));
-    for (const [id, list] of this.structureColliders)
-      if (!live.has(id)) {
-        list.forEach((c) => this.world.removeCollider(c, false));
+  /** Diffs structures and doors against the colliders that exist; walls are rebuilt when their openings change. */
+  syncStructures(structures: Structure[], doors: Door[] = []) {
+    const ctx = { structures, doors };
+    const keys = new Map(structures.map((s) => [s.id, cutsKey(s, ctx)]));
+    for (const [id, c] of this.structureColliders)
+      if (keys.get(id) !== c.key) {
+        c.list.forEach((x) => this.world.removeCollider(x, false));
         this.structureColliders.delete(id);
       }
     for (const s of structures) {
       if (this.structureColliders.has(s.id)) continue;
-      this.structureColliders.set(
-        s.id,
-        worldBoxes(s).map((b) =>
+      this.structureColliders.set(s.id, {
+        key: keys.get(s.id)!,
+        list: worldBoxes(s, ctx).map((b) =>
           this.world.createCollider(
             RAPIER.ColliderDesc.cuboid(b.hx, b.hy, b.hz).setTranslation(b.cx, b.cy, b.cz),
           ),
         ),
-      );
+      });
+    }
+    // a closed door blocks its doorway; an open one has no collider
+    const live = new Map(doors.map((d) => [d.id, d]));
+    for (const [id, c] of this.doorColliders) {
+      const d = live.get(id);
+      if (!d || d.open || c.x !== d.x || c.z !== d.z) {
+        this.world.removeCollider(c.collider, false);
+        this.doorColliders.delete(id);
+      }
+    }
+    for (const d of doors) {
+      if (d.open || this.doorColliders.has(d.id)) continue;
+      const b = doorLeafBox(d);
+      this.doorColliders.set(d.id, {
+        x: d.x,
+        z: d.z,
+        collider: this.world.createCollider(
+          RAPIER.ColliderDesc.cuboid(b.hx, b.hy, b.hz).setTranslation(b.cx, b.cy, b.cz),
+        ),
+      });
     }
   }
 
