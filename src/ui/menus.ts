@@ -76,6 +76,17 @@ function settingsPanel(onBack: () => void, onQuality?: (q: QualityName) => void,
   });
   row.append(sel);
   card.append(row);
+  // full screen with the keyboard lock is what lets Esc close a menu without the browser taking the mouse
+  const fsRow = el('div', 'rg-row');
+  fsRow.title = 'In a window, browsers take the mouse back whenever you press Esc. Full screen keeps it.';
+  fsRow.append(el('label', '', 'Full screen (keeps the mouse on Esc)'));
+  const fs = el('input');
+  fs.type = 'checkbox';
+  fs.className = 'rg-check';
+  fs.checked = s.fullscreen;
+  fs.addEventListener('change', () => setSettings({ fullscreen: fs.checked }));
+  fsRow.append(fs);
+  card.append(fsRow);
   if (devPanel) {
     // collapsed "Developer" section holding the world-restoration and time-of-day sliders
     const det = el('details', 'rg-dev');

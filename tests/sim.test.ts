@@ -240,7 +240,9 @@ describe('caches and landmarks', () => {
     const { cacheSites, STARTER_CACHE } = await import('../src/sim/caches');
     const a = cacheSites(1337);
     expect(a.length).toBeGreaterThan(8);
-    expect(a.length).toBeLessThanOrEqual(20);
+    expect(a.length).toBeLessThanOrEqual(40);
+    // a few crates close to the Vault for the first trips out
+    expect(a.filter((c) => c.id !== 1 && Math.hypot(c.x, c.z) < 75).length).toBeGreaterThanOrEqual(4);
     expect(a[0].loot).toEqual(STARTER_CACHE.loot);
     expect(JSON.stringify(cacheSites(1337))).toBe(JSON.stringify(a));
     const w = createWorld(1337);
@@ -293,5 +295,35 @@ describe('caches and landmarks', () => {
     expect(Math.abs(heightAt(-3, 4, 1337) - heightAt(3, -3, 1337))).toBeLessThan(0.01);
     expect(inVaultAir(0, 0)).toBe(true);
     expect(inVaultAir(0, 12)).toBe(false);
+  });
+});
+
+describe('breather crafting', () => {
+  it('crafts the Breather from basic resources and equips it', () => {
+    const w = createWorld();
+    expect(w.player.gear.includes('breather')).toBe(false);
+    expect(applyCommand(w, { type: 'craftGear', id: 'breather' })).toBe(false);
+    w.items = { scrap: 2, silica: 2, alloy: 1 };
+    expect(applyCommand(w, { type: 'craftGear', id: 'breather' })).toBe(true);
+    expect(w.player.gear).toContain('breather');
+    expect(w.items).toEqual({});
+  });
+});
+
+describe('workbench crafting', () => {
+  it('makes one item at a workbench from the pack', () => {
+    const w = createWorld();
+    w.free = true;
+    expect(applyCommand(w, { type: 'placeMachine', machine: 'workbench', aimX: 3, aimZ: 18, rot: 0 })).toBe(
+      true,
+    );
+    w.free = false;
+    const bench = w.machines.find((m) => m.type === 'workbench')!;
+    expect(bench.working).toBe(true);
+    w.items = { scrap: 1, silica: 1, alloy: 1 };
+    expect(applyCommand(w, { type: 'craftItem', machine: bench.id, id: 'circuit' })).toBe(true);
+    expect(w.items).toEqual({ circuit: 1 });
+    expect(applyCommand(w, { type: 'craftItem', machine: bench.id, id: 'circuit' })).toBe(false);
+    expect(applyCommand(w, { type: 'craftItem', machine: 999, id: 'polymer' })).toBe(false);
   });
 });

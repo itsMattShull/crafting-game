@@ -98,7 +98,7 @@ export const STARTER_CACHE = {
 
 const cache = new Map<number, CacheSite[]>();
 
-/** Few, far apart: the starter locker, a thin scatter over the basin, and a Warden cache by each landmark. */
+/** The starter locker, a few crates near the Vault, a scatter over the basin, and a Warden cache by each landmark. */
 export function cacheSites(seed: number): CacheSite[] {
   const hit = cache.get(seed);
   if (hit) return hit;
@@ -124,13 +124,28 @@ export function cacheSites(seed: number): CacheSite[] {
     const { x, z, kind, loot } = STARTER_CACHE;
     out.push({ id: 1, kind, x, z, y: heightAt(x, z, seed), rot: Math.PI + 0.5, loot: { ...loot } });
   }
-  // 2. a thin scatter over the basin, never close to the Vault (the ground there has loose resources instead)
-  for (let i = 400; i < 4000 && out.length < 15; i++) {
+  // 2. a few salvage crates within sight of the Vault, so the first trips outside pay off (Matt, 2026-12-16)
+  const NEAR: CacheKind[] = [
+    'salvage_crate_a',
+    'salvage_crate_b',
+    'salvage_crate_a',
+    'salvage_crate_c',
+    'salvage_crate_b',
+  ];
+  for (let i = 100, k = 0; i < 1000 && k < NEAR.length; i++) {
     const a = hash2(i, 1, seed) * Math.PI * 2;
-    const r = 70 + hash2(i, 2, seed) * 250;
-    tryPlace(COMMON[i % COMMON.length], Math.sin(a) * r, Math.cos(a) * r, 70);
+    const r = 24 + hash2(i, 2, seed) * 40;
+    const before = out.length;
+    tryPlace(NEAR[k], Math.sin(a) * r, 6 + Math.cos(a) * r, 16);
+    if (out.length > before) k++;
   }
-  // 3. a Warden cache near every landmark except the Vault
+  // 3. a scatter over the basin out to the Lantern
+  for (let i = 400; i < 6000 && out.length < 34; i++) {
+    const a = hash2(i, 1, seed) * Math.PI * 2;
+    const r = 70 + hash2(i, 2, seed) * 560;
+    tryPlace(COMMON[i % COMMON.length], Math.sin(a) * r, Math.cos(a) * r, 55);
+  }
+  // 4. a Warden cache near every landmark except the Vault
   for (const l of LANDMARKS) {
     if (l.id === 'vault' || l.id === 'annex') continue;
     for (let i = 0; i < 300; i++) {

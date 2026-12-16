@@ -15,7 +15,7 @@ const url = (glb: string) => `${import.meta.env.BASE_URL}models/landmarks/${glb}
 
 /** How much of the scene fog landmarks keep: they are big beacons the player is meant to see from afar. */
 const FOG_SCALE: Partial<Record<LandmarkId, number>> = {
-  lantern: 0.1,
+  lantern: 0.08,
   pumphouse: 0.35,
   bone_orchard: 0.35,
   launch_platform: 0.3,
@@ -37,6 +37,8 @@ export interface LandmarkInstance {
   radius: number;
 }
 
+/** Placeholder dressing replaced by the shared rock kit. */
+const DROP_MATERIALS = /^lm_concrete_dark_sur$/;
 const NOT_SOLID = /glass|lights|screen|^airlock_door|lens|rime_plug_rock|bo_char|warden_key|beacons/i;
 
 function patchFog(mat: THREE.Material, scale: number) {
@@ -128,6 +130,15 @@ export class Landmarks {
     const gltfs = await Promise.all(files.map((f) => loader.loadAsync(url(f))));
     const fogScale = FOG_SCALE[id] ?? 1;
     gltfs.forEach((g, i) => {
+      // the Lantern dressing's dark icosphere "rocks" look nothing like the basin's rock kit: drop them
+      // (Matt, 2026-12-16); the normal rock scatter fills in around the pad
+      const drop: THREE.Object3D[] = [];
+      g.scene.traverse((o) => {
+        const mm = (o as THREE.Mesh).material as THREE.Material | undefined;
+        if ((o as THREE.Mesh).isMesh && mm && !Array.isArray(mm) && DROP_MATERIALS.test(mm.name))
+          drop.push(o);
+      });
+      drop.forEach((o) => o.removeFromParent());
       g.scene.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;

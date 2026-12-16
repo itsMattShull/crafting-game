@@ -219,6 +219,8 @@ body.paused #hotbar {
   opacity: 0.7;
 }
 .rg-dev #panel {
+  /* the panel is hidden in play with an inline display:none; inside Settings it must always show */
+  display: flex !important;
   position: static;
   transform: none;
   width: auto;
@@ -261,4 +263,10 @@ body.paused #hotbar {
   font-size: 14px;
   letter-spacing: 0.04em;
   opacity: 0.85;
+}
+.rg-row input.rg-check {
+  width: 20px;
+  height: 20px;
+  accent-color: #8bd06a;
+  justify-self: end;
 }

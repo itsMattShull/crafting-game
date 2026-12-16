@@ -30,6 +30,8 @@ export class Viewmodel {
   private tool: HeldTool = 'hand';
   private digUntil = 0;
   private bob = 0;
+  private speed = 0;
+  private breath = 0;
   ready = false;
   visible = true;
 
@@ -125,6 +127,11 @@ export class Viewmodel {
     a.reset();
     a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
     a.clampWhenFinished = !loop;
+    // The idle holds bake a breathing loop at 30 fps with stepped channels, which reads as jerky: hold their
+    // first frame still and breathe procedurally in update() instead (smooth and subtle).
+    const idle = /^arm_(rest|hold_)/.test(name);
+    a.timeScale = idle ? 0 : 1;
+    a.time = 0;
     a.fadeIn(fade).play();
     this.current?.fadeOut(fade);
     this.current = a;
@@ -164,6 +171,7 @@ export class Viewmodel {
     speed: number,
     env: { sunColor: THREE.Color; sunDir: THREE.Vector3; night: number },
     aspect: number,
+    moving = true,
   ) {
     if (!this.ready) return;
     if (this.digUntil && now > this.digUntil) {
@@ -174,12 +182,22 @@ export class Viewmodel {
     this.toolMixer?.update(dt);
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
-    this.bob += dt * speed * 1.7;
+    // walk bob only while the player is walking, from a smoothed speed: the raw per-step speed jitters when the
+    // character controller settles or slides on uneven ground, which shook the arm while standing
+    const target = moving ? Math.min(speed, 8) : 0;
+    this.speed += (target - this.speed) * Math.min(1, dt * 6);
+    if (this.speed < 0.05) this.speed = 0;
+    this.bob = (this.bob + dt * this.speed * 1.7) % (Math.PI * 2);
+    const k = Math.min(1, this.speed);
+    // breathing: one slow, smooth rise and fall (~4.5 s), a millimetre or two, fading out while walking
+    this.breath = (this.breath + dt * ((Math.PI * 2) / 4.6)) % (Math.PI * 2);
+    const b = Math.sin(this.breath) * (1 - 0.7 * k);
     this.pivot.position.set(
-      Math.sin(this.bob) * 0.004 * Math.min(1, speed),
-      Math.abs(Math.sin(this.bob)) * -0.006 * Math.min(1, speed),
-      0,
+      Math.sin(this.bob) * 0.004 * k,
+      Math.abs(Math.sin(this.bob)) * -0.006 * k + b * 0.0016,
+      b * 0.0006,
     );
+    this.pivot.rotation.x = b * 0.0035;
     const day = 1 - env.night;
     this.hemi.intensity = 0.5 + day * 1.1;
     this.sun.intensity = 0.3 + day * 2;

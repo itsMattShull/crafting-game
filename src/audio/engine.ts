@@ -94,6 +94,7 @@ class AudioEngine {
   private musicOffset = 0;
   private musicWanted = false;
   private musicTimer = 0;
+  private musicEver = false;
   private lastMusic = '';
 
   constructor() {
@@ -157,7 +158,9 @@ class AudioEngine {
       for (const id of PRELOAD) void this.load(id);
     }
     if (this.ctx.state === 'suspended' && !document.hidden) void this.ctx.resume();
-    if (this.musicWanted && !this.musicSrc && !this.paused) this.scheduleMusic(1.5);
+    // first unlock only: later key presses and clicks must not cut the quiet gap between tracks short
+    if (this.musicWanted && !this.musicSrc && !this.paused && !this.musicTimer && !this.musicEver)
+      this.scheduleMusic(45 + Math.random() * 45);
   }
 
   /** Peak output level 0..1 right now (for tests and debugging). */
@@ -307,7 +310,7 @@ class AudioEngine {
         l = { id: w.id, src, gain };
         this.amb.push(l);
       }
-      l.gain.gain.setTargetAtTime(w.level * 0.55, t, 1.6);
+      l.gain.gain.setTargetAtTime(w.level * 0.4, t, 2.5);
     }
     for (const l of [...this.amb]) {
       if (want.some((w) => w.id === l.id)) continue;
@@ -330,7 +333,7 @@ class AudioEngine {
   // ---- music: one track at a time with long quiet gaps between ---------------------------------
   startMusic() {
     this.musicWanted = true;
-    if (this.ctx && !this.musicSrc && !this.paused) this.scheduleMusic(2);
+    if (this.ctx && !this.musicSrc && !this.paused) this.scheduleMusic(45 + Math.random() * 45);
   }
   stopMusic() {
     this.musicWanted = false;
@@ -350,7 +353,11 @@ class AudioEngine {
   }
   private scheduleMusic(delaySec: number) {
     clearTimeout(this.musicTimer);
-    this.musicTimer = window.setTimeout(() => void this.playMusic(), delaySec * 1000);
+    this.musicEver = true;
+    this.musicTimer = window.setTimeout(() => {
+      this.musicTimer = 0;
+      void this.playMusic();
+    }, delaySec * 1000);
   }
   private async playMusic(resumeAt = 0) {
     const ctx = this.ctx;
@@ -382,7 +389,8 @@ class AudioEngine {
       this.musicSrc = null;
       this.musicOffset = 0;
       this.musicId = '';
-      if (this.musicWanted && !this.paused) this.scheduleMusic(60 + Math.random() * 90);
+      // music comes and goes: three to six quiet minutes between tracks
+      if (this.musicWanted && !this.paused) this.scheduleMusic(180 + Math.random() * 180);
     };
   }
   get musicPlaying() {
@@ -397,6 +405,7 @@ class AudioEngine {
     const ctx = this.ctx;
     if (p) {
       clearTimeout(this.musicTimer);
+      this.musicTimer = 0;
       if (ctx && this.musicSrc) {
         this.musicOffset = ctx.currentTime - this.musicStart;
         this.killMusic(0.05);
@@ -406,7 +415,7 @@ class AudioEngine {
       this.worldBus?.gain.setTargetAtTime(1, ctx?.currentTime ?? 0, 0.05);
       if (this.musicWanted) {
         if (this.musicId && this.musicOffset > 0) void this.playMusic(this.musicOffset);
-        else this.scheduleMusic(30);
+        else if (!this.musicTimer) this.scheduleMusic(120 + Math.random() * 120);
       }
     }
     this.syncAmbience();

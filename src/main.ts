@@ -16,7 +16,6 @@ import {
   aimMachineRay,
   cropStage,
   findMachinePlacement,
-  isStatic,
   machineBox,
   nearMachine,
   type CropKind,
@@ -50,10 +49,13 @@ import { TOOLS, starterItems, type ToolId } from './sim/items';
 import { inventorySlots } from './sim/survival';
 import { GroundItems, type GroundTarget } from './render/resources';
 import { createContainerUI } from './ui/container';
+import { createCrafterUI } from './ui/crafter';
 import { itemMeta } from './ui/itemmeta';
 import { slotsUsed } from './sim/inventory';
 import { DIG_SECONDS } from './sim/caches';
 import { LANDMARKS, SPAWN, inVaultAir } from './sim/landmark-data';
+import { GEAR } from './data/gear';
+import { getSettings, onSettingsChange } from './settings';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
@@ -95,8 +97,11 @@ const debugBoot = params.get('menu') === '0' || DEBUG_PARAMS.some((k) => params.
 const startChoice: StartChoice = debugBoot ? { mode: 'new', name: 'Debug', slot: -1 } : await runStartMenu();
 const loadedSave: SaveData | null = startChoice.mode === 'load' ? startChoice.save : null;
 const world = createWorld(Number(params.get('seed') ?? 1337));
-if (loadedSave) Object.assign(world, loadedSave.world);
-else {
+if (loadedSave) {
+  Object.assign(world, loadedSave.world);
+  // machines always run now (the T pause/resume key is gone); older saves may hold paused ones
+  for (const m of world.machines) m.working = true;
+} else {
   applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
 }
 // The player wakes with an empty pack (the supply locker outside holds a Reclaimer's worth). ?rich=1 for testing.
@@ -409,6 +414,33 @@ function renderHotbar() {
 renderHotbar();
 /** Grab the mouse again after a menu closes. Browsers refuse this after Esc (it is not a user gesture), in which
  * case play simply carries on and the next click takes the mouse back (no pause menu). */
+/**
+ * Take the mouse (inside a click). With the Full screen setting the page also goes full screen and locks the keyboard:
+ * that is the only way browsers let Esc reach the game, so Esc can close menus without dropping the mouse.
+ */
+function capture() {
+  relock();
+  if (getSettings().fullscreen) enterFullscreen();
+}
+function enterFullscreen() {
+  const el = document.documentElement;
+  if (document.fullscreenElement || !el.requestFullscreen) return void lockKeys();
+  el.requestFullscreen({ navigationUI: 'hide' })
+    .then(lockKeys)
+    .catch(() => {});
+}
+function lockKeys() {
+  const kb = (navigator as unknown as { keyboard?: { lock?: (k: string[]) => Promise<void> } }).keyboard;
+  kb?.lock?.(['Escape']).catch(() => {});
+}
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement)
+    (navigator as unknown as { keyboard?: { unlock?: () => void } }).keyboard?.unlock?.();
+});
+onSettingsChange((s) => {
+  if (!s.fullscreen && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  else if (s.fullscreen && entered && !document.fullscreenElement) enterFullscreen();
+});
 function relock() {
   if (isMenuOpen()) return;
   try {
@@ -466,6 +498,19 @@ const backpack = createBackpack(document.body, {
   },
   use: (id) => void applyCommand(world, { type: 'useItem', id }),
   tools: () => world.tools,
+  craftGear: (id) => {
+    const ok = applyCommand(world, { type: 'craftGear', id });
+    if (ok) {
+      audio.play('craft-complete', { volume: 0.8 });
+      toast(
+        world.player.gear.includes(id)
+          ? `${GEAR[id].label} crafted and equipped. Your air lasts much longer outside`
+          : `${GEAR[id].label} crafted. Equip it from your backpack`,
+        'good',
+      );
+    }
+    return ok;
+  },
   craft: (tool) => {
     const ok = applyCommand(world, { type: 'craftTool', tool });
     if (ok) {
@@ -494,6 +539,22 @@ const containerUI = createContainerUI(document.body, {
   put: (k, id) => {
     const ok = applyCommand(world, { type: 'transfer', container: k, id, dir: 'put' });
     if (ok) audio.play('place-item', { volume: 0.45, jitter: 0.06 });
+    return ok;
+  },
+  onOpen: () => {
+    keys.clear();
+    mouseHeld = false;
+    document.exitPointerLock();
+  },
+  onClose: relock,
+});
+const crafterUI = createCrafterUI(document.body, {
+  pack: packItems,
+  packSlots: () => inventorySlots(world.player),
+  room: (id) => packRoom(world, id),
+  craft: (machine, id) => {
+    const ok = applyCommand(world, { type: 'craftItem', machine, id });
+    if (ok) audio.play('craft-complete', { volume: 0.7 });
     return ok;
   },
   onOpen: () => {
@@ -591,6 +652,35 @@ packMeter.id = 'pack-meter';
 document.body.appendChild(packMeter);
 let packKey = '';
 
+// Esc that closes a menu (backpack, construction, a container, or leaving build placement) must never also
+// open the pause menu. Chrome can hand the mouse back for the relock and then drop it again for the same Esc
+// press, so any mouse loss right after such an Esc is ignored.
+let menuEscAt = -1e9;
+addEventListener(
+  'keydown',
+  (e) => {
+    if (e.code !== 'Escape') return;
+    if ((isMenuOpen() && !isMenuOpen('pause')) || buildMode) menuEscAt = performance.now();
+  },
+  true,
+);
+addEventListener(
+  'keyup',
+  (e) => {
+    if (e.code === 'Escape' && performance.now() - menuEscAt < 3000) menuEscAt = performance.now();
+  },
+  true,
+);
+// In a window the browser will not hand the mouse back on Esc; any other key press (a user gesture) takes it back,
+// so walking off after closing a menu needs no click.
+addEventListener(
+  'keydown',
+  (e) => {
+    if (e.code === 'Escape' || e.repeat || !entered || quitting || isPaused() || isMenuOpen()) return;
+    if (document.pointerLockElement !== canvas) relock();
+  },
+  true,
+);
 addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'KeyQ') {
@@ -600,10 +690,13 @@ addEventListener('keydown', (e) => {
 addEventListener('keydown', (e) => {
   if (isPaused()) return;
   // the transfer screen closes with Esc, Tab or E and play resumes
-  if (containerUI.isOpen) {
+  if (containerUI.isOpen || crafterUI.isOpen) {
     if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyE') {
       e.preventDefault();
-      if (!e.repeat) containerUI.close();
+      if (!e.repeat) {
+        containerUI.close();
+        crafterUI.close();
+      }
     }
     return;
   }
@@ -646,16 +739,15 @@ addEventListener('keydown', (e) => {
   const m = aim.machine;
   const door = doorAtRay(world.doors, aimOrigin, aimDir);
   if (e.code === 'KeyF') {
-    deconstruct(aim, door);
+    // taking things apart is a building action: only while in build mode
+    if (buildMode) deconstruct(aim, door);
     return;
   }
   if (e.code === 'KeyE') {
     const cache = !m && !door ? caches.aim(camera.position, fwd) : null;
     if (cache) openCache(cache);
-    else if (door && !m) {
-      applyCommand(world, { type: 'toggleDoor', id: door.id });
-      audio.play('hatch', { pos: [door.x, door.y + 1.2, door.z], volume: 0.7 });
-      syncStructures();
+    else if (m && MACHINE_DATA[m.type].family === 'workbench') {
+      crafterUI.open(m.id, MACHINE_DATA[m.type].label);
     } else if (m && MACHINE_DATA[m.type].family === 'storage') {
       containerUI.open(`machine:${m.id}`, MACHINE_DATA[m.type].label);
     } else if (m?.type === 'grow_cell') {
@@ -672,10 +764,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyC') {
     cropPick = CROP_KINDS[(CROP_KINDS.indexOf(cropPick) + 1) % CROP_KINDS.length];
   } else if (m) {
-    if (e.code === 'KeyT') {
-      audio.play('hatch', { pos: [m.x, m.y + 0.5, m.z], volume: 0.6 });
-      applyCommand(world, { type: 'toggleMachine', id: m.id });
-    } else if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
+    if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
     else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
     syncStructures();
   }
@@ -699,6 +788,24 @@ addEventListener(
   },
   { passive: true },
 );
+
+/** Doors open by themselves when the player comes close and shut again once they have walked away. */
+const DOOR_OPEN_R = 2.6;
+const DOOR_CLOSE_R = 3.6;
+function updateDoors() {
+  let changed = false;
+  const px = player.pos.x;
+  const pz = player.pos.z;
+  for (const d of world.doors) {
+    const dist = Math.hypot(d.x - px, d.z - pz);
+    const want = dist < DOOR_OPEN_R ? true : dist > DOOR_CLOSE_R ? false : d.open;
+    if (want === d.open) continue;
+    applyCommand(world, { type: 'toggleDoor', id: d.id });
+    audio.play('hatch', { pos: [d.x, d.y + 1.2, d.z], volume: 0.6 });
+    changed = true;
+  }
+  if (changed) syncStructures();
+}
 
 /** F: take apart whatever built thing is under the crosshair; its cost comes back (overflow lands on the ground). */
 function deconstruct(aim: ReturnType<typeof currentAim>, door: ReturnType<typeof doorAtRay>) {
@@ -796,6 +903,16 @@ addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== canvas) return;
   if (!buildMode) {
     if (e.button === 0) {
+      // left click a Workbench: its crafting screen
+      const m = currentAim().machine;
+      if (
+        m &&
+        MACHINE_DATA[m.type].family === 'workbench' &&
+        Math.hypot(m.x - camera.position.x, m.z - camera.position.z) < 5
+      ) {
+        crafterUI.open(m.id, MACHINE_DATA[m.type].label);
+        return;
+      }
       mouseHeld = true;
       if (viewmodel.held !== 'reclaimer') {
         const g = groundAim();
@@ -884,9 +1001,7 @@ function currentAim(): {
 function machineText(m: Machine | null): string {
   if (!m) return '';
   const d = MACHINE_DATA[m.type];
-  const parts = [
-    `${d.label}${d.level ? ` · level ${d.level}` : ''}${isStatic(m.type) ? '' : m.working ? '' : ' (paused)'}`,
-  ];
+  const parts = [`${d.label}${d.level ? ` · level ${d.level}` : ''}`];
   if (m.type === 'grow_cell') {
     if (!m.crop) parts.push(`E plant ${cropPick} · C change crop`);
     else {
@@ -898,17 +1013,17 @@ function machineText(m: Machine | null): string {
       );
     }
   }
-  if (!isStatic(m.type)) parts.push('T pause/resume');
+  if (d.family === 'workbench') parts.push('Left click to craft');
   if (d.family === 'storage') parts.push('E open');
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage')
     parts.push('U upgrade · J downgrade');
-  parts.push('F take apart');
+  if (buildMode) parts.push('F take apart');
   return parts.join(' · ');
 }
 let hudKey = '';
 
 const startEl = document.getElementById('start')!;
-startEl.addEventListener('click', () => canvas.requestPointerLock());
+startEl.addEventListener('click', capture);
 
 // ---- saving, pause menu ---------------------------------------------------------------------------
 let playSeconds = loadedSave?.playSeconds ?? 0;
@@ -938,7 +1053,10 @@ let entered = false;
 let hinted = false;
 let quitting = false;
 const pauseMenu = createPauseMenu({
-  resume: () => resumeGame(),
+  resume: () => {
+    resumeGame();
+    if (getSettings().fullscreen) enterFullscreen();
+  },
   save: saveGame,
   quit: async () => {
     quitting = true;
@@ -965,7 +1083,7 @@ function resumeGame() {
   setPaused(false);
   closeMenu('pause');
   pauseMenu.close();
-  canvas.requestPointerLock();
+  relock();
 }
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
@@ -982,9 +1100,9 @@ document.addEventListener('pointerlockchange', () => {
       h.style.cssText =
         'position:fixed;left:50%;bottom:16%;transform:translateX(-50%);max-width:560px;padding:14px 22px;border-radius:8px;background:rgba(10,18,20,.78);color:#e9f1ee;font:500 16px/1.5 system-ui;z-index:20;pointer-events:none;text-align:center;transition:opacity 1.2s';
       h.innerHTML =
-        '<b>Vault Nine, bay 7.</b> The air out there will not last: scavenge and come back to breathe.<br>' +
-        'Open the supply locker outside the airlock (<b>E</b>), craft a Reclaimer in your backpack (<b>Tab</b>), then hold the left mouse button on loose resources to collect them.<br>' +
-        '<b>Q</b> build · <b>F</b> take apart · <b>1</b>/<b>2</b> tools · <b>Esc</b> pause';
+        '<b>Vault Nine, bay 7.</b> Outside, your air lasts about 75 seconds: scavenge and come back to breathe.<br>' +
+        'Open the marked supply locker outside the airlock (<b>E</b>), craft a Reclaimer in your backpack (<b>Tab</b>), then hold the left mouse button on loose resources to collect them. A Breather (scrap, silica, alloy) lets you stay out much longer.<br>' +
+        '<b>Q</b> build (<b>F</b> takes things apart while building) · <b>1</b>/<b>2</b> tools · <b>Esc</b> pause';
       document.body.appendChild(h);
       setTimeout(() => (h.style.opacity = '0'), 22000);
       setTimeout(() => h.remove(), 23500);
@@ -997,8 +1115,12 @@ document.addEventListener('pointerlockchange', () => {
     return;
   }
   // Lost the mouse. Esc (or any other cause) opens the pause menu unless another menu took the mouse on purpose.
+  // Decide from the state at the moment the mouse went (a slow frame can delay the timeout below).
+  const menuAtLoss = isMenuOpen();
+  const fromMenuEsc = performance.now() - menuEscAt < 1500;
   setTimeout(() => {
-    if (!entered || quitting || isMenuOpen() || document.pointerLockElement === canvas) return;
+    if (!entered || quitting || menuAtLoss || isMenuOpen() || document.pointerLockElement === canvas) return;
+    if (fromMenuEsc) return; // that Esc closed a menu: back to play, not pause
     if (buildMode) {
       // Esc while placing a build item goes back to the construction menu, not the pause menu
       buildMode = false;
@@ -1013,7 +1135,12 @@ document.addEventListener('pointerlockchange', () => {
 // a small "click to resume" and the next click takes the mouse back. No pause menu.
 document.addEventListener('pointerlockerror', () => {});
 addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && isMenuOpen('pause')) resumeGame();
+  if (e.code !== 'Escape' || e.repeat) return;
+  if (isMenuOpen('pause')) resumeGame();
+  // Esc in plain play pauses. In full screen the keyboard lock delivers it with the mouse still held; in a window
+  // the browser takes the mouse first (the lock-loss handler pauses) and this covers a mouse it never gave back.
+  else if (entered && !quitting && !isMenuOpen() && !buildMode && performance.now() - menuEscAt > 400)
+    openPause();
 });
 // autosave: every 3 minutes, and when the tab is hidden or closed
 setInterval(() => {
@@ -1174,6 +1301,7 @@ function frame(now: number) {
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
   hud.update(world.player.vitals);
+  if (!isPaused()) updateDoors();
   syncStructures();
   syncLandmarks(dt, now / 1000);
   caches.update(dt, player.pos.x, player.pos.z, world.collected);
@@ -1183,6 +1311,7 @@ function frame(now: number) {
     Math.hypot(player.pos.x - player.prev.x, player.pos.z - player.prev.z) * 60,
     env,
     innerWidth / innerHeight,
+    !isMenuOpen() && player.grounded && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => keys.has(k)),
   );
   {
     camera.updateMatrixWorld();
@@ -1308,9 +1437,12 @@ function frame(now: number) {
     const f = world.inventory;
     const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}`;
     const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
-    const aimPiece = aim && !aim.machine && !aimDoor && !buildMode ? aim.hit?.structure : null;
+    // "F take apart" only while building; doors open by themselves
+    const aimPiece = aim && !aim.machine && !aimDoor && buildMode ? aim.hit?.structure : null;
     const prompt = aimDoor
-      ? `E ${aimDoor.open ? 'close' : 'open'} door · F take apart`
+      ? buildMode
+        ? 'Door · F take apart'
+        : ''
       : aim?.machine
         ? machineText(aim.machine)
         : aimPiece && Math.hypot(aim!.aimX - camera.position.x, aim!.aimZ - camera.position.z) < 9

@@ -174,6 +174,11 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
 
   const tmp = new THREE.Color();
   const lightDir = new THREE.Vector3();
+  const WORLD_UP = new THREE.Vector3(0, 1, 0);
+  const snapR = new THREE.Vector3();
+  const snapU = new THREE.Vector3();
+  const snapped = new THREE.Vector3();
+  const shadowDir = new THREE.Vector3();
   const orange = new THREE.Color();
   const day = new THREE.Color();
   const night = new THREE.Color();
@@ -245,8 +250,24 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       if (useSun) {
         lightDir.set(sunDir.x, Math.max(sunDir.y, 0.1), sunDir.z).normalize();
       } else lightDir.copy(moonDir);
-      sun.position.copy(focus).addScaledVector(lightDir, 200);
-      sun.target.position.copy(focus);
+      // stable shadows: move the shadow camera only in whole shadow-map texels across the light's view, so
+      // shadow edges do not crawl and shimmer as the player walks
+      // the light direction itself also only steps (0.25 degree at a time) so slow sun motion does not crawl either
+      if (shadowDir.lengthSq() === 0 || shadowDir.angleTo(lightDir) > 0.0044) shadowDir.copy(lightDir);
+      lightDir.copy(shadowDir);
+      const texel = (sc.right - sc.left) / sun.shadow.mapSize.x;
+      snapR.crossVectors(WORLD_UP, lightDir);
+      if (snapR.lengthSq() < 1e-6) snapR.set(1, 0, 0);
+      snapR.normalize();
+      snapU.crossVectors(lightDir, snapR).normalize();
+      const r = focus.dot(snapR);
+      const u = focus.dot(snapU);
+      snapped
+        .copy(focus)
+        .addScaledVector(snapR, Math.round(r / texel) * texel - r)
+        .addScaledVector(snapU, Math.round(u / texel) * texel - u);
+      sun.position.copy(snapped).addScaledVector(lightDir, 200);
+      sun.target.position.copy(snapped);
 
       hemi.color
         .copy(RUINED.hemiSky)
