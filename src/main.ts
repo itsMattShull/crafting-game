@@ -167,6 +167,7 @@ const lamps = Array.from({ length: QUALITY.high.lamps }, () => {
 });
 
 const physics = await Physics.create(world.seed);
+terrain.onProps = (key, solids) => physics.setProps(key, solids);
 const spawnZ = 6;
 // ?base=x,z moves the starter base (used to test building on slopes)
 const baseAt = params.get('base')?.split(',').map(Number) ?? [0, -14];
@@ -736,6 +737,7 @@ requestAnimationFrame(frame);
   camera,
   renderer,
   structureAt,
+  physics,
   post,
   env,
   terrain,
