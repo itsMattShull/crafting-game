@@ -11,7 +11,6 @@ import {
   worldBoxes,
   cutsFor,
 } from '../src/sim/build';
-import { starterItems } from '../src/sim/items';
 import { addStarterBase, applyCommand, createWorld, FixedStepper, stepWorld } from '../src/sim/world';
 import { buildChunkMesh, heightAt } from '../src/sim/terrain';
 
@@ -51,6 +50,7 @@ describe('building', () => {
       for (const b of types)
         for (let v = 0; v < 4; v++) {
           const w = createWorld();
+          w.free = true;
           applyCommand(w, { type: 'place', piece: a, aimX: 0, aimZ: 0, variant: 0, rot: 0 });
           const first = w.structures[0];
           const ok = applyCommand(w, {
@@ -84,6 +84,7 @@ describe('building', () => {
   });
   it('walls have no doorways until a door is added', () => {
     const w = createWorld();
+    w.free = true;
     applyCommand(w, { type: 'place', piece: 'room', aimX: 0, aimZ: 0, variant: 0, rot: 0 });
     const s = w.structures[0];
     const solid = worldBoxes(s, { structures: w.structures, doors: w.doors }).filter(
@@ -145,10 +146,14 @@ describe('world', () => {
       structures: [],
       doors: [],
       machines: [],
-      items: { ...starterItems(), water_flask: 3, oxygen_canister: 1, filter_mk1: 1 },
+      items: {},
       player: createPlayerState(),
       inventory: { berry: 0, potato: 0, gourd: 0 },
       collected: [],
+      containers: {},
+      gathered: [],
+      drops: [],
+      tools: ['shovel'],
       growRate: 1,
       nextId: 1,
       time: 10.5,
@@ -231,17 +236,56 @@ describe('building on slopes', () => {
 });
 
 describe('caches and landmarks', () => {
-  it('cache sites are deterministic, spaced out and give loot once', async () => {
-    const { cacheSites } = await import('../src/sim/caches');
+  it('cache sites are deterministic, few, and open once into a container', async () => {
+    const { cacheSites, STARTER_CACHE } = await import('../src/sim/caches');
     const a = cacheSites(1337);
-    expect(a.length).toBeGreaterThan(20);
+    expect(a.length).toBeGreaterThan(8);
+    expect(a.length).toBeLessThanOrEqual(20);
+    expect(a[0].loot).toEqual(STARTER_CACHE.loot);
     expect(JSON.stringify(cacheSites(1337))).toBe(JSON.stringify(a));
     const w = createWorld(1337);
-    const before = { ...w.items };
-    expect(applyCommand(w, { type: 'collectCache', id: a[0].id })).toBe(true);
-    expect(applyCommand(w, { type: 'collectCache', id: a[0].id })).toBe(false);
-    const gained = Object.entries(a[0].loot).every(([k, n]) => w.items[k] === (before[k] ?? 0) + n);
-    expect(gained).toBe(true);
+    expect(applyCommand(w, { type: 'transfer', container: 'cache:1', id: 'scrap', dir: 'take' })).toBe(false);
+    expect(applyCommand(w, { type: 'openCache', id: 1 })).toBe(true);
+    expect(applyCommand(w, { type: 'openCache', id: 1 })).toBe(false);
+    expect(w.containers['cache:1']).toEqual(STARTER_CACHE.loot);
+    for (const id of ['scrap', 'scrap', 'circuit', 'cell'])
+      expect(applyCommand(w, { type: 'transfer', container: 'cache:1', id, dir: 'take' })).toBe(true);
+    expect(applyCommand(w, { type: 'transfer', container: 'cache:1', id: 'scrap', dir: 'take' })).toBe(false);
+    expect(w.items).toEqual({ scrap: 2, circuit: 1, cell: 1 });
+    // the starter locker holds exactly a Reclaimer
+    expect(applyCommand(w, { type: 'craftTool', tool: 'reclaimer' })).toBe(true);
+    expect(w.tools).toContain('reclaimer');
+    expect(w.items).toEqual({});
+    w.items.clay = 1;
+    expect(applyCommand(w, { type: 'transfer', container: 'cache:1', id: 'clay', dir: 'put' })).toBe(true);
+    expect(w.containers['cache:1'].clay).toBe(1);
+  });
+  it('the pack holds one item per slot and refunds overflow onto the ground', async () => {
+    const { inventorySlots } = await import('../src/sim/survival');
+    const { resourceNodes } = await import('../src/sim/resources');
+    const w = createWorld(1337);
+    const cap = inventorySlots(w.player);
+    w.items = { scrap: cap - 1 };
+    w.tools.push('reclaimer');
+    const nodes = resourceNodes(0, 0, 1337);
+    expect(nodes.length).toBeGreaterThan(5);
+    expect(applyCommand(w, { type: 'gather', key: nodes[0].key })).toBe(true);
+    expect(applyCommand(w, { type: 'gather', key: nodes[0].key })).toBe(false);
+    expect(applyCommand(w, { type: 'gather', key: nodes[1].key })).toBe(false); // full
+    // build a corridor for free, then pay for and deconstruct one while the pack is nearly full
+    w.items = { scrap: 3 };
+    expect(
+      applyCommand(w, { type: 'place', piece: 'corridor', aimX: 40, aimZ: 40, variant: 0, rot: 0 }),
+    ).toBe(true);
+    w.items = { silica: cap - 1 };
+    expect(applyCommand(w, { type: 'remove', id: w.structures[0].id })).toBe(true);
+    const refunded = (w.items.scrap ?? 0) + w.drops.filter((d) => d.item === 'scrap').length;
+    expect(w.items.scrap).toBe(1);
+    expect(refunded).toBe(2);
+    expect(applyCommand(w, { type: 'pickupDrop', id: w.drops[0].id })).toBe(false); // still full
+    delete w.items.silica;
+    expect(applyCommand(w, { type: 'pickupDrop', id: w.drops[0].id })).toBe(true);
+    expect(w.drops.length).toBe(0);
   });
   it('the terrain under the Vault is level and its air zone covers the hall', async () => {
     const { heightAt } = await import('../src/sim/terrain');

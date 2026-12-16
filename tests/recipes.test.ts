@@ -5,6 +5,14 @@ import { GROUPS, RECIPES, isUnlocked, machineCost, pieceCost } from '../src/sim/
 import { ITEMS } from '../src/sim/items';
 import { applyCommand, createWorld } from '../src/sim/world';
 
+const stocked = (seed = 1337) => {
+  const w = createWorld(seed);
+  w.items = { scrap: 6, alloy: 2, silica: 4, clay: 2, fiber: 2, cell: 2, circuit: 2, polymer: 2, seed: 2 };
+  w.player.gear[1] = 'pack_mk2';
+  w.player.gear[2] = 'pack_mk2';
+  return w;
+};
+
 describe('recipes', () => {
   it('has a recipe for every piece and machine, with known items and a known group', () => {
     expect(RECIPES.length).toBe(PIECE_ORDER.length + Object.keys(MACHINE_DATA).length);
@@ -21,16 +29,18 @@ describe('recipes', () => {
     expect(isUnlocked(r('weather_engine'), 0)).toBe(false);
     expect(isUnlocked(r('weather_engine'), 0, true)).toBe(true);
   });
-  it('the starting stock covers the first things to build', () => {
-    const w = createWorld(1337);
-    for (const k of ['workbench', 'solar_panel', 'grass_1', 'grow_cell'])
-      for (const [i, n] of Object.entries(machineCost(k))) expect(w.items[i]).toBeGreaterThanOrEqual(n * 2);
+  it('costs are small enough to carry with one item per slot', () => {
+    for (const k of ['workbench', 'solar_panel', 'grass_1', 'grow_cell', 'storage_1']) {
+      const n = Object.values(machineCost(k)).reduce((a, b) => a + b, 0);
+      expect(n).toBeLessThanOrEqual(8);
+    }
+    expect(Object.values(pieceCost('dome')).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(6);
   });
 });
 
 describe('building spends resources', () => {
   it('charges on place, refuses when short, refunds on remove', () => {
-    const w = createWorld(1337);
+    const w = stocked();
     const before = { ...w.items };
     const cmd = { type: 'placeMachine', machine: 'workbench', aimX: 20, aimZ: 20, rot: 0 } as const;
     expect(applyCommand(w, cmd)).toBe(true);
@@ -42,7 +52,7 @@ describe('building spends resources', () => {
     expect(w.machines.length).toBe(0);
   });
   it('charges for structures', () => {
-    const w = createWorld(1337);
+    const w = stocked();
     const s = w.items.scrap;
     expect(
       applyCommand(w, { type: 'place', piece: 'corridor', aimX: 20, aimZ: 20, variant: 0, rot: 0 }),
@@ -50,7 +60,7 @@ describe('building spends resources', () => {
     expect(w.items.scrap).toBe(s - pieceCost('corridor').scrap);
   });
   it('free mode costs nothing', () => {
-    const w = createWorld(1337);
+    const w = stocked();
     w.free = true;
     const before = { ...w.items };
     applyCommand(w, { type: 'placeMachine', machine: 'workbench', aimX: 20, aimZ: 20, rot: 0 });

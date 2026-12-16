@@ -4,6 +4,7 @@ import { buildDoor, buildPiece } from './buildings';
 import { loadMachineTemplate } from './machines';
 import { MACHINE_DATA } from '../sim/machine-data.gen';
 import type { StructureType } from '../sim/build';
+import { hasItemModel, itemObject } from './itemmodels';
 
 /**
  * Renders small icon pictures of pieces and machines for the build menu, from the real models, on a private
@@ -69,6 +70,20 @@ export async function recipeIcon(kind: 'piece' | 'machine', type: string): Promi
     const t = await loadMachineTemplate(MACHINE_DATA[type].glb);
     url = snap(t.root.clone(true));
   }
+  cache.set(key, url);
+  return url;
+}
+
+/**
+ * Picture of a carried item (resources, flasks, filters) from its procedural model, as a data URL; null for items
+ * without a model (gear, food), which keep their drawn icons.
+ */
+export function itemIcon(id: string): string | null {
+  const key = `item:${id}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  if (!hasItemModel(id)) return null;
+  const url = snap(itemObject(id, 1));
   cache.set(key, url);
   return url;
 }

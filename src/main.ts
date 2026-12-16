@@ -46,7 +46,12 @@ import { heightAt, landmarkFloor } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
 import { Viewmodel } from './render/viewmodel';
-import { ITEMS } from './sim/items';
+import { TOOLS, starterItems, type ToolId } from './sim/items';
+import { inventorySlots } from './sim/survival';
+import { GroundItems, type GroundTarget } from './render/resources';
+import { createContainerUI } from './ui/container';
+import { itemMeta } from './ui/itemmeta';
+import { slotsUsed } from './sim/inventory';
 import { DIG_SECONDS } from './sim/caches';
 import { LANDMARKS, SPAWN, inVaultAir } from './sim/landmark-data';
 import { createBuildMenu } from './ui/buildmenu';
@@ -56,7 +61,16 @@ import { stepVitals, respawnPlayer } from './sim/survival';
 import { createHud } from './ui/hud';
 import { createBackpack } from './ui/backpack';
 import './ui/ui.css';
-import { FixedStepper, SIM_DT, addStarterBase, applyCommand, createWorld, stepWorld } from './sim/world';
+import {
+  FixedStepper,
+  SIM_DT,
+  addStarterBase,
+  applyCommand,
+  containerSlots,
+  createWorld,
+  packRoom,
+  stepWorld,
+} from './sim/world';
 import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
 import { closeMenu, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
@@ -85,12 +99,15 @@ if (loadedSave) Object.assign(world, loadedSave.world);
 else {
   applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
 }
-if (!loadedSave && !params.has('rich')) {
-  // The player wakes with almost nothing: enough scrap for a first dome, the rest is out there to be found
-  for (const k of ['alloy', 'clay', 'fiber', 'cell', 'circuit', 'polymer', 'seed']) delete world.items[k];
-  world.items.scrap = 16;
-  world.items.silica = 8;
+// The player wakes with an empty pack (the supply locker outside holds a Reclaimer's worth). ?rich=1 for testing.
+if (!loadedSave && params.has('rich')) {
+  world.items = { ...starterItems(), water_flask: 2, oxygen_canister: 1 };
+  world.player.gear[1] = 'pack_mk2';
+  world.player.gear[2] = 'pack_mk2';
 }
+if (params.has('tools'))
+  for (const t of params.get('tools')!.split(',') as ToolId[])
+    if (!world.tools.includes(t)) world.tools.push(t);
 world.growRate = Number(params.get('grow') ?? 1);
 if (params.get('free') === '1') world.free = true; // debug: building costs nothing
 if (params.has('time') && !loadedSave)
@@ -387,15 +404,24 @@ function renderHotbar() {
   // while placing, no item list: just the build ghost and a one-line reminder
   hotbar.style.display = buildMode ? 'flex' : 'none';
   const name = buildTab === 'machines' ? MACHINE_DATA[machineType()].label : PIECES[selected].label;
-  hotbar.innerHTML = `<div class="hint">${name} · Click place · Right-click remove · R rotate · Esc: back to construction menu</div>`;
+  hotbar.innerHTML = `<div class="hint">${name} · Click place · R rotate · F take apart · Right-click stop building · Esc back to the construction menu</div>`;
 }
 renderHotbar();
+/** Grab the mouse again after a menu closes. Browsers refuse this after Esc (it is not a user gesture), in which
+ * case play simply carries on and the next click takes the mouse back (no pause menu). */
+function relock() {
+  if (isMenuOpen()) return;
+  try {
+    const r = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+    r?.catch?.(() => {});
+  } catch {
+    /* refused: the click-to-resume overlay is showing */
+  }
+}
 const buildMenu = createBuildMenu({
   world,
   unlockAll: params.get('unlock') === 'all',
-  relock: () => {
-    if (!isMenuOpen()) void canvas.requestPointerLock?.();
-  },
+  relock,
   onSelect: (r) => {
     buildMode = true;
     if (r.kind === 'piece') {
@@ -413,12 +439,6 @@ const buildMenu = createBuildMenu({
     renderHotbar();
   },
 });
-addEventListener('keydown', (e) => {
-  if (e.repeat) return;
-  if (e.code === 'KeyQ') {
-    if (buildMenu.isOpen() || !isMenuOpen()) buildMenu.toggle();
-  } else if (e.code === 'Escape' && buildMenu.isOpen()) buildMenu.close();
-});
 
 // HUD: harvested food, and a prompt for the machine under the crosshair
 const machineHud = document.createElement('div');
@@ -428,81 +448,165 @@ const machinePrompt = document.createElement('div');
 machinePrompt.id = 'machine-prompt';
 document.getElementById('hud')!.appendChild(machinePrompt);
 
-// ---- survival HUD and backpack ----------------------------------------------------------------
+// ---- survival HUD, backpack, containers -------------------------------------------------------------
 const hud = createHud(document.getElementById('hud')!);
 const foodIds = ['berry', 'potato', 'gourd'] as const;
+const packItems = () => {
+  const all: Record<string, number> = {};
+  for (const [k, n] of Object.entries(world.items)) if (n > 0) all[k] = n;
+  for (const f of foodIds) if (world.inventory[f] > 0) all[f] = (all[f] ?? 0) + world.inventory[f];
+  return all;
+};
 const backpack = createBackpack(document.body, {
-  items: () => {
-    const all: Record<string, number> = { ...world.items };
-    for (const f of foodIds) if (world.inventory[f] > 0) all[f] = (all[f] ?? 0) + world.inventory[f];
-    return all;
-  },
+  items: packItems,
   player: () => world.player,
   equip: (id) => void applyCommand(world, { type: 'equipGear', id }),
-  unequip: (slot) => void applyCommand(world, { type: 'unequipGear', slot }),
+  unequip: (slot) => {
+    if (!applyCommand(world, { type: 'unequipGear', slot })) toast('Your backpack is full');
+  },
   use: (id) => void applyCommand(world, { type: 'useItem', id }),
+  tools: () => world.tools,
+  craft: (tool) => {
+    const ok = applyCommand(world, { type: 'craftTool', tool });
+    if (ok) {
+      audio.play('craft-complete', { volume: 0.8 });
+      renderToolbar();
+      toast(`${TOOLS[tool].label} crafted. Press ${toolKey(tool)} to hold it`, 'good');
+    }
+    return ok;
+  },
   onOpen: () => {
     keys.clear();
     document.exitPointerLock();
   },
-  onClose: () => canvas.requestPointerLock(),
+  onClose: relock,
 });
-const lootLabel = (k: string) =>
-  k === 'water_flask'
-    ? 'Water Flask'
-    : k === 'oxygen_canister'
-      ? 'Oxygen Canister'
-      : (ITEMS[k as keyof typeof ITEMS]?.label ?? k);
-function openCache(site: {
-  id: number;
-  kind: string;
-  x: number;
-  y: number;
-  z: number;
-  loot: Record<string, number>;
-}) {
+const containerUI = createContainerUI(document.body, {
+  pack: packItems,
+  packSlots: () => inventorySlots(world.player),
+  box: (k) => world.containers[k] ?? {},
+  boxSlots: (k) => containerSlots(world, k),
+  take: (k, id) => {
+    const ok = applyCommand(world, { type: 'transfer', container: k, id, dir: 'take' });
+    if (ok) audio.play('pickup-small', { volume: 0.5, jitter: 0.06 });
+    return ok;
+  },
+  put: (k, id) => {
+    const ok = applyCommand(world, { type: 'transfer', container: k, id, dir: 'put' });
+    if (ok) audio.play('place-item', { volume: 0.45, jitter: 0.06 });
+    return ok;
+  },
+  onOpen: () => {
+    keys.clear();
+    mouseHeld = false;
+    document.exitPointerLock();
+  },
+  onClose: relock,
+});
+const CACHE_NAMES: Record<string, string> = {
+  salvage_crate_a: 'Salvage Crate',
+  salvage_crate_b: 'Salvage Crate',
+  salvage_crate_c: 'Salvage Crate',
+  field_locker: 'Supply Locker',
+  seed_box: 'Seed Box',
+  dust_mound: 'Buried Cache',
+  warden_cache: 'Warden Cache',
+};
+let opening = 0;
+function openCache(site: { id: number; kind: string; x: number; y: number; z: number }) {
+  const key = `cache:${site.id}`;
+  const name = CACHE_NAMES[site.kind] ?? 'Cache';
+  if (world.collected.includes(site.id)) {
+    containerUI.open(key, name);
+    return;
+  }
+  if (opening) return;
   if (site.kind === 'dust_mound' && viewmodel.held !== 'shovel') {
-    vitalsToast('Equip the Shovel to dig this up (press 2)');
+    toast(`Hold the Shovel to dig this up (press ${toolKey('shovel')})`);
     return;
   }
   const secs = caches.open(site.id);
   if (site.kind === 'dust_mound') viewmodel.dig(DIG_SECONDS, performance.now() / 1000);
   const at: [number, number, number] = [site.x, site.y + 0.4, site.z];
   audio.play(site.kind === 'dust_mound' ? 'dig-stroke' : 'pry', { pos: at });
-  setTimeout(() => {
-    if (!applyCommand(world, { type: 'collectCache', id: site.id })) return;
-    audio.play('cache-open', { pos: at });
-    audio.play('pickup-small', { pos: at, volume: 0.7 });
-    const t = document.createElement('div');
-    t.style.cssText =
-      'position:fixed;top:26%;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:6px;background:rgba(14,30,24,.82);color:#d8f3dc;font:600 16px system-ui;z-index:20;pointer-events:none;transition:opacity 1s;text-align:center';
-    t.textContent =
-      'Found: ' +
-      Object.entries(site.loot)
-        .map(([k, n]) => `${n} ${lootLabel(k)}`)
-        .join(' � ');
-    document.body.appendChild(t);
-    setTimeout(() => (t.style.opacity = '0'), 4200);
-    setTimeout(() => t.remove(), 5400);
-  }, secs * 1000);
+  opening = window.setTimeout(
+    () => {
+      opening = 0;
+      if (!applyCommand(world, { type: 'openCache', id: site.id })) return;
+      audio.play('cache-open', { pos: at });
+      // show what is inside if the player is still here and looking at nothing else
+      if (!isMenuOpen() && Math.hypot(player.pos.x - site.x, player.pos.z - site.z) < 5)
+        containerUI.open(key, name);
+    },
+    Math.max(0.35, secs * 0.85) * 1000,
+  );
 }
 const cachePrompt = document.createElement('div');
 cachePrompt.style.cssText =
   'position:fixed;left:50%;top:58%;transform:translateX(-50%);padding:6px 14px;border-radius:5px;background:rgba(0,0,0,.55);color:#fff;font:600 15px system-ui;z-index:15;pointer-events:none;display:none';
 document.body.appendChild(cachePrompt);
 
-function vitalsToast(text: string) {
+let toastEl: HTMLElement | null = null;
+let toastT = 0;
+function toast(text: string, tone: 'warn' | 'good' = 'warn') {
+  toastEl?.remove();
   const t = document.createElement('div');
-  t.style.cssText =
-    'position:fixed;top:22%;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:6px;background:rgba(40,12,10,.8);color:#ffd9d4;font:600 16px system-ui;z-index:20;pointer-events:none;transition:opacity 1s';
+  t.style.cssText = `position:fixed;top:22%;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:6px;background:${tone === 'good' ? 'rgba(14,30,24,.84);color:#d8f3dc' : 'rgba(40,12,10,.82);color:#ffd9d4'};font:600 16px system-ui;z-index:40;pointer-events:none;transition:opacity 1s`;
   t.textContent = text;
   document.body.appendChild(t);
-  setTimeout(() => (t.style.opacity = '0'), 3500);
-  setTimeout(() => t.remove(), 4600);
+  toastEl = t;
+  clearTimeout(toastT);
+  toastT = window.setTimeout(() => (t.style.opacity = '0'), 2600);
+  setTimeout(() => t.remove(), 3800);
 }
+const vitalsToast = (text: string) => toast(text);
+
+// ---- hand tools: hotbar at the bottom (number keys or mouse wheel) ---------------------------------------
+const TOOL_ORDER: ToolId[] = ['reclaimer', 'shovel'];
+const ownedTools = () => TOOL_ORDER.filter((t) => world.tools.includes(t));
+const toolKey = (t: ToolId) => String(TOOL_ORDER.indexOf(t) + 1);
+const TOOL_SVG: Record<ToolId, string> = {
+  reclaimer:
+    '<svg viewBox="0 0 28 28"><rect x="3" y="9" width="17" height="8" rx="2" fill="#d6d9db"/><rect x="18" y="10.5" width="7" height="5" rx="1" fill="#5ad1e6"/><path d="M7 17l-2 8h5l2-8z" fill="#3b3f44"/><circle cx="11" cy="13" r="2" fill="#5ad1e6"/></svg>',
+  shovel:
+    '<svg viewBox="0 0 28 28"><path d="M6 22l12-12" stroke="#a8875a" stroke-width="3" stroke-linecap="round"/><path d="M17 5l6 6-4 4-6-6z" fill="#9aa3ab"/><path d="M4 20l4 4" stroke="#3b3f44" stroke-width="3" stroke-linecap="round"/></svg>',
+};
+const toolbar = document.createElement('div');
+toolbar.id = 'toolbar';
+document.body.appendChild(toolbar);
+function renderToolbar() {
+  toolbar.innerHTML = TOOL_ORDER.map(
+    (t, i) =>
+      `<div class="tb${viewmodel.held === t ? ' on' : ''}${world.tools.includes(t) ? '' : ' none'}" title="${world.tools.includes(t) ? '' : 'Not crafted yet'}"><span class="k">${i + 1}</span>${TOOL_SVG[t]}<span class="n">${TOOLS[t].label}</span></div>`,
+  ).join('');
+}
+function holdTool(t: ToolId | 'hand') {
+  viewmodel.equip(viewmodel.held === t ? 'hand' : t);
+  mouseHeld = false;
+  renderToolbar();
+}
+renderToolbar();
+const packMeter = document.createElement('div');
+packMeter.id = 'pack-meter';
+document.body.appendChild(packMeter);
+let packKey = '';
 
 addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  if (e.code === 'KeyQ') {
+    if (buildMenu.isOpen() || !isMenuOpen()) buildMenu.toggle();
+  } else if (e.code === 'Escape' && buildMenu.isOpen()) buildMenu.close();
+});
+addEventListener('keydown', (e) => {
   if (isPaused()) return;
+  // the transfer screen closes with Esc, Tab or E and play resumes
+  if (containerUI.isOpen) {
+    if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyE') {
+      e.preventDefault();
+      if (!e.repeat) containerUI.close();
+    }
+    return;
+  }
   if (e.code === 'Tab') {
     e.preventDefault();
     if (e.repeat) return;
@@ -515,55 +619,203 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (isMenuOpen()) return;
+  if (e.code === 'Escape' && buildMode) {
+    // Esc while placing goes back to the construction menu (the lock-loss handler covers it when the mouse was held)
+    buildMode = false;
+    renderHotbar();
+    buildMenu.open();
+    return;
+  }
   keys.add(e.code);
   if (e.code === 'KeyB') {
     buildMode = !buildMode;
     renderHotbar();
   }
-  if (!buildMode && (e.code === 'Digit1' || e.code === 'Digit2'))
-    viewmodel.equip(e.code === 'Digit1' ? 'hand' : 'shovel');
+  if (!buildMode && /^Digit[1-6]$/.test(e.code) && !e.repeat) {
+    const t = TOOL_ORDER[Number(e.code.slice(5)) - 1];
+    if (t && world.tools.includes(t)) holdTool(t);
+    else if (t) toast(`No ${TOOLS[t].label} yet. Craft one in your backpack (Tab)`);
+  }
   if (buildMode && e.code === 'KeyR') {
     if (buildTab === 'machines') machineRot++;
     else if (placement?.snapped) variant++;
     else freeRot++;
   }
-  // machine interaction works in or out of build mode
-  if (document.pointerLockElement === canvas && !e.repeat) {
-    const m = currentAim().machine;
-    const door = doorAtRay(world.doors, aimOrigin, aimDir);
-    const cache = !m && !door ? caches.aim(camera.position, fwd, world.collected) : null;
-    if (e.code === 'KeyE' && cache) openCache(cache);
-    if (e.code === 'KeyE' && door && !m) {
+  if (document.pointerLockElement !== canvas || e.repeat) return;
+  const aim = currentAim();
+  const m = aim.machine;
+  const door = doorAtRay(world.doors, aimOrigin, aimDir);
+  if (e.code === 'KeyF') {
+    deconstruct(aim, door);
+    return;
+  }
+  if (e.code === 'KeyE') {
+    const cache = !m && !door ? caches.aim(camera.position, fwd) : null;
+    if (cache) openCache(cache);
+    else if (door && !m) {
       applyCommand(world, { type: 'toggleDoor', id: door.id });
       audio.play('hatch', { pos: [door.x, door.y + 1.2, door.z], volume: 0.7 });
       syncStructures();
+    } else if (m && MACHINE_DATA[m.type].family === 'storage') {
+      containerUI.open(`machine:${m.id}`, MACHINE_DATA[m.type].label);
+    } else if (m?.type === 'grow_cell') {
+      audio.play(m.crop ? 'pickup-small' : 'seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
+      if (!m.crop) applyCommand(world, { type: 'plantCrop', id: m.id, crop: cropPick });
+      else if (!applyCommand(world, { type: 'harvest', id: m.id }) && cropStage(m.crop.growth).ripe)
+        toast('Your backpack is full');
+    } else {
+      const g = groundAim();
+      if (g && g.kind === 'drop') tryGather(g);
     }
-    if (e.code === 'KeyC') {
-      cropPick = CROP_KINDS[(CROP_KINDS.indexOf(cropPick) + 1) % CROP_KINDS.length];
-    } else if (m) {
-      if (e.code === 'KeyF') {
-        if (m.type === 'grow_cell') {
-          audio.play(m.crop ? 'pickup-small' : 'seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
-          if (!m.crop) applyCommand(world, { type: 'plantCrop', id: m.id, crop: cropPick });
-          else applyCommand(world, { type: 'harvest', id: m.id });
-        }
-      } else if (e.code === 'KeyT') {
-        audio.play('hatch', { pos: [m.x, m.y + 0.5, m.z], volume: 0.6 });
-        applyCommand(world, { type: 'toggleMachine', id: m.id });
-      } else if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
-      else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
-      syncStructures();
-    }
+    return;
+  }
+  if (e.code === 'KeyC') {
+    cropPick = CROP_KINDS[(CROP_KINDS.indexOf(cropPick) + 1) % CROP_KINDS.length];
+  } else if (m) {
+    if (e.code === 'KeyT') {
+      audio.play('hatch', { pos: [m.x, m.y + 0.5, m.z], volume: 0.6 });
+      applyCommand(world, { type: 'toggleMachine', id: m.id });
+    } else if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
+    else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
+    syncStructures();
   }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
+addEventListener('blur', () => {
+  keys.clear();
+  mouseHeld = false;
+});
 addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener(
+  'wheel',
+  (e) => {
+    if (document.pointerLockElement !== canvas || buildMode || isMenuOpen()) return;
+    const list: (ToolId | 'hand')[] = ['hand', ...ownedTools()];
+    const i = list.indexOf(viewmodel.held as ToolId | 'hand');
+    const next = list[(i + (e.deltaY > 0 ? 1 : list.length - 1)) % list.length];
+    viewmodel.equip(next);
+    mouseHeld = false;
+    renderToolbar();
+  },
+  { passive: true },
+);
+
+/** F: take apart whatever built thing is under the crosshair; its cost comes back (overflow lands on the ground). */
+function deconstruct(aim: ReturnType<typeof currentAim>, door: ReturnType<typeof doorAtRay>) {
+  const drops = world.drops.length;
+  let what: string;
+  let at: [number, number, number] = [aim.aimX, camera.position.y - 1, aim.aimZ];
+  if (aim.machine) {
+    what = MACHINE_DATA[aim.machine.type].label;
+    at = [aim.machine.x, aim.machine.y + 0.5, aim.machine.z];
+    if (!applyCommand(world, { type: 'removeMachine', id: aim.machine.id })) return;
+  } else if (door) {
+    what = 'Door';
+    at = [door.x, door.y + 1, door.z];
+    if (!applyCommand(world, { type: 'removeDoor', id: door.id })) return;
+  } else if (aim.hit?.structure) {
+    what = PIECES[aim.hit.structure.type].label;
+    if (!applyCommand(world, { type: 'remove', id: aim.hit.structure.id })) return;
+  } else return;
+  audio.play('build-remove', { pos: at });
+  syncStructures();
+  const dropped = world.drops.length - drops;
+  toast(
+    dropped
+      ? `${what} taken apart. ${dropped} item${dropped > 1 ? 's' : ''} did not fit and ${dropped > 1 ? 'are' : 'is'} on the ground`
+      : `${what} taken apart. Materials returned to your backpack`,
+    dropped ? 'warn' : 'good',
+  );
+}
+
+// ---- Reclaimer: hold the left mouse button on a loose resource to pull it into the pack ------------------
+const groundItems = new GroundItems(world.seed);
+scene.add(groundItems.group);
+groundItems.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
+const RECLAIM_SECONDS = 0.75;
+const RECLAIM_REACH = 7;
+let mouseHeld = false;
+let reclaimT = 0;
+let reclaimOn: GroundTarget | null = null;
+let beamSoundT = 0;
+const handPos = new THREE.Vector3();
+const groundAim = () => groundItems.aim(camera.position, fwd, RECLAIM_REACH);
+function tryGather(t: GroundTarget): boolean {
+  const ok =
+    t.kind === 'node'
+      ? applyCommand(world, { type: 'gather', key: t.node.key })
+      : applyCommand(world, { type: 'pickupDrop', id: t.drop.id });
+  if (ok) {
+    groundItems.collect(t);
+    audio.play('pickup-small', { pos: [t.x, t.y + 0.2, t.z], jitter: 0.05 });
+  } else if (packRoom(world, t.item) < 1) toast('Your backpack is full. Store things at your base');
+  return ok;
+}
+function updateReclaimer(dt: number) {
+  const active = mouseHeld && viewmodel.held === 'reclaimer' && !buildMode && !isMenuOpen() && !isPaused();
+  viewmodel.setBeam(active);
+  // the tool's muzzle, a little in front of the camera
+  const ndc = viewmodel.muzzleNdc;
+  handPos
+    .set(ndc.x, ndc.y, 0.5)
+    .unproject(camera)
+    .sub(camera.position)
+    .normalize()
+    .multiplyScalar(0.8)
+    .add(camera.position);
+  const t = active ? groundAim() : null;
+  const same =
+    t &&
+    reclaimOn &&
+    ((t.kind === 'node' && reclaimOn.kind === 'node' && t.node.key === reclaimOn.node.key) ||
+      (t.kind === 'drop' && reclaimOn.kind === 'drop' && t.drop.id === reclaimOn.drop.id));
+  if (!same) reclaimT = 0;
+  reclaimOn = t;
+  groundItems.beam(t, handPos, dt);
+  if (active) {
+    beamSoundT -= dt;
+    if (beamSoundT <= 0) {
+      beamSoundT = 0.9;
+      audio.play('reclaim-beam', { volume: 0.55 });
+    }
+  } else beamSoundT = 0;
+  if (t) {
+    reclaimT += dt;
+    if (reclaimT >= RECLAIM_SECONDS) {
+      reclaimT = 0;
+      if (!tryGather(t)) mouseHeld = false;
+    }
+  }
+  groundItems.animate(dt, handPos);
+}
+
+addEventListener('mouseup', (e) => {
+  if (e.button === 0) mouseHeld = false;
+});
 addEventListener('mousedown', (e) => {
-  if (!buildMode || document.pointerLockElement !== canvas) return;
+  if (document.pointerLockElement !== canvas) return;
+  if (!buildMode) {
+    if (e.button === 0) {
+      mouseHeld = true;
+      if (viewmodel.held !== 'reclaimer') {
+        const g = groundAim();
+        if (g && world.tools.includes('reclaimer'))
+          toast(`Press ${toolKey('reclaimer')} to hold the Reclaimer`);
+        else if (g) toast('Craft a Reclaimer (Tab, backpack) to collect resources');
+      }
+    }
+    return;
+  }
+  // building: right click leaves build mode, back to plain play
+  if (e.button === 2) {
+    buildMode = false;
+    renderHotbar();
+    return;
+  }
+  if (e.button !== 0) return;
   const ray = currentAim();
   if (buildTab === 'machines') {
-    if (e.button === 0 && machinePlacement) {
+    if (machinePlacement) {
       const ok = applyCommand(world, {
         type: 'placeMachine',
         machine: machinePlacement.type,
@@ -573,14 +825,11 @@ addEventListener('mousedown', (e) => {
       });
       if (ok) audio.play('place-item', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
       else if (machinePlacement.valid) buildMenu.say('Not enough resources');
-    } else if (e.button === 2 && ray.machine) {
-      audio.play('build-remove', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
-      applyCommand(world, { type: 'removeMachine', id: ray.machine.id });
     }
     syncStructures();
     return;
   }
-  if (e.button === 0 && placement) {
+  if (placement) {
     const ok = applyCommand(world, {
       type: 'place',
       piece: selected,
@@ -595,18 +844,8 @@ addEventListener('mousedown', (e) => {
       });
     else if (placement.valid) buildMenu.say('Not enough resources');
     syncStructures();
-  } else if (e.button === 2 && doorAtRay(world.doors, aimOrigin, aimDir)) {
-    const door = doorAtRay(world.doors, aimOrigin, aimDir)!;
-    audio.play('build-remove', { pos: [door.x, door.y + 1, door.z] });
-    applyCommand(world, { type: 'removeDoor', id: door.id });
-    syncStructures();
-  } else if (e.button === 2 && ray.hit?.structure) {
-    audio.play('build-remove', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
-    applyCommand(world, { type: 'remove', id: ray.hit.structure.id });
-    syncStructures();
   }
 });
-
 const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const fwdTmp = new THREE.Vector3();
 const fwd = new THREE.Vector3();
@@ -649,19 +888,21 @@ function machineText(m: Machine | null): string {
     `${d.label}${d.level ? ` · level ${d.level}` : ''}${isStatic(m.type) ? '' : m.working ? '' : ' (paused)'}`,
   ];
   if (m.type === 'grow_cell') {
-    if (!m.crop) parts.push(`F plant ${cropPick} · C change crop`);
+    if (!m.crop) parts.push(`E plant ${cropPick} · C change crop`);
     else {
       const { stage, ripe } = cropStage(m.crop.growth);
       parts.push(
         ripe
-          ? `${m.crop.kind} ripe · F harvest`
+          ? `${m.crop.kind} ripe · E harvest`
           : `${m.crop.kind} stage ${stage}/3 · ${Math.max(0, Math.ceil((CROP_STAGE_SECONDS * 3 - m.crop.growth) / world.growRate))}s left`,
       );
     }
   }
   if (!isStatic(m.type)) parts.push('T pause/resume');
+  if (d.family === 'storage') parts.push('E open');
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage')
     parts.push('U upgrade · J downgrade');
+  parts.push('F take apart');
   return parts.join(' · ');
 }
 let hudKey = '';
@@ -730,6 +971,10 @@ document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   document.body.classList.toggle('playing', locked);
   if (locked) {
+    if (!entered) {
+      startEl.classList.add('resume');
+      startEl.innerHTML = '<div class="resume-pill">Click to resume</div>';
+    }
     entered = true;
     if (!loadedSave && !debugBoot && !hinted) {
       hinted = true;
@@ -738,11 +983,11 @@ document.addEventListener('pointerlockchange', () => {
         'position:fixed;left:50%;bottom:16%;transform:translateX(-50%);max-width:560px;padding:14px 22px;border-radius:8px;background:rgba(10,18,20,.78);color:#e9f1ee;font:500 16px/1.5 system-ui;z-index:20;pointer-events:none;text-align:center;transition:opacity 1.2s';
       h.innerHTML =
         '<b>Vault Nine, bay 7.</b> The air out there will not last: scavenge and come back to breathe.<br>' +
-        'Walk to the airlock, then look for crates and mounds. <b>E</b> open � <b>2</b> Shovel � <b>Q</b> build � <b>Tab</b> backpack � <b>Esc</b> pause<br>' +
-        'The amber light to the south is the Lantern.';
+        'Open the supply locker outside the airlock (<b>E</b>), craft a Reclaimer in your backpack (<b>Tab</b>), then hold the left mouse button on loose resources to collect them.<br>' +
+        '<b>Q</b> build · <b>F</b> take apart · <b>1</b>/<b>2</b> tools · <b>Esc</b> pause';
       document.body.appendChild(h);
-      setTimeout(() => (h.style.opacity = '0'), 16000);
-      setTimeout(() => h.remove(), 17500);
+      setTimeout(() => (h.style.opacity = '0'), 22000);
+      setTimeout(() => h.remove(), 23500);
     }
     if (isMenuOpen('pause')) {
       setPaused(false);
@@ -764,10 +1009,9 @@ document.addEventListener('pointerlockchange', () => {
     openPause();
   }, 0);
 });
-// the browser refuses a re-lock right after Esc: fall back to the menu so nothing is lost
-document.addEventListener('pointerlockerror', () => {
-  if (entered && !quitting && !isMenuOpen('pause')) openPause();
-});
+// The browser refuses to re-grab the mouse after Esc (Esc is not a user gesture). Play goes on; the screen shows
+// a small "click to resume" and the next click takes the mouse back. No pause menu.
+document.addEventListener('pointerlockerror', () => {});
 addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && isMenuOpen('pause')) resumeGame();
 });
@@ -943,9 +1187,40 @@ function frame(now: number) {
   {
     camera.updateMatrixWorld();
     fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
-    const c = isMenuOpen() ? null : caches.aim(camera.position, fwd, world.collected);
-    cachePrompt.style.display = c ? 'block' : 'none';
-    if (c) cachePrompt.textContent = c.kind === 'dust_mound' ? 'E  Dig up the mound' : 'E  Open';
+    const c = isMenuOpen() || buildMode ? null : caches.aim(camera.position, fwd);
+    const g = c || isMenuOpen() || buildMode ? null : groundAim();
+    let text = '';
+    if (c) {
+      const opened = world.collected.includes(c.id);
+      text = opened
+        ? `E  Open ${CACHE_NAMES[c.kind] ?? 'cache'}`
+        : c.kind === 'dust_mound'
+          ? 'E  Dig up the mound'
+          : `E  Open ${CACHE_NAMES[c.kind] ?? 'cache'}`;
+    } else if (g) {
+      const label = itemMeta(g.item).label;
+      text =
+        viewmodel.held === 'reclaimer'
+          ? `Hold left click  Reclaim ${label}`
+          : world.tools.includes('reclaimer')
+            ? `${label} · press ${toolKey('reclaimer')} for the Reclaimer`
+            : `${label} · craft a Reclaimer (Tab) to collect it`;
+      if (g.kind === 'drop') text += ' · E pick up';
+    }
+    cachePrompt.style.display = text ? 'block' : 'none';
+    if (text) cachePrompt.textContent = text;
+  }
+  groundItems.update(player.pos.x, player.pos.z, world.gathered, world.drops, builtKey);
+  updateReclaimer(dt);
+  {
+    const used = slotsUsed(world.items, world.inventory);
+    const cap = inventorySlots(world.player);
+    const k = `${used}/${cap}`;
+    if (k !== packKey) {
+      packKey = k;
+      packMeter.textContent = `Backpack ${used} / ${cap}`;
+      packMeter.classList.toggle('full', used >= cap);
+    }
   }
   buildings.animate(dt);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
@@ -972,6 +1247,7 @@ function frame(now: number) {
     y: eye[1],
     z: player.pos.z,
     grounded: player.grounded,
+    moving: !isMenuOpen() && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => keys.has(k)),
     sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
     fwd: fwdTmp,
     terraform: shown,
@@ -1032,7 +1308,14 @@ function frame(now: number) {
     const f = world.inventory;
     const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}`;
     const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
-    const prompt = aimDoor ? `E: ${aimDoor.open ? 'close' : 'open'} door` : machineText(aim?.machine ?? null);
+    const aimPiece = aim && !aim.machine && !aimDoor && !buildMode ? aim.hit?.structure : null;
+    const prompt = aimDoor
+      ? `E ${aimDoor.open ? 'close' : 'open'} door · F take apart`
+      : aim?.machine
+        ? machineText(aim.machine)
+        : aimPiece && Math.hypot(aim!.aimX - camera.position.x, aim!.aimZ - camera.position.z) < 9
+          ? `${PIECES[aimPiece.type].label} · F take apart`
+          : '';
     const k = text + '|' + prompt;
     if (k !== hudKey) {
       hudKey = k;
@@ -1098,6 +1381,22 @@ requestAnimationFrame(frame);
   env,
   terrain,
   profiler,
+  heightAt: (x: number, z: number) => heightAt(x, z, world.seed),
+  containerUI,
+  backpack,
+  buildMenu,
+  viewmodel,
+  groundItems,
+  isMenuOpen,
+  isPaused,
+  state: () => ({
+    buildMode,
+    held: viewmodel.held,
+    locked: document.pointerLockElement === canvas,
+    prompt: cachePrompt.style.display === 'none' ? '' : cachePrompt.textContent,
+    machinePrompt: machinePrompt.textContent,
+    steps: gameAudio.steps,
+  }),
   setLook: (y: number, p: number) => {
     yaw = y;
     pitch = p;

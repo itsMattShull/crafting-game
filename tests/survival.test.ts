@@ -36,6 +36,7 @@ describe('survival', () => {
   });
   it('equips, unequips and uses items through commands', () => {
     const w = createWorld();
+    w.items = { water_flask: 3, filter_mk1: 1 };
     expect(applyCommand(w, { type: 'equipGear', id: 'filter_mk1' })).toBe(true);
     expect(w.player.gear).toContain('filter_mk1');
     expect(w.items.filter_mk1).toBeUndefined();

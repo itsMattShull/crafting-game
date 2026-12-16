@@ -25,7 +25,31 @@ export const ITEM_ORDER = Object.keys(ITEMS) as ItemId[];
 
 export type Items = Record<string, number>;
 
-/** What the player starts with, found in the vault's supply lockers. */
+/**
+ * How many of one item fit in a single backpack or container slot. 1 for now (Matt, 2026-12-16): every item takes
+ * its own slot, so the player has to go home to store things. Raise it later to allow stacking; slot maths and the
+ * UI follow this constant.
+ */
+export const MAX_STACK = 1;
+
+/** Ground resources the Reclaimer picks up out in the world. */
+export const BASIC_RESOURCES = ['scrap', 'silica', 'clay', 'alloy'] as const;
+
+/** Hand tools: held in the right hand, chosen from the hotbar, never take backpack slots. */
+export type ToolId = 'reclaimer' | 'shovel';
+export const TOOLS: Record<ToolId, { label: string; desc: string }> = {
+  reclaimer: {
+    label: 'Reclaimer',
+    desc: 'Pulls loose resources off the ground and into your pack. Hold the left mouse button on a resource.',
+  },
+  shovel: { label: 'Shovel', desc: 'Digs up buried mounds.' },
+};
+/** What crafting a hand tool costs (from the backpack). */
+export const TOOL_RECIPES: Partial<Record<ToolId, Items>> = {
+  reclaimer: { scrap: 2, circuit: 1, cell: 1 },
+};
+
+/** A generous kit (debug ?rich=1 and tests); a real new world starts with an empty pack. */
 export function starterItems(): Items {
   return { scrap: 90, alloy: 24, silica: 40, clay: 24, fiber: 24, cell: 8, circuit: 8, polymer: 12, seed: 6 };
 }

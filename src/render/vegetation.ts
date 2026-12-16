@@ -4,7 +4,7 @@ import { CHUNK_SIZE, scatterChunk, type HeightFn, type Scatter } from '../sim/te
 import { hash2 } from '../sim/rng';
 import { injectGrow } from './grow';
 import type { TerraformUniform } from './terrain';
-import { buildRocks, type PropSolid } from './rocks';
+import { buildRocks, inRocks, planRocks, type PropSolid } from './rocks';
 import { hasVegKit, leafLod, vegMaterial, vegVariants, type VegKind } from './vegkit';
 
 /** Off by design: grass and flowers are machine-grown, not world-scattered. */
@@ -255,7 +255,14 @@ export class Vegetation {
     const g = shared;
     const rng = (a: number, b: number, i: number, salt: number) =>
       hash2(a * 7919 + i, b * 104729 + salt, seed);
-    const keep = (l: Scatter[]) => l.filter((s) => !blocked(s.x, s.z));
+    // rocks first: trees, shrubs, logs and pillars never grow out of a rock (this chunk's or a neighbour's)
+    const rockPlan = planRocks(cx, cz, seed, density, blocked, hf, rng);
+    const discs = [...rockPlan.discs];
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dz = -1; dz <= 1; dz++)
+        if (dx || dz) discs.push(...planRocks(cx + dx, cz + dz, seed, density, blocked, hf, rng).discs);
+    const keep = (l: Scatter[], pad = 0.6) =>
+      l.filter((s) => !blocked(s.x, s.z) && !inRocks(discs, s.x, s.z, pad));
     const trees = keep(scatterChunk(cx, cz, seed, 1, Math.round(30 * density), rng, 0.84, hf));
     const pines = trees.filter((_, i) => i % 2 === 0);
     const broads = trees.filter((_, i) => i % 2 === 1);
@@ -293,7 +300,7 @@ export class Vegetation {
       this.addKit('dead', trees, 1.0, -1);
       const shrubs = keep(scatterChunk(cx, cz, seed, 8, Math.round(45 * density), rng, 0.8, hf));
       this.addKit('shrub', shrubs, 1.0, +1);
-      const logs = keep(scatterChunk(cx, cz, seed, 9, Math.round(2 * density), rng, 0.9, hf));
+      const logs = keep(scatterChunk(cx, cz, seed, 9, Math.round(2 * density), rng, 0.9, hf), 1.8);
       this.addKit('log', logs, 1.0, 0);
     } else {
       this.add(g.pine, live, pines, 1.15, true, +1, treeTint);
@@ -309,7 +316,7 @@ export class Vegetation {
     }
     for (const t of trees) this.solids.push({ x: t.x, y: t.y, z: t.z, r: 0.32 * t.scale * 1.1, h: 4 });
     for (const p of pillars) this.solids.push({ x: p.x, y: p.y, z: p.z, r: 0.45, h: 3.4 });
-    for (const r of buildRocks(cx, cz, seed, density, blocked, hf, rng, this.solids)) {
+    for (const r of buildRocks(rockPlan, this.solids)) {
       this.rockMeshes.push(r);
       this.group.add(r);
     }

@@ -1,10 +1,12 @@
 /** Tab backpack: inventory grid on the left, gear slots beside the Warden on the right, hover tooltip. */
 import { BASE_INVENTORY_SLOTS, GEAR_SLOTS, isGear } from '../data/gear';
 import { inventorySlots, isConsumable, type PlayerState } from '../sim/survival';
-import { itemMeta, type ItemMeta } from './itemmeta';
+import { MAX_STACK, TOOLS, TOOL_RECIPES, type ToolId } from '../sim/items';
+import { itemMeta } from './itemmeta';
+import { iconHtml, makeTip, slotEl } from './slots';
 import { closeMenu, openMenu } from './uistate';
 
-export const STACK = 20;
+export const STACK = MAX_STACK;
 
 export interface BackpackHooks {
   items(): Record<string, number>;
@@ -13,20 +15,12 @@ export interface BackpackHooks {
   equip(id: string): void;
   unequip(slot: number): void;
   use(id: string): void;
+  /** Hand tools the player owns, and crafting one from the pack. */
+  tools(): readonly string[];
+  craft(tool: ToolId): boolean;
   /** Called after the backpack closes so the game can re-grab the mouse. */
   onClose(): void;
   onOpen(): void;
-}
-
-function icon(m: ItemMeta): string {
-  const c = m.color;
-  if (m.kind === 'gear')
-    return `<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="9" fill="none" stroke="${c}" stroke-width="5" stroke-dasharray="5 3.2"/><circle cx="16" cy="16" r="5.2" fill="${c}"/><circle cx="16" cy="16" r="2" fill="#10181c"/></svg>`;
-  if (m.id === 'water_flask' || m.id === 'oxygen_canister')
-    return `<svg viewBox="0 0 32 32"><rect x="11" y="3.5" width="10" height="5" rx="1.5" fill="#cfd6d8"/><rect x="9" y="8" width="14" height="21" rx="5" fill="${c}"/><rect x="12" y="11" width="3" height="14" rx="1.5" fill="#fff" opacity=".35"/></svg>`;
-  if (m.kind === 'consumable')
-    return `<svg viewBox="0 0 32 32"><circle cx="16" cy="17" r="10" fill="${c}"/><circle cx="12.5" cy="13.5" r="3" fill="#fff" opacity=".3"/><path d="M16 7c0-3 2-4.5 4.5-4.5" stroke="#6d8f3b" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>`;
-  return `<svg viewBox="0 0 32 32"><polygon points="16,3 28,10 25,25 12,29 4,18 7,8" fill="${c}"/><polygon points="16,3 28,10 16,15 7,8" fill="#fff" opacity=".28"/><polygon points="16,15 28,10 25,25 12,29" fill="#000" opacity=".22"/></svg>`;
 }
 
 const WARDEN = `<svg class="warden" viewBox="0 0 220 360" aria-hidden="true">
@@ -63,42 +57,46 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
       </button>
       <section class="bp-inv"><h2>Inventory</h2><div class="bp-grid"></div><div class="bp-count"></div></section>
       <section class="bp-gear"><h2>Gear</h2>
-        <div class="bp-figure">${WARDEN}<div class="bp-gear-grid"></div></div>
+        <div class="bp-figure">${WARDEN}<div class="bp-gear-grid"></div>
+          <div class="bp-craft"><h3>Craft</h3><div class="bp-craft-list"></div></div>
+        </div>
       </section>
-      <div class="bp-tip" hidden></div>
       <div class="bp-hint">Click an item to use or equip it · Click gear to unequip · Tab or Esc to close</div>
     </div>`;
   parent.appendChild(root);
   const grid = root.querySelector<HTMLElement>('.bp-grid')!;
   const gearGrid = root.querySelector<HTMLElement>('.bp-gear-grid')!;
   const count = root.querySelector<HTMLElement>('.bp-count')!;
-  const tip = root.querySelector<HTMLElement>('.bp-tip')!;
   let isOpen = false;
 
-  function showTip(el: HTMLElement, id: string, extra: string) {
-    const m = itemMeta(id);
-    tip.innerHTML = `<h3>${m.label}</h3><p>${m.desc}</p>${extra ? `<p class="act">${extra}</p>` : ''}`;
-    tip.hidden = false;
-    const fr = root.querySelector('.bp-frame')!.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    const w = 280;
-    let x = r.left - fr.left + r.width * 0.6;
-    if (x + w > fr.width - 8) x = r.left - fr.left - w + r.width * 0.4;
-    tip.style.left = `${Math.max(8, x)}px`;
-    tip.style.top = `${r.bottom - fr.top - 6}px`;
-  }
+  const tip = makeTip(root.querySelector<HTMLElement>('.bp-frame')!);
+  const craftList = root.querySelector<HTMLElement>('.bp-craft-list')!;
+  const slot = (id: string | null, n: number, extra: string, onClick?: () => void) =>
+    slotEl(tip, id, n, extra, onClick);
 
-  function slot(id: string | null, n: number, extra: string, onClick?: () => void): HTMLElement {
-    const el = document.createElement('div');
-    el.className = 'bp-slot' + (id ? ' full' : '');
-    if (id) {
-      const m = itemMeta(id);
-      el.innerHTML = `${icon(m)}${n > 1 ? `<b>${n}</b>` : ''}`;
-      el.addEventListener('mouseenter', () => showTip(el, id, extra));
-      el.addEventListener('mouseleave', () => (tip.hidden = true));
-      if (onClick) el.addEventListener('click', onClick);
+  function renderCraft() {
+    const items = hooks.items();
+    craftList.innerHTML = '';
+    for (const [tool, cost] of Object.entries(TOOL_RECIPES) as [ToolId, Record<string, number>][]) {
+      const owned = hooks.tools().includes(tool);
+      const ok = !owned && Object.entries(cost).every(([k, n]) => (items[k] ?? 0) >= n);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'bp-recipe' + (owned ? ' owned' : ok ? ' ok' : ' short');
+      card.innerHTML = `<div class="nm">${TOOLS[tool].label}</div><div class="cost">${Object.entries(cost)
+        .map(
+          ([k, n]) =>
+            `<span class="${(items[k] ?? 0) >= n ? '' : 'lack'}" title="${itemMeta(k).label}">${iconHtml(k)}<i>${n}</i></span>`,
+        )
+        .join(
+          '',
+        )}</div><div class="st">${owned ? 'Crafted · on your hotbar' : ok ? 'Click to craft' : 'Missing materials'}</div>`;
+      card.title = TOOLS[tool].desc;
+      card.addEventListener('click', () => {
+        if (ok && hooks.craft(tool)) render();
+      });
+      craftList.appendChild(card);
     }
-    return el;
   }
 
   function render() {
@@ -132,13 +130,14 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
     const shown = Math.max(total, cells.length);
     for (let i = 0; i < shown; i++) grid.appendChild(cells[i] ?? slot(null, 0, ''));
     count.textContent = `${used} / ${total} slots` + (total > BASE_INVENTORY_SLOTS ? ' (pack bonus)' : '');
+    renderCraft();
     gearGrid.innerHTML = '';
     for (let i = 0; i < GEAR_SLOTS; i++) {
       const id = p.gear[i] ?? null;
       gearGrid.appendChild(
         slot(id, 1, 'Click to unequip', () => {
           hooks.unequip(i);
-          tip.hidden = true;
+          tip.hide();
           render();
         }),
       );
@@ -153,7 +152,7 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
       if (isOpen) return;
       isOpen = true;
       root.hidden = false;
-      tip.hidden = true;
+      tip.hide();
       render();
       openMenu('backpack');
       hooks.onOpen();

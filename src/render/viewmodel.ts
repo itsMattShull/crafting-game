@@ -7,7 +7,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
  * space, vertical FOV 60, near 0.1. Tools attach to the hand's grip socket (`ar_grip_R`) through their own
  * `grip` node. The arm has idle, hold and dig clips; the world's lighting is mimicked with two lights.
  */
-export type HeldTool = 'hand' | 'shovel';
+export type HeldTool = 'hand' | 'shovel' | 'reclaimer';
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const base = `${import.meta.env.BASE_URL}models/gear/`;
@@ -22,6 +22,11 @@ export class Viewmodel {
   private hemi = new THREE.HemisphereLight(0xdfe6ff, 0x4a3a2c, 1.4);
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
   private shovel: THREE.Object3D | null = null;
+  private reclaimer: THREE.Object3D | null = null;
+  private toolMixer: THREE.AnimationMixer | null = null;
+  private toolActions = new Map<string, THREE.AnimationAction>();
+  private beaming = false;
+  private beamNode: THREE.Object3D | null = null;
   private tool: HeldTool = 'hand';
   private digUntil = 0;
   private bob = 0;
@@ -34,9 +39,10 @@ export class Viewmodel {
   }
 
   async load() {
-    const [arm, shovel] = await Promise.all([
+    const [arm, shovel, reclaimer] = await Promise.all([
       loader.loadAsync(`${base}gear_fp_arm.glb`),
       loader.loadAsync(`${base}gear_shovel.glb`),
+      loader.loadAsync(`${base}gear_fp_reclaimer.glb`).catch(() => null),
     ]);
     arm.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -45,24 +51,72 @@ export class Viewmodel {
     this.pivot.add(arm.scene);
     this.mixer = new THREE.AnimationMixer(arm.scene);
     for (const c of arm.animations) this.actions.set(c.name, this.mixer.clipAction(c));
-    // shovel: put its `grip` node on the hand's grip socket
+    // tools: put each tool's `grip` node on the hand's grip socket (fp_viewmodel_standard.md section 4)
     const socket = arm.scene.getObjectByName('ar_grip_R');
-    shovel.scene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) m.frustumCulled = false;
-    });
-    const grip = shovel.scene.getObjectByName('grip');
-    if (socket && grip) {
-      shovel.scene.updateMatrixWorld(true);
-      const inv = grip.matrixWorld.clone().invert();
-      shovel.scene.matrixAutoUpdate = false;
-      shovel.scene.matrix.copy(inv);
-      socket.add(shovel.scene);
-      shovel.scene.visible = false;
+    const attach = (root: THREE.Object3D) => {
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) m.frustumCulled = false;
+      });
+      const grip = root.getObjectByName('grip');
+      if (!socket || !grip) return;
+      root.updateMatrixWorld(true);
+      const holder = new THREE.Group();
+      holder.matrixAutoUpdate = false;
+      holder.matrix.copy(grip.matrixWorld.clone().invert());
+      holder.add(root);
+      socket.add(holder);
+      holder.visible = false;
+      return holder;
+    };
+    this.shovel = attach(shovel.scene) ?? null;
+    if (reclaimer) {
+      this.reclaimer = attach(reclaimer.scene) ?? null;
+      this.toolMixer = new THREE.AnimationMixer(reclaimer.scene);
+      for (const c of reclaimer.animations) this.toolActions.set(c.name, this.toolMixer.clipAction(c));
+      this.beamNode = reclaimer.scene.getObjectByName('beam') ?? null;
+      this.setBeam(false);
     }
-    this.shovel = shovel.scene;
     this.play('arm_rest');
     this.ready = true;
+  }
+
+  /** Reclaimer beam and pulses on or off. */
+  setBeam(on: boolean) {
+    if (!this.toolMixer) return;
+    if (on === this.beaming && this.beamNode?.visible === on) return;
+    this.beaming = on;
+    for (const n of [
+      'reclaimer_beam',
+      'reclaimer_pulse0',
+      'reclaimer_pulse1',
+      'reclaimer_pulse2',
+      'reclaimer_ring_spin',
+    ]) {
+      const a = this.toolActions.get(n);
+      if (!a) continue;
+      if (on) {
+        a.reset();
+        a.setLoop(THREE.LoopRepeat, Infinity);
+        a.play();
+      } else a.stop();
+    }
+    const root = this.reclaimer;
+    root?.traverse((o) => {
+      if (/^(beam|pulse\d)$/.test(o.name)) o.visible = on;
+    });
+    this.toolMixer.update(0);
+  }
+
+  /** World-ish point of the tool muzzle in viewmodel camera space (for effects drawn in the world pass). */
+  get muzzleNdc(): THREE.Vector3 {
+    const out = new THREE.Vector3(0.55, -0.45, 0.5);
+    const aim = this.reclaimer?.getObjectByName('aim');
+    if (aim && this.reclaimer?.visible) {
+      aim.getWorldPosition(out);
+      out.project(this.camera);
+    }
+    return out;
   }
 
   private play(name: string, fade = 0.25, loop = true) {
@@ -84,7 +138,17 @@ export class Viewmodel {
     if (tool === this.tool) return;
     this.tool = tool;
     if (this.shovel) this.shovel.visible = tool === 'shovel';
-    this.play(tool === 'shovel' ? 'arm_hold_shovel' : 'arm_rest');
+    if (this.reclaimer) this.reclaimer.visible = tool === 'reclaimer';
+    if (tool !== 'reclaimer') this.setBeam(false);
+    this.play(this.holdClip());
+  }
+
+  private holdClip() {
+    return this.tool === 'shovel'
+      ? 'arm_hold_shovel'
+      : this.tool === 'reclaimer'
+        ? 'arm_hold_reclaimer'
+        : 'arm_rest';
   }
 
   /** Swing the shovel for `seconds` (digging a mound). */
@@ -104,9 +168,10 @@ export class Viewmodel {
     if (!this.ready) return;
     if (this.digUntil && now > this.digUntil) {
       this.digUntil = 0;
-      this.play(this.tool === 'shovel' ? 'arm_hold_shovel' : 'arm_rest');
+      this.play(this.holdClip());
     }
     this.mixer!.update(dt);
+    this.toolMixer?.update(dt);
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.bob += dt * speed * 1.7;

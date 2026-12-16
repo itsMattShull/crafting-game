@@ -1,0 +1,540 @@
+import * as THREE from 'three';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { hash2 } from '../sim/rng';
+
+/**
+ * Procedural, PBR item models: the loose resources lying on the ground, dropped items, and the pictures in the
+ * backpack, containers and build menu. Each item is a few merged parts (one geometry per material), so the world
+ * can draw every copy of an item with a handful of instanced draw calls. Sizes are real: a scrap pile is ~0.5 m.
+ */
+export interface ItemPart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+}
+
+// ---- small helpers ---------------------------------------------------------------------------------
+const rnd = (a: number, b: number, s: number) => hash2(Math.round(a * 997), Math.round(b * 991), s);
+
+/** Displace a geometry's vertices along their normals with smooth 3D noise (welded first so it stays closed). */
+function lumpy(g: THREE.BufferGeometry, amp: number, freq: number, seed: number): THREE.BufferGeometry {
+  g.deleteAttribute('uv');
+  const m = mergeVertices(g);
+  m.computeVertexNormals();
+  const p = m.attributes.position;
+  const n = m.attributes.normal;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const k =
+      Math.sin(x * freq + seed) * Math.cos(z * freq * 1.3 - seed) * 0.5 +
+      Math.sin((y + x) * freq * 2.1 + seed * 2) * 0.3 +
+      (rnd(x * 7, y * 7 + z * 5, seed) - 0.5) * 0.4;
+    p.setXYZ(i, x + n.getX(i) * k * amp, y + n.getY(i) * k * amp, z + n.getZ(i) * k * amp);
+  }
+  m.computeVertexNormals();
+  return m;
+}
+
+function canvasTexture(size: number, draw: (ctx: CanvasRenderingContext2D, s: number) => void, srgb = true) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  draw(c.getContext('2d')!, size);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Speckled, blotchy noise painted into a canvas: rust, grime, mineral grain. */
+function blotches(
+  ctx: CanvasRenderingContext2D,
+  s: number,
+  base: string,
+  spots: [string, number, number, number][],
+  seed: number,
+) {
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, s, s);
+  let k = 0;
+  for (const [col, count, r0, r1] of spots) {
+    ctx.fillStyle = col;
+    for (let i = 0; i < count; i++, k++) {
+      const x = hash2(k, 1, seed) * s;
+      const y = hash2(k, 2, seed) * s;
+      const r = r0 + hash2(k, 3, seed) * (r1 - r0);
+      ctx.globalAlpha = 0.25 + hash2(k, 4, seed) * 0.5;
+      ctx.beginPath();
+      ctx.ellipse(x, y, r, r * (0.5 + hash2(k, 5, seed)), hash2(k, 6, seed) * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+let mats: Record<string, THREE.Material> | null = null;
+function materials() {
+  if (mats) return mats;
+  const rust = canvasTexture(256, (c, s) =>
+    blotches(
+      c,
+      s,
+      '#6e7477',
+      [
+        ['#8a4b26', 60, 4, 22],
+        ['#5a2f18', 70, 2, 10],
+        ['#a5652f', 40, 2, 8],
+        ['#3a3d40', 50, 1, 5],
+        ['#9aa2a6', 30, 1, 3],
+      ],
+      11,
+    ),
+  );
+  const rustRough = canvasTexture(
+    256,
+    (c, s) =>
+      blotches(
+        c,
+        s,
+        '#a0a0a0',
+        [
+          ['#f0f0f0', 90, 3, 18],
+          ['#606060', 60, 1, 6],
+        ],
+        11,
+      ),
+    false,
+  );
+  const paint = canvasTexture(256, (c, s) =>
+    blotches(
+      c,
+      s,
+      '#2f6f78',
+      [
+        ['#8a4b26', 40, 2, 14],
+        ['#7b8487', 50, 1, 7],
+        ['#1f4e55', 40, 4, 16],
+      ],
+      21,
+    ),
+  );
+  const brushed = canvasTexture(256, (c, s) => {
+    c.fillStyle = '#d9b46a';
+    c.fillRect(0, 0, s, s);
+    for (let i = 0; i < 500; i++) {
+      c.globalAlpha = 0.08 + hash2(i, 9, 3) * 0.12;
+      c.fillStyle = hash2(i, 8, 3) > 0.5 ? '#fff2cf' : '#8c6a30';
+      c.fillRect(0, hash2(i, 7, 3) * s, s, 0.6 + hash2(i, 6, 3) * 1.2);
+    }
+  });
+  const grain = canvasTexture(256, (c, s) =>
+    blotches(
+      c,
+      s,
+      '#5d544c',
+      [
+        ['#776b5f', 120, 2, 9],
+        ['#3d3630', 120, 1, 5],
+        ['#8b7d6c', 60, 1, 3],
+      ],
+      31,
+    ),
+  );
+  const clayTex = canvasTexture(256, (c, s) =>
+    blotches(
+      c,
+      s,
+      '#a4532f',
+      [
+        ['#c06a3d', 70, 4, 20],
+        ['#7d3a1f', 60, 2, 10],
+        ['#d9895a', 30, 1, 5],
+      ],
+      41,
+    ),
+  );
+  const pcb = canvasTexture(256, (c, s) => {
+    c.fillStyle = '#1d5b39';
+    c.fillRect(0, 0, s, s);
+    c.strokeStyle = '#c9a548';
+    c.lineWidth = 2;
+    for (let i = 0; i < 46; i++) {
+      c.globalAlpha = 0.85;
+      const y = hash2(i, 1, 5) * s;
+      const x = hash2(i, 2, 5) * s;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x + (hash2(i, 3, 5) - 0.5) * 120, y);
+      c.lineTo(x + (hash2(i, 3, 5) - 0.5) * 120, y + (hash2(i, 4, 5) - 0.5) * 90);
+      c.stroke();
+      c.fillStyle = '#e8c766';
+      c.beginPath();
+      c.arc(x, y, 3, 0, Math.PI * 2);
+      c.fill();
+    }
+  });
+  const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
+  mats = {
+    rust: std({ map: rust, roughnessMap: rustRough, roughness: 0.85, metalness: 0.55 }),
+    paint: std({ map: paint, roughness: 0.6, metalness: 0.35 }),
+    darkMetal: std({ color: 0x3b3f44, roughness: 0.38, metalness: 0.9 }),
+    steel: std({ color: 0xb9c0c6, roughness: 0.25, metalness: 1 }),
+    alloy: std({ map: brushed, roughness: 0.28, metalness: 1, color: 0xffffff }),
+    rock: std({ map: grain, roughness: 0.9, metalness: 0, flatShading: true }),
+    crystal: std({
+      color: 0xc4e4ee,
+      roughness: 0.06,
+      metalness: 0.05,
+      emissive: 0x7fb6c8,
+      emissiveIntensity: 0.22,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.92,
+    }),
+    clay: std({ map: clayTex, roughness: 0.52, metalness: 0 }),
+    fiber: std({ color: 0x9cad5e, roughness: 0.75, metalness: 0 }),
+    twine: std({ color: 0x6b4a2b, roughness: 0.9 }),
+    cellBody: std({ color: 0x23282d, roughness: 0.35, metalness: 0.7 }),
+    glowCyan: std({ color: 0x5ad1e6, emissive: 0x3fd8f2, emissiveIntensity: 1.6, roughness: 0.2 }),
+    pcb: std({ map: pcb, roughness: 0.45, metalness: 0.1 }),
+    chip: std({ color: 0x121416, roughness: 0.3, metalness: 0.2 }),
+    gold: std({ color: 0xe0b552, roughness: 0.25, metalness: 1 }),
+    polymer: std({
+      color: 0xb784d6,
+      roughness: 0.15,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.88,
+      emissive: 0x4a2366,
+      emissiveIntensity: 0.25,
+    }),
+    seedHusk: std({ color: 0xc9a24a, roughness: 0.55 }),
+    seedDark: std({ color: 0x5b4220, roughness: 0.7 }),
+    water: std({
+      color: 0x5fb7e5,
+      roughness: 0.1,
+      transparent: true,
+      opacity: 0.85,
+      emissive: 0x1d5f86,
+      emissiveIntensity: 0.3,
+    }),
+    o2: std({ color: 0x8cd3f0, roughness: 0.3, metalness: 0.6 }),
+    filter: std({ color: 0x8fb3a3, roughness: 0.5, metalness: 0.2 }),
+    rubber: std({ color: 0x1c1d1f, roughness: 0.85 }),
+  };
+  return mats;
+}
+
+/** Group geometries by material name, merge each group, and centre the result on the ground. */
+function assemble(pieces: [string, THREE.BufferGeometry][]): ItemPart[] {
+  const m = materials();
+  const by = new Map<string, THREE.BufferGeometry[]>();
+  for (const [k, g] of pieces) {
+    const gg = g.index ? g.toNonIndexed() : g;
+    if (!gg.attributes.uv) {
+      const n = gg.attributes.position.count;
+      gg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+      // box-project uvs so canvas textures read as grain
+      const p = gg.attributes.position;
+      const uv = gg.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < n; i++) uv.setXY(i, (p.getX(i) + p.getZ(i)) * 2.2, p.getY(i) * 2.2);
+    }
+    if (!gg.attributes.normal) gg.computeVertexNormals();
+    for (const a of Object.keys(gg.attributes))
+      if (!['position', 'normal', 'uv'].includes(a)) gg.deleteAttribute(a);
+    (by.get(k) ?? by.set(k, []).get(k)!).push(gg);
+  }
+  const parts: ItemPart[] = [];
+  const box = new THREE.Box3();
+  for (const [k, list] of by) {
+    const g = mergeGeometries(list)!;
+    g.computeBoundingBox();
+    box.union(g.boundingBox!);
+    parts.push({ geometry: g, material: m[k] });
+  }
+  const c = box.getCenter(new THREE.Vector3());
+  for (const p of parts) {
+    p.geometry.translate(-c.x, -box.min.y, -c.z);
+    p.geometry.computeBoundingSphere();
+  }
+  return parts;
+}
+
+const xf = (g: THREE.BufferGeometry, pos: number[], rot: number[] = [0, 0, 0], s = 1) => {
+  g.applyMatrix4(
+    new THREE.Matrix4().compose(
+      new THREE.Vector3(...pos),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2])),
+      new THREE.Vector3(s, s, s),
+    ),
+  );
+  return g;
+};
+
+/** A hexagonal crystal: prism with a pyramid tip, slightly irregular. */
+function crystal(r: number, h: number, seed: number) {
+  const prism = new THREE.CylinderGeometry(r, r * 1.08, h, 6, 1);
+  prism.translate(0, h / 2, 0);
+  const tip = new THREE.ConeGeometry(r, r * 1.7, 6, 1);
+  tip.translate(0, h + r * 0.85, 0);
+  const g = mergeGeometries([prism.toNonIndexed(), tip.toNonIndexed()])!;
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * (1 + (rnd(i, seed, 3) - 0.5) * 0.08));
+  g.computeVertexNormals();
+  return g;
+}
+
+const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> = {
+  scrap: (v) => {
+    const s = Math.floor(v * 1000);
+    // a cog wheel: a disc with square teeth and a hub hole, the clearest "machine part" silhouette
+    const cog = () => {
+      const shape = new THREE.Shape();
+      const teeth = 10;
+      for (let i = 0; i < teeth * 4; i++) {
+        const a = (i / (teeth * 4)) * Math.PI * 2;
+        const r = i % 4 < 2 ? 0.13 : 0.105;
+        if (i === 0) shape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else shape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      const hole = new THREE.Path();
+      hole.absarc(0, 0, 0.035, 0, Math.PI * 2, true);
+      shape.holes.push(hole);
+      const g = new THREE.ExtrudeGeometry(shape, {
+        depth: 0.03,
+        bevelEnabled: true,
+        bevelSize: 0.004,
+        bevelThickness: 0.004,
+        bevelSegments: 1,
+      });
+      g.rotateX(-Math.PI / 2);
+      return g;
+    };
+    // a bent, bolted plate
+    const plate = () => {
+      const g = new THREE.BoxGeometry(0.34, 0.016, 0.22, 16, 1, 4);
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i);
+        p.setY(i, p.getY(i) + Math.max(0, x - 0.04) ** 2 * 1.6 + (rnd(x, p.getZ(i), s) - 0.5) * 0.004);
+      }
+      g.computeVertexNormals();
+      return g;
+    };
+    const out: [string, THREE.BufferGeometry][] = [
+      ['paint', xf(plate(), [0, 0.02, 0], [0.04, v * 2, 0.05])],
+      ['rust', xf(cog(), [-0.06, 0.05, 0.05], [0.28, v * 3, 0.12])],
+      [
+        'rust',
+        xf(
+          new THREE.CylinderGeometry(0.035, 0.035, 0.32, 16, 1, true),
+          [0.05, 0.05, -0.1],
+          [0, 0.9 + v, Math.PI / 2],
+        ),
+      ],
+      [
+        'darkMetal',
+        xf(new THREE.CylinderGeometry(0.042, 0.042, 0.03, 16), [0.05, 0.05, -0.1], [0, 0.9 + v, Math.PI / 2]),
+      ],
+    ];
+    for (let i = 0; i < 4; i++)
+      out.push([
+        'steel',
+        xf(
+          new THREE.CylinderGeometry(0.012, 0.012, 0.012, 6),
+          [-0.1 + (i % 2) * 0.08, 0.035, -0.06 + Math.floor(i / 2) * 0.12],
+          [0.04, v * 2, 0.05],
+        ),
+      ]);
+    return out;
+  },
+  alloy: (v) => {
+    const ingot = () => {
+      const g = new THREE.CylinderGeometry(0.075, 0.1, 0.34, 4, 1);
+      g.rotateY(Math.PI / 4);
+      g.scale(1, 1, 0.55);
+      g.rotateZ(Math.PI / 2);
+      return g.toNonIndexed();
+    };
+    return [
+      ['alloy', xf(ingot(), [0, 0.045, -0.06], [0, 0, 0])],
+      ['alloy', xf(ingot(), [0, 0.045, 0.06], [0, 0, 0])],
+      ['alloy', xf(ingot(), [0.01, 0.125, 0], [0, Math.PI / 2 + (v - 0.5) * 0.4, 0])],
+      ['rock', lumpy(new THREE.IcosahedronGeometry(0.06, 1), 0.02, 9, 3).translate(-0.17, 0.02, 0.1)],
+    ];
+  },
+  silica: (v) => {
+    const s = Math.floor(v * 1000);
+    const out: [string, THREE.BufferGeometry][] = [
+      [
+        'rock',
+        lumpy(new THREE.IcosahedronGeometry(0.2, 2), 0.05, 8, s).scale(1.25, 0.5, 1).translate(0, 0.05, 0),
+      ],
+    ];
+    const n = 6 + Math.floor(v * 3);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + v * 3;
+      const lean = 0.25 + rnd(i, s, 1) * 0.45;
+      const h = 0.1 + rnd(i, s, 2) * 0.18 * (i === 0 ? 1.6 : 1);
+      const r = 0.028 + rnd(i, s, 3) * 0.03;
+      const d = i === 0 ? 0 : 0.06 + rnd(i, s, 4) * 0.08;
+      out.push([
+        'crystal',
+        xf(
+          crystal(r, h, s + i),
+          [Math.cos(a) * d, 0.08, Math.sin(a) * d],
+          [Math.sin(a) * lean, 0, -Math.cos(a) * lean],
+        ),
+      ]);
+    }
+    return out;
+  },
+  clay: (v) => {
+    const s = Math.floor(v * 1000);
+    return [
+      [
+        'clay',
+        lumpy(new THREE.SphereGeometry(0.17, 28, 18), 0.04, 11, s)
+          .scale(1.2, 0.62, 1)
+          .translate(0, 0.1, 0),
+      ],
+      [
+        'clay',
+        lumpy(new THREE.SphereGeometry(0.08, 18, 12), 0.02, 14, s + 3)
+          .scale(1, 0.75, 1)
+          .translate(0.16, 0.05, 0.08),
+      ],
+    ];
+  },
+  fiber: () => {
+    const out: [string, THREE.BufferGeometry][] = [];
+    for (let i = 0; i < 16; i++) {
+      const a = i * 2.4;
+      const r = Math.sqrt(i / 16) * 0.05;
+      const curve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(-0.2, 0, Math.sin(a) * r),
+        new THREE.Vector3(0, 0.03 + Math.cos(a) * r, Math.sin(a) * r * 0.6),
+        new THREE.Vector3(0.22, 0.02 + Math.cos(a) * r * 1.6, Math.sin(a) * r * 1.8),
+      );
+      out.push(['fiber', new THREE.TubeGeometry(curve, 10, 0.006, 5)]);
+    }
+    out.push(['twine', xf(new THREE.TorusGeometry(0.052, 0.012, 8, 20), [0, 0.035, 0], [0, Math.PI / 2, 0])]);
+    return out;
+  },
+  cell: () =>
+    [
+      ['cellBody', new THREE.CylinderGeometry(0.06, 0.06, 0.24, 24).translate(0, 0.12, 0)],
+      ['glowCyan', new THREE.CylinderGeometry(0.062, 0.062, 0.05, 24).translate(0, 0.14, 0)],
+      ['steel', new THREE.CylinderGeometry(0.05, 0.058, 0.03, 24).translate(0, 0.255, 0)],
+      ['steel', new THREE.CylinderGeometry(0.022, 0.022, 0.02, 16).translate(0, 0.28, 0)],
+      ['steel', new THREE.CylinderGeometry(0.058, 0.05, 0.02, 24).translate(0, 0.0, 0)],
+    ].map(([k, g]) => [
+      k as string,
+      xf(g as THREE.BufferGeometry, [0, 0.08, 0], [Math.PI / 2, 0, 0.3], 1.35),
+    ]),
+  circuit: () => {
+    const out: [string, THREE.BufferGeometry][] = [
+      ['pcb', new THREE.BoxGeometry(0.3, 0.012, 0.2).translate(0, 0.006, 0)],
+    ];
+    const chips: number[][] = [
+      [-0.06, 0.04, 0.07, 0.06],
+      [0.07, -0.04, 0.09, 0.05],
+      [0.08, 0.05, 0.04, 0.04],
+      [-0.09, -0.05, 0.05, 0.03],
+    ];
+    for (const [x, z, w, d] of chips) {
+      out.push(['chip', new THREE.BoxGeometry(w, 0.014, d).translate(x, 0.019, z)]);
+      for (let i = 0; i < 4; i++)
+        out.push([
+          'gold',
+          new THREE.BoxGeometry(0.004, 0.006, 0.012).translate(
+            x - w / 2 + (w * (i + 0.5)) / 4,
+            0.015,
+            z + d / 2 + 0.004,
+          ),
+        ]);
+    }
+    out.push(['gold', new THREE.BoxGeometry(0.2, 0.004, 0.018).translate(0, 0.012, -0.095)]);
+    out.push(['glowCyan', new THREE.BoxGeometry(0.012, 0.01, 0.012).translate(0.12, 0.017, 0.08)]);
+    return out.map(([k, g]) => [k, xf(g, [0, 0, 0], [0.18, 0.5, 0.06])]);
+  },
+  polymer: (v) => {
+    // a heap of glossy pellets
+    const out: [string, THREE.BufferGeometry][] = [];
+    for (let i = 0; i < 26; i++) {
+      const a = i * 2.39996;
+      const r = Math.sqrt(i / 26) * 0.12;
+      const y = 0.025 + (1 - r / 0.12) * 0.07 + rnd(i, v, 3) * 0.015;
+      const g = new THREE.CapsuleGeometry(0.018, 0.022, 4, 10);
+      out.push([
+        'polymer',
+        xf(g, [Math.cos(a) * r, y, Math.sin(a) * r], [rnd(i, v, 1) * 3, rnd(i, v, 2) * 3, 0]),
+      ]);
+    }
+    return out;
+  },
+  seed: () => {
+    const out: [string, THREE.BufferGeometry][] = [];
+    for (let i = 0; i < 3; i++) {
+      const g = new THREE.SphereGeometry(0.05, 18, 12);
+      g.scale(1.1, 2, 1.1);
+      out.push([
+        i === 1 ? 'seedDark' : 'seedHusk',
+        xf(g, [(i - 1) * 0.11, 0.06, (i % 2) * 0.07], [1.3, i, 0.2]),
+      ]);
+    }
+    return out;
+  },
+  water_flask: () => [
+    ['water', new THREE.CylinderGeometry(0.075, 0.08, 0.2, 24).translate(0, 0.1, 0)],
+    ['steel', new THREE.CylinderGeometry(0.03, 0.045, 0.05, 16).translate(0, 0.225, 0)],
+    ['rubber', new THREE.CylinderGeometry(0.034, 0.034, 0.03, 16).translate(0, 0.262, 0)],
+    ['rubber', new THREE.CylinderGeometry(0.082, 0.082, 0.025, 24).translate(0, 0.06, 0)],
+  ],
+  oxygen_canister: () => [
+    ['o2', new THREE.CapsuleGeometry(0.07, 0.2, 8, 20).translate(0, 0.17, 0)],
+    ['darkMetal', new THREE.CylinderGeometry(0.025, 0.03, 0.05, 12).translate(0, 0.32, 0)],
+    ['steel', new THREE.TorusGeometry(0.03, 0.008, 8, 16).rotateX(Math.PI / 2).translate(0, 0.35, 0)],
+    ['rubber', new THREE.CylinderGeometry(0.072, 0.072, 0.03, 24).translate(0, 0.12, 0)],
+  ],
+  filter_mk1: () => [
+    ['filter', new THREE.CylinderGeometry(0.07, 0.07, 0.12, 24).translate(0, 0.06, 0)],
+    ['darkMetal', new THREE.CylinderGeometry(0.073, 0.073, 0.02, 24).translate(0, 0.12, 0)],
+    ['steel', new THREE.CylinderGeometry(0.03, 0.03, 0.03, 16).translate(0, 0.14, 0)],
+  ],
+};
+
+const cache = new Map<string, ItemPart[]>();
+/** Variants per item (different scrap piles, crystal clusters, clay lumps). */
+export const ITEM_VARIANTS = 3;
+
+export const hasItemModel = (id: string): boolean => id in builders;
+
+/** Parts for an item, or a generic crate for unknown ids. `variant` 0..ITEM_VARIANTS-1. */
+export function itemParts(id: string, variant = 0): ItemPart[] {
+  const key = `${id}:${variant}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const b =
+    builders[id] ??
+    (() =>
+      [['paint', new THREE.BoxGeometry(0.24, 0.18, 0.24).translate(0, 0.09, 0)]] as [
+        string,
+        THREE.BufferGeometry,
+      ][]);
+  const parts = assemble(b((variant + 0.37) / ITEM_VARIANTS));
+  cache.set(key, parts);
+  return parts;
+}
+
+/** A plain mesh group of an item (icons, effects). Shares geometry and materials. */
+export function itemObject(id: string, variant = 0): THREE.Group {
+  const g = new THREE.Group();
+  for (const p of itemParts(id, variant)) {
+    const m = new THREE.Mesh(p.geometry, p.material);
+    m.castShadow = true;
+    g.add(m);
+  }
+  return g;
+}

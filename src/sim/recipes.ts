@@ -233,6 +233,18 @@ const FAMILIES: Record<string, FamilyInfo> = {
   },
 };
 
+/**
+ * The cost tables above were written for stacks of 20. With one item per slot (items.MAX_STACK) the player carries
+ * at most a few dozen things, so every base cost is divided by this and rounded (never below 1). Set it back to 1
+ * when stacking returns.
+ */
+export const COST_DIVISOR = 3.5;
+function shrink(c: Cost): Cost {
+  const out: Cost = {};
+  for (const [k, v] of Object.entries(c)) out[k] = Math.max(1, Math.round(v / COST_DIVISOR));
+  return out;
+}
+
 /** Cost grows with level: x1, x1.9, x2.8, ... rounded up. */
 export function scaleCost(base: Cost, level: number): Cost {
   const m = 1 + (level - 1) * 0.9;
@@ -256,7 +268,7 @@ for (const t of PIECE_ORDER) {
     label: PIECES[t].label,
     group: 'Base Building',
     description: info.text,
-    cost: info.cost,
+    cost: shrink(info.cost),
     unlock: 0,
     level: 1,
     levels: 1,
@@ -275,7 +287,7 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     label: d.label,
     group: CATEGORY_GROUP[d.category] ?? 'Logistics',
     description: fam?.text ?? d.label,
-    cost: scaleCost(fam?.cost ?? { scrap: 10 }, level),
+    cost: scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level),
     unlock: (fam?.unlock ?? 0) + (level - 1) * 0.12,
     level,
     levels: levelCount[d.family],
