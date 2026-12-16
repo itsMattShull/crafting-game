@@ -8,6 +8,14 @@ import { hash2 } from '../sim/rng';
  * bottoms. `loadRockKit()` must resolve before any chunk builds its props.
  */
 export type RockKind = 'boulder' | 'slab' | 'spire' | 'chunk';
+/** A cylinder the player cannot walk through: base centre (x, y, z), radius and height. */
+export interface PropSolid {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  h: number;
+}
 export interface RockVariant {
   kind: RockKind;
   geometry: THREE.BufferGeometry;
@@ -55,6 +63,7 @@ export function buildRocks(
   blocked: (x: number, z: number) => boolean,
   hf: HeightFn | undefined,
   rng: (a: number, b: number, i: number, salt: number) => number,
+  solids?: PropSolid[],
 ): THREE.InstancedMesh[] {
   if (!kit || !kit.length) return [];
   const n = [0, 1, 0] as [number, number, number];
@@ -124,6 +133,16 @@ export function buildRocks(
         e.set((s.threshold - 0.5) * 0.12, s.rot, (s.scale - 1.1) * 0.12);
         q.setFromEuler(e);
         pos.set(s.x, s.y - h * sink, s.z);
+        // collision: tight cylinder (the kit is flat-bottomed and roughly round)
+        const rr = (v.geometry.boundingSphere?.radius ?? 1) * scale;
+        if (rr > 0.45)
+          solids?.push({
+            x: s.x,
+            y: s.y - h * sink,
+            z: s.z,
+            r: rr * 0.72,
+            h: rr * (kind === 'spire' ? 1.8 : 1.1),
+          });
         sc.set(scale, scale * (0.9 + s.threshold * 0.2), scale);
         m.compose(pos, q, sc);
         mesh.setMatrixAt(i, m);

@@ -27,7 +27,7 @@ import { createEnvironment } from './render/environment';
 import { createPost } from './render/post';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from './render/quality';
 import { Benchmark, Profiler } from './render/perf';
-import { TerrainRenderer } from './render/terrain';
+import { TerrainRenderer, waterLevel } from './render/terrain';
 import { createWater } from './render/water';
 import {
   PIECES,
@@ -43,10 +43,13 @@ import {
   type Placement,
 } from './sim/build';
 import { heightAt } from './sim/terrain';
+import { createBuildMenu } from './ui/buildmenu';
+import { audio } from './audio/engine';
+import { GameAudio, type Surface } from './audio/game-audio';
 import { stepVitals, respawnPlayer } from './sim/survival';
 import { createHud } from './ui/hud';
 import { createBackpack } from './ui/backpack';
-import { isMenuOpen, isPaused } from './ui/uistate';
+import { isMenuOpen, isPaused } from './ui/state';
 import './ui/ui.css';
 import { FixedStepper, SIM_DT, addStarterBase, applyCommand, createWorld, stepWorld } from './sim/world';
 
@@ -54,6 +57,7 @@ const params = new URLSearchParams(location.search);
 const world = createWorld(Number(params.get('seed') ?? 1337));
 applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
 world.growRate = Number(params.get('grow') ?? 1);
+if (params.get('free') === '1') world.free = true; // debug: building costs nothing
 if (params.has('time')) applyCommand(world, { type: 'setTime', hour: Number(params.get('time')) });
 const waterWarp = Number(params.get('waterwarp') ?? 1); // debug: speed up the water rise
 const freezeTime = params.get('freeze') === '1';
@@ -170,6 +174,7 @@ const lamps = Array.from({ length: QUALITY.high.lamps }, () => {
 });
 
 const physics = await Physics.create(world.seed);
+terrain.onProps = (key, solids) => physics.setProps(key, solids);
 const spawnZ = 6;
 // ?base=x,z moves the starter base (used to test building on slopes)
 const baseAt = params.get('base')?.split(',').map(Number) ?? [0, -14];
@@ -275,13 +280,16 @@ let yaw = 0;
 let pitch = 0;
 const keys = new Set<string>();
 const noInput = (): PlayerInput => ({ moveX: 0, moveZ: 0, jump: false, sprint: false, yaw: 0 });
-const input = (): PlayerInput => ({
-  moveX: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
-  moveZ: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
-  jump: keys.has('Space'),
-  sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-  yaw,
-});
+const input = (): PlayerInput =>
+  isMenuOpen()
+    ? { moveX: 0, moveZ: 0, jump: false, sprint: false, yaw }
+    : {
+        moveX: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
+        moveZ: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
+        jump: keys.has('Space'),
+        sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+        yaw,
+      };
 
 // ---- build mode -------------------------------------------------------------------------------
 type BuildTab = 'structures' | 'machines';
@@ -319,14 +327,14 @@ function renderHotbar() {
             `<div class="slot${start + i === famIdx ? ' on' : ''}"><b>${start + i + 1}</b>${x.label}</div>`,
         )
         .join('') +
-      `<div class="hint">${f.label}${f.types.length > 1 ? ` · level ${Math.min(levelIdx, f.types.length - 1) + 1}/${f.types.length} (- / = to change)` : ''} · [ ] or wheel: choose · Click place · Right-click remove · R rotate · G: buildings</div>`;
+      `<div class="hint">${f.label}${f.types.length > 1 ? ` · level ${Math.min(levelIdx, f.types.length - 1) + 1}/${f.types.length} (- / = to change)` : ''} · [ ] or wheel: choose · Click place · Right-click remove · R rotate · Q: build menu</div>`;
     return;
   }
   hotbar.innerHTML =
     PIECE_ORDER.map(
       (t, i) => `<div class="slot${t === selected ? ' on' : ''}"><b>${i + 1}</b>${PIECES[t].label}</div>`,
     ).join('') +
-    `<div class="hint">Click place · Right-click remove · R rotate/cycle port · G: machines · B exit</div>`;
+    `<div class="hint">Click place · Right-click remove · R rotate/cycle port · Q: build menu · B exit</div>`;
 }
 renderHotbar();
 function pickFamily(delta: number) {
@@ -335,6 +343,36 @@ function pickFamily(delta: number) {
   levelIdx = 0;
   renderHotbar();
 }
+
+const buildMenu = createBuildMenu({
+  world,
+  unlockAll: params.get('unlock') === 'all',
+  relock: () => {
+    if (!isMenuOpen()) void canvas.requestPointerLock?.();
+  },
+  onSelect: (r) => {
+    buildMode = true;
+    if (r.kind === 'piece') {
+      buildTab = 'structures';
+      selected = r.type as PieceType;
+      variant = 0;
+    } else {
+      buildTab = 'machines';
+      famIdx = Math.max(
+        0,
+        MACHINE_FAMILIES.findIndex((f) => f.types.includes(r.type)),
+      );
+      levelIdx = Math.max(0, MACHINE_FAMILIES[famIdx].types.indexOf(r.type));
+    }
+    renderHotbar();
+  },
+});
+addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  if (e.code === 'KeyQ') {
+    if (buildMenu.isOpen() || !isMenuOpen()) buildMenu.toggle();
+  } else if (e.code === 'Escape' && buildMenu.isOpen()) buildMenu.close();
+});
 
 // HUD: harvested food, and a prompt for the machine under the crosshair
 const machineHud = document.createElement('div');
@@ -391,11 +429,6 @@ addEventListener('keydown', (e) => {
     buildMode = !buildMode;
     renderHotbar();
   }
-  if (buildMode && e.code === 'KeyG') {
-    e.preventDefault();
-    buildTab = buildTab === 'structures' ? 'machines' : 'structures';
-    renderHotbar();
-  }
   const n = Number(e.code.replace('Digit', ''));
   if (buildMode && buildTab === 'structures' && n >= 1 && n <= PIECE_ORDER.length) {
     selected = PIECE_ORDER[n - 1];
@@ -434,11 +467,14 @@ addEventListener('keydown', (e) => {
     } else if (m) {
       if (e.code === 'KeyF') {
         if (m.type === 'grow_cell') {
+          audio.play(m.crop ? 'pickup-small' : 'seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
           if (!m.crop) applyCommand(world, { type: 'plantCrop', id: m.id, crop: cropPick });
           else applyCommand(world, { type: 'harvest', id: m.id });
         }
-      } else if (e.code === 'KeyT') applyCommand(world, { type: 'toggleMachine', id: m.id });
-      else if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
+      } else if (e.code === 'KeyT') {
+        audio.play('hatch', { pos: [m.x, m.y + 0.5, m.z], volume: 0.6 });
+        applyCommand(world, { type: 'toggleMachine', id: m.id });
+      } else if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
       else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
       syncStructures();
     }
@@ -455,21 +491,25 @@ addEventListener('mousedown', (e) => {
   if (!buildMode || document.pointerLockElement !== canvas) return;
   const ray = currentAim();
   if (buildTab === 'machines') {
-    if (e.button === 0 && machinePlacement)
-      applyCommand(world, {
+    if (e.button === 0 && machinePlacement) {
+      const ok = applyCommand(world, {
         type: 'placeMachine',
         machine: machinePlacement.type,
         aimX: ray.aimX,
         aimZ: ray.aimZ,
         rot: machineRot,
       });
-    else if (e.button === 2 && ray.machine)
+      if (ok) audio.play('place-item', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
+      else if (machinePlacement.valid) buildMenu.say('Not enough resources');
+    } else if (e.button === 2 && ray.machine) {
+      audio.play('build-remove', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
       applyCommand(world, { type: 'removeMachine', id: ray.machine.id });
+    }
     syncStructures();
     return;
   }
   if (e.button === 0 && placement) {
-    applyCommand(world, {
+    const ok = applyCommand(world, {
       type: 'place',
       piece: selected,
       aimX: ray.aimX,
@@ -477,14 +517,21 @@ addEventListener('mousedown', (e) => {
       variant,
       rot: freeRot,
     });
+    if (ok)
+      audio.play(placement.snapped ? 'build-snap' : 'place-item', {
+        pos: [ray.aimX, camera.position.y - 1, ray.aimZ],
+      });
+    else if (placement.valid) buildMenu.say('Not enough resources');
     syncStructures();
   } else if (e.button === 2 && ray.hit?.structure) {
+    audio.play('build-remove', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
     applyCommand(world, { type: 'remove', id: ray.hit.structure.id });
     syncStructures();
   }
 });
 
 const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const fwdTmp = new THREE.Vector3();
 const fwd = new THREE.Vector3();
 const aimOrigin: [number, number, number] = [0, 0, 0];
 const aimDir: [number, number, number] = [0, 0, 0];
@@ -584,6 +631,13 @@ if (camOverride) {
 }
 if (params.get('hud') === '0') document.getElementById('hud')!.style.display = 'none';
 
+const gameAudio = new GameAudio();
+const surfaceAt = (x: number, z: number): Surface => {
+  if (nearStructure(world.structures, x, z, 0.2)) return 'metal';
+  const h = heightAt(x, z, world.seed);
+  if (h < waterLevel.value + 0.15) return 'water';
+  return shown > 0.3 ? 'grass' : 'dust';
+};
 const stepper = new FixedStepper(SIM_DT);
 let shown = world.terraform;
 let last = performance.now();
@@ -620,7 +674,6 @@ addEventListener('keydown', (e) => {
     benchEl.style.display = 'none';
     bench.start(performance.now());
   }
-  if (e.code === 'KeyQ' && !buildMode) applyQuality(QUALITY_ORDER[(QUALITY_ORDER.indexOf(quality) + 1) % 3]);
 });
 if (params.get('bench') === '1') setTimeout(() => bench.start(performance.now()), 2500);
 let statsAcc = 0;
@@ -669,6 +722,20 @@ function frame(now: number) {
   euler.set(pitch, yaw, 0);
   camera.quaternion.setFromEuler(euler);
 
+  fwdTmp.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  gameAudio.update({
+    dt,
+    x: player.pos.x,
+    y: eye[1],
+    z: player.pos.z,
+    grounded: player.grounded,
+    sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+    fwd: fwdTmp,
+    terraform: shown,
+    hour: world.time,
+    surface: surfaceAt(player.pos.x, player.pos.z),
+    indoors: structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+  });
   env.apply(shown, world.time, camera.position);
   water.update(shown, camera, dt * waterWarp);
   water.material.uniforms.uTime.value = now / 1000;
@@ -748,18 +815,21 @@ function frame(now: number) {
     profiler.render(
       `${QUALITY[quality].label} quality · ${terrain.loadedChunks} chunks · ${world.structures.length} pieces` +
         (benchStatus ? `\n${benchStatus}` : '') +
-        (profiler.mode === 1 ? '\nF3 details · F4 benchmark · Q quality' : ''),
+        (profiler.mode === 1 ? '\nF3 details · F4 benchmark · Q build' : ''),
     );
   }
 }
 requestAnimationFrame(frame);
 
 (window as unknown as { __game: unknown }).__game = {
+  audio,
+  gameAudio,
   world,
   player,
   camera,
   renderer,
   structureAt,
+  physics,
   post,
   env,
   terrain,

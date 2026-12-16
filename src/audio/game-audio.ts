@@ -1,0 +1,100 @@
+import { audio } from './engine';
+
+export type Surface = 'dust' | 'grass' | 'rock' | 'metal' | 'water';
+
+export interface AudioFrame {
+  dt: number;
+  x: number;
+  y: number;
+  z: number;
+  grounded: boolean;
+  sprint: boolean;
+  /** Camera forward vector, for 3D placement. */
+  fwd: { x: number; y: number; z: number };
+  /** 0..1 world restoration. */
+  terraform: number;
+  /** 0..24 hour of day. */
+  hour: number;
+  surface: Surface;
+  indoors: boolean;
+  /** Optional: true while a menu is open. Omit to leave pausing to audio.setPaused / the 'game-pause' event. */
+  paused?: boolean;
+}
+
+/**
+ * Turns game state into sound each frame: footsteps by distance walked, landing thumps, and the
+ * ambience bed chosen by restoration level and time of day. One-shot gameplay sounds (tools, gathering,
+ * building, machines) are fired directly with `audio.play(id, { pos })`.
+ */
+export class GameAudio {
+  private px = NaN;
+  private pz = NaN;
+  private stride = 0;
+  private air = 0;
+  private wasGrounded = true;
+  private alt = 0;
+  /** Counts for headless tests. */
+  steps = 0;
+
+  constructor() {
+    audio.startMusic();
+  }
+
+  update(f: AudioFrame) {
+    if (f.paused !== undefined) audio.setPaused(f.paused);
+    if (audio.isPaused) {
+      this.px = NaN;
+      return;
+    }
+    audio.listener({ x: f.x, y: f.y, z: f.z }, f.fwd);
+
+    // footsteps: one step per stride walked while on the ground
+    if (!Number.isNaN(this.px)) {
+      const d = Math.hypot(f.x - this.px, f.z - this.pz);
+      if (f.grounded && d < 2 && d > 1e-4) {
+        this.stride += d;
+        const len = f.sprint ? 3.0 : 2.2;
+        if (this.stride >= len) {
+          this.stride -= len;
+          this.step(f);
+        }
+      }
+    }
+    this.px = f.x;
+    this.pz = f.z;
+
+    // landing
+    if (f.grounded) {
+      if (!this.wasGrounded && this.air > 0.3)
+        audio.play('land', { volume: Math.min(1, 0.5 + this.air * 0.5), jitter: 0.04 });
+      this.air = 0;
+    } else this.air += f.dt;
+    this.wasGrounded = f.grounded;
+
+    this.ambience(f);
+  }
+
+  private step(f: AudioFrame) {
+    this.steps++;
+    this.alt ^= 1;
+    const id = f.surface === 'dust' && f.sprint ? 'step-dust-run' : `step-${f.surface}`;
+    audio.play(id, { volume: (f.sprint ? 0.8 : 0.6) * (this.alt ? 0.92 : 1), jitter: 0.05 });
+  }
+
+  private ambience(f: AudioFrame) {
+    const night = f.hour < 5.5 || f.hour >= 20;
+    const dusk = f.hour >= 17.5 && f.hour < 20;
+    let bed: string;
+    if (f.terraform < 0.2) bed = night ? 'amb-ruined-night' : 'amb-ruined-day';
+    else if (f.terraform < 0.5) bed = night ? 'amb-ruined-night' : 'amb-recovering-day';
+    else bed = night ? 'amb-restored-night' : dusk ? 'amb-restored-dusk' : 'amb-restored-day';
+    audio.setAmbience(
+      f.indoors
+        ? [
+            { id: bed, level: 0.3 },
+            { id: 'amb-habitat', level: 0.9 },
+          ]
+        : [{ id: bed, level: 1 }],
+    );
+  }
+}

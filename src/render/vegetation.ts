@@ -4,7 +4,7 @@ import { CHUNK_SIZE, scatterChunk, type HeightFn, type Scatter } from '../sim/te
 import { hash2 } from '../sim/rng';
 import { injectGrow } from './grow';
 import type { TerraformUniform } from './terrain';
-import { buildRocks } from './rocks';
+import { buildRocks, type PropSolid } from './rocks';
 import { hasVegKit, leafLod, vegMaterial, vegVariants, type VegKind } from './vegkit';
 
 /** Off by design: grass and flowers are machine-grown, not world-scattered. */
@@ -231,6 +231,8 @@ export class Vegetation {
   /** Foliage meshes by level of detail (0 = full). Only one level per chunk is visible at a time. */
   private lodMeshes: THREE.InstancedMesh[][] = [[], [], []];
   private level = 0;
+  /** Cylinders (trunks, rocks, pillars) that physics turns into colliders. */
+  readonly solids: PropSolid[] = [];
   private tKey = -1;
   private shadows = true;
   private readonly centreX: number;
@@ -305,7 +307,9 @@ export class Vegetation {
       this.add(g.flowerStem, leafy, flowers, 1.0, false, +1, grassTint, 0.55);
       this.add(g.flower, leafy, flowers, 1.0, false, +1, flowerTint, 0.55);
     }
-    for (const r of buildRocks(cx, cz, seed, density, blocked, hf, rng)) {
+    for (const t of trees) this.solids.push({ x: t.x, y: t.y, z: t.z, r: 0.32 * t.scale * 1.1, h: 4 });
+    for (const p of pillars) this.solids.push({ x: p.x, y: p.y, z: p.z, r: 0.45, h: 3.4 });
+    for (const r of buildRocks(cx, cz, seed, density, blocked, hf, rng, this.solids)) {
       this.rockMeshes.push(r);
       this.group.add(r);
     }
