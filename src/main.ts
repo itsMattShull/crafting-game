@@ -31,7 +31,6 @@ import { TerrainRenderer, waterLevel } from './render/terrain';
 import { createWater } from './render/water';
 import {
   PIECES,
-  PIECE_ORDER,
   aimRay,
   findPlacement,
   footprint,
@@ -310,36 +309,12 @@ const machineType = () => {
 };
 const hotbar = document.getElementById('hotbar')!;
 function renderHotbar() {
+  // while placing, no item list: just the build ghost and a one-line reminder
   hotbar.style.display = buildMode ? 'flex' : 'none';
-  if (buildTab === 'machines') {
-    // a window of nine families around the selected one
-    const n = MACHINE_FAMILIES.length;
-    const start = Math.min(Math.max(0, famIdx - 4), Math.max(0, n - 9));
-    const f = MACHINE_FAMILIES[famIdx];
-    hotbar.innerHTML =
-      MACHINE_FAMILIES.slice(start, start + 9)
-        .map(
-          (x, i) =>
-            `<div class="slot${start + i === famIdx ? ' on' : ''}"><b>${start + i + 1}</b>${x.label}</div>`,
-        )
-        .join('') +
-      `<div class="hint">${f.label}${f.types.length > 1 ? ` · level ${Math.min(levelIdx, f.types.length - 1) + 1}/${f.types.length} (- / = to change)` : ''} · [ ] or wheel: choose · Click place · Right-click remove · R rotate · Q: build menu</div>`;
-    return;
-  }
-  hotbar.innerHTML =
-    PIECE_ORDER.map(
-      (t, i) => `<div class="slot${t === selected ? ' on' : ''}"><b>${i + 1}</b>${PIECES[t].label}</div>`,
-    ).join('') +
-    `<div class="hint">Click place · Right-click remove · R rotate/cycle side · Door: add to an outside wall · E open/close · Q: build menu · B exit</div>`;
+  const name = buildTab === 'machines' ? MACHINE_DATA[machineType()].label : PIECES[selected].label;
+  hotbar.innerHTML = `<div class="hint">${name} · Click place · Right-click remove · R rotate · Esc: back to construction menu</div>`;
 }
 renderHotbar();
-function pickFamily(delta: number) {
-  const n = MACHINE_FAMILIES.length;
-  famIdx = (((famIdx + delta) % n) + n) % n;
-  levelIdx = 0;
-  renderHotbar();
-}
-
 const buildMenu = createBuildMenu({
   world,
   unlockAll: params.get('unlock') === 'all',
@@ -385,35 +360,10 @@ addEventListener('keydown', (e) => {
     buildMode = !buildMode;
     renderHotbar();
   }
-  const n = Number(e.code.replace('Digit', ''));
-  if (buildMode && buildTab === 'structures' && n >= 1 && n <= PIECE_ORDER.length) {
-    selected = PIECE_ORDER[n - 1];
-    variant = 0;
-    renderHotbar();
-  } else if (buildMode && buildTab === 'machines' && n >= 1 && n <= 9) {
-    const n9 = MACHINE_FAMILIES.length;
-    const start = Math.min(Math.max(0, famIdx - 4), Math.max(0, n9 - 9));
-    if (start + n - 1 < n9) {
-      famIdx = start + n - 1;
-      levelIdx = 0;
-      renderHotbar();
-    }
-  }
   if (buildMode && e.code === 'KeyR') {
     if (buildTab === 'machines') machineRot++;
     else if (placement?.snapped) variant++;
     else freeRot++;
-  }
-  if (buildMode && buildTab === 'machines') {
-    if (e.code === 'BracketRight') pickFamily(1);
-    if (e.code === 'BracketLeft') pickFamily(-1);
-    if (e.code === 'Equal' || e.code === 'Minus') {
-      levelIdx = Math.max(
-        0,
-        Math.min(MACHINE_FAMILIES[famIdx].types.length - 1, levelIdx + (e.code === 'Equal' ? 1 : -1)),
-      );
-      renderHotbar();
-    }
   }
   // machine interaction works in or out of build mode
   if (document.pointerLockElement === canvas && !e.repeat) {
@@ -441,10 +391,6 @@ addEventListener('keydown', (e) => {
       syncStructures();
     }
   }
-});
-addEventListener('wheel', (e) => {
-  if (buildMode && buildTab === 'machines' && document.pointerLockElement === canvas)
-    pickFamily(e.deltaY > 0 ? 1 : -1);
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -558,9 +504,16 @@ let hudKey = '';
 
 const startEl = document.getElementById('start')!;
 startEl.addEventListener('click', () => canvas.requestPointerLock());
-document.addEventListener('pointerlockchange', () =>
-  document.body.classList.toggle('playing', document.pointerLockElement === canvas),
-);
+document.addEventListener('pointerlockchange', () => {
+  document.body.classList.toggle('playing', document.pointerLockElement === canvas);
+  // Esc while placing something: stop placing and go back to the construction menu (not the pause menu).
+  // This runs synchronously, so the menu is already open when the pause menu checks for one.
+  if (document.pointerLockElement !== canvas && buildMode && !isMenuOpen()) {
+    buildMode = false;
+    renderHotbar();
+    buildMenu.open();
+  }
+});
 addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas) return;
   yaw -= e.movementX * 0.0022;
