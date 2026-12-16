@@ -19,6 +19,7 @@ import { applyConsumable, createPlayerState, isConsumable, type PlayerState } fr
 import { GEAR } from '../data/gear';
 import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
+import { cacheSites } from './caches';
 import { MACHINE_DATA } from './machine-data.gen';
 
 export const SIM_DT = 1 / 60;
@@ -41,6 +42,8 @@ export interface WorldState {
   free?: boolean;
   /** Harvested food by crop. */
   inventory: Record<CropKind, number>;
+  /** Ids of scavenge caches already opened (see sim/caches.ts). */
+  collected: number[];
   /** Multiplier on crop growth time (debug: ?grow=10). */
   growRate: number;
   nextId: number;
@@ -68,7 +71,9 @@ export type Command =
   | { type: 'setTime'; hour: number }
   | { type: 'equipGear'; id: string }
   | { type: 'unequipGear'; slot: number }
-  | { type: 'useItem'; id: string };
+  | { type: 'useItem'; id: string }
+  /** Open a scavenge cache (loot comes from the seed, so a server can validate it). */
+  | { type: 'collectCache'; id: number };
 
 export function createWorld(seed = 1337): WorldState {
   return {
@@ -82,6 +87,7 @@ export function createWorld(seed = 1337): WorldState {
     items: { ...starterItems(), water_flask: 3, oxygen_canister: 1, filter_mk1: 1 },
     player: createPlayerState(),
     inventory: { berry: 0, potato: 0, gourd: 0 },
+    collected: [],
     growRate: 1,
     nextId: 1,
     time: 10.5,
@@ -144,6 +150,13 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       applyConsumable(state.player, cmd.id);
       if (cmd.id in state.inventory) (state.inventory as Record<string, number>)[cmd.id]--;
       else if (--state.items[cmd.id] <= 0) delete state.items[cmd.id];
+      return true;
+    }
+    case 'collectCache': {
+      const site = cacheSites(state.seed).find((c) => c.id === cmd.id);
+      if (!site || state.collected.includes(site.id)) return false;
+      state.collected.push(site.id);
+      for (const [k, n] of Object.entries(site.loot)) state.items[k] = (state.items[k] ?? 0) + n;
       return true;
     }
     case 'setTime':

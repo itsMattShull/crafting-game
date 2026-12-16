@@ -44,6 +44,8 @@ import {
 } from './sim/build';
 import { heightAt, landmarkFloor } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
+import { CacheRenderer } from './render/caches';
+import { ITEMS } from './sim/items';
 import { LANDMARKS, SPAWN, inVaultAir } from './sim/landmark-data';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
@@ -78,7 +80,15 @@ const startChoice: StartChoice = debugBoot ? { mode: 'new', name: 'Debug', slot:
 const loadedSave: SaveData | null = startChoice.mode === 'load' ? startChoice.save : null;
 const world = createWorld(Number(params.get('seed') ?? 1337));
 if (loadedSave) Object.assign(world, loadedSave.world);
-else applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
+else {
+  applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
+}
+if (!loadedSave && !params.has('rich')) {
+  // The player wakes with almost nothing: enough scrap for a first dome, the rest is out there to be found
+  for (const k of ['alloy', 'clay', 'fiber', 'cell', 'circuit', 'polymer', 'seed']) delete world.items[k];
+  world.items.scrap = 16;
+  world.items.silica = 8;
+}
 world.growRate = Number(params.get('grow') ?? 1);
 if (params.get('free') === '1') world.free = true; // debug: building costs nothing
 if (params.has('time') && !loadedSave)
@@ -211,10 +221,13 @@ scene.add(landmarks.group);
 await landmarks.load('vault');
 physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
 void landmarks.loadRest();
+const caches = new CacheRenderer(world.seed);
+scene.add(caches.group);
+void caches.load();
 const spawnX = SPAWN.x;
 const spawnZ = SPAWN.z;
 // ?base=x,z adds a pre-built starter base (used to test building on slopes); the real game starts with nothing
-if (params.has('base')) {
+if (params.has('base') && !loadedSave) {
   const baseAt = params.get('base')!.split(',').map(Number);
   addStarterBase(world, baseAt[0], baseAt[1]);
 }
@@ -426,6 +439,45 @@ const backpack = createBackpack(document.body, {
   },
   onClose: () => canvas.requestPointerLock(),
 });
+const lootLabel = (k: string) =>
+  k === 'water_flask'
+    ? 'Water Flask'
+    : k === 'oxygen_canister'
+      ? 'Oxygen Canister'
+      : (ITEMS[k as keyof typeof ITEMS]?.label ?? k);
+function openCache(site: {
+  id: number;
+  kind: string;
+  x: number;
+  y: number;
+  z: number;
+  loot: Record<string, number>;
+}) {
+  const secs = caches.open(site.id);
+  const at: [number, number, number] = [site.x, site.y + 0.4, site.z];
+  audio.play(site.kind === 'dust_mound' ? 'dig-stroke' : 'pry', { pos: at });
+  setTimeout(() => {
+    if (!applyCommand(world, { type: 'collectCache', id: site.id })) return;
+    audio.play('cache-open', { pos: at });
+    audio.play('pickup-small', { pos: at, volume: 0.7 });
+    const t = document.createElement('div');
+    t.style.cssText =
+      'position:fixed;top:26%;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:6px;background:rgba(14,30,24,.82);color:#d8f3dc;font:600 16px system-ui;z-index:20;pointer-events:none;transition:opacity 1s;text-align:center';
+    t.textContent =
+      'Found: ' +
+      Object.entries(site.loot)
+        .map(([k, n]) => `${n} ${lootLabel(k)}`)
+        .join(' � ');
+    document.body.appendChild(t);
+    setTimeout(() => (t.style.opacity = '0'), 4200);
+    setTimeout(() => t.remove(), 5400);
+  }, secs * 1000);
+}
+const cachePrompt = document.createElement('div');
+cachePrompt.style.cssText =
+  'position:fixed;left:50%;top:58%;transform:translateX(-50%);padding:6px 14px;border-radius:5px;background:rgba(0,0,0,.55);color:#fff;font:600 15px system-ui;z-index:15;pointer-events:none;display:none';
+document.body.appendChild(cachePrompt);
+
 function vitalsToast(text: string) {
   const t = document.createElement('div');
   t.style.cssText =
@@ -464,6 +516,8 @@ addEventListener('keydown', (e) => {
   if (document.pointerLockElement === canvas && !e.repeat) {
     const m = currentAim().machine;
     const door = doorAtRay(world.doors, aimOrigin, aimDir);
+    const cache = !m && !door ? caches.aim(camera.position, fwd, world.collected) : null;
+    if (e.code === 'KeyE' && cache) openCache(cache);
     if (e.code === 'KeyE' && door && !m) {
       applyCommand(world, { type: 'toggleDoor', id: door.id });
       audio.play('hatch', { pos: [door.x, door.y + 1.2, door.z], volume: 0.7 });
@@ -849,6 +903,14 @@ function frame(now: number) {
   hud.update(world.player.vitals);
   syncStructures();
   syncLandmarks(dt, now / 1000);
+  caches.update(dt, player.pos.x, player.pos.z, world.collected);
+  {
+    camera.updateMatrixWorld();
+    fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    const c = isMenuOpen() ? null : caches.aim(camera.position, fwd, world.collected);
+    cachePrompt.style.display = c ? 'block' : 'none';
+    if (c) cachePrompt.textContent = c.kind === 'dust_mound' ? 'E  Dig up the mound' : 'E  Open';
+  }
   buildings.animate(dt);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
   crops.update(world.machines, machines.all, camera, gameClock);
@@ -982,6 +1044,7 @@ requestAnimationFrame(frame);
   gameAudio,
   world,
   landmarks,
+  caches,
   physics,
   applyCommand,
   syncStructures,
