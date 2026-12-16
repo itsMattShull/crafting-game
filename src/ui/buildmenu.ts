@@ -1,0 +1,172 @@
+import './buildmenu.css';
+import { recipeIcon } from '../render/icons';
+import { ITEMS, ITEM_ORDER } from '../sim/items';
+import { GROUPS, RECIPES, canAfford, isUnlocked, type Recipe } from '../sim/recipes';
+import type { WorldState } from '../sim/world';
+import { closeMenu, openMenu } from './state';
+
+export interface BuildMenuOptions {
+  world: WorldState;
+  /** the player picked something to build; the game switches to build mode with it */
+  onSelect: (r: Recipe) => void;
+  /** ask for pointer lock again when the menu closes */
+  relock: () => void;
+  /** debug: everything unlocked */
+  unlockAll?: boolean;
+}
+
+const hex = (id: string, size = 34) => {
+  const d = ITEMS[id as keyof typeof ITEMS];
+  return `<div class="bm-hex" style="background:${d?.color ?? '#888'};width:${size}px;height:${size}px">${d?.glyph ?? '?'}</div>`;
+};
+
+/** The Q construction menu: every buildable by group, with a hover panel showing what it costs. */
+export function createBuildMenu(opts: BuildMenuOptions) {
+  const { world } = opts;
+  const root = document.createElement('div');
+  root.id = 'buildmenu';
+  root.innerHTML = `<h1>CONSTRUCTION</h1><div class="bm-sub">Choose something to build</div>
+    <div class="bm-scroll"></div><div id="bm-panel"></div><div id="bm-bar"></div>
+    <div id="bm-hint">Click to build · Q or Esc to close</div>`;
+  document.body.appendChild(root);
+  const toast = document.createElement('div');
+  toast.id = 'bm-toast';
+  document.body.appendChild(toast);
+  const scroll = root.querySelector('.bm-scroll') as HTMLElement;
+  const panel = root.querySelector('#bm-panel') as HTMLElement;
+  const bar = root.querySelector('#bm-bar') as HTMLElement;
+
+  let selectedKey = '';
+  let isOpen = false;
+  const slots = new Map<string, HTMLElement>();
+  const unlocked = (r: Recipe) => isUnlocked(r, world.terraform, opts.unlockAll || !!world.free);
+  const affordable = (r: Recipe) => !!world.free || canAfford(world.items, r.cost);
+
+  for (const g of GROUPS) {
+    const list = RECIPES.filter((r) => r.group === g);
+    if (!list.length) continue;
+    const h = document.createElement('h2');
+    h.textContent = g === 'Base Building' ? 'Base Building' : g;
+    scroll.appendChild(h);
+    const grid = document.createElement('div');
+    grid.className = 'bm-grid';
+    scroll.appendChild(grid);
+    for (const r of list) {
+      const el = document.createElement('div');
+      el.className = 'bm-slot';
+      el.dataset.key = r.key;
+      el.innerHTML = `<div class="in"></div><img alt="${r.label}" draggable="false"/>${r.levels > 1 ? `<span class="lv">${'I'.repeat(r.level)}</span>` : ''}`;
+      el.addEventListener('mouseenter', () => showPanel(r));
+      el.addEventListener('click', () => choose(r));
+      grid.appendChild(el);
+      slots.set(r.key, el);
+    }
+  }
+
+  function showPanel(r: Recipe) {
+    const lock = !unlocked(r);
+    const ok = affordable(r);
+    const rows = Object.entries(r.cost)
+      .map(([id, n]) => {
+        const have = world.items[id] ?? 0;
+        return `<div class="bm-cost${have < n && !world.free ? ' lack' : ''}">${hex(id)}<span class="nm">${ITEMS[id as keyof typeof ITEMS]?.label ?? id}</span><span class="ct">${n}<small> / ${have}</small></span></div>`;
+      })
+      .join('');
+    panel.innerHTML = `<h3>${r.label}</h3>
+      ${r.levels > 1 ? `<div class="lvl">LEVEL ${r.level} OF ${r.levels}</div>` : ''}
+      <div class="desc">${r.description}</div>${rows}
+      <div class="status ${lock ? 'lock' : ok ? 'ok' : 'no'}">${
+        lock
+          ? `Locked · unlocks at ${Math.round(r.unlock * 100)}% restoration`
+          : ok
+            ? 'Click to build'
+            : 'Not enough resources'
+      }</div>`;
+    panel.style.display = 'block';
+  }
+  root.addEventListener('mouseleave', () => (panel.style.display = 'none'));
+  scroll.addEventListener('mouseleave', () => (panel.style.display = 'none'));
+
+  let toastT = 0;
+  function say(text: string) {
+    toast.textContent = text;
+    toast.style.opacity = '1';
+    clearTimeout(toastT);
+    toastT = window.setTimeout(() => (toast.style.opacity = '0'), 1800);
+  }
+
+  function choose(r: Recipe) {
+    if (!unlocked(r)) return say(`${r.label} unlocks at ${Math.round(r.unlock * 100)}% restoration`);
+    if (!affordable(r)) return say('Not enough resources');
+    selectedKey = r.key;
+    opts.onSelect(r);
+    close();
+  }
+
+  function refresh() {
+    for (const r of RECIPES) {
+      const el = slots.get(r.key)!;
+      const lock = !unlocked(r);
+      el.classList.toggle('locked', lock);
+      el.classList.toggle('short', !lock && !affordable(r));
+      el.classList.toggle('on', r.key === selectedKey);
+      const lockEl = el.querySelector('.lock');
+      if (lock && !lockEl) el.insertAdjacentHTML('beforeend', '<span class="lock">🔒</span>');
+      if (!lock && lockEl) lockEl.remove();
+    }
+    bar.innerHTML = ITEM_ORDER.map(
+      (id) =>
+        `<span><span class="dot" style="background:${ITEMS[id].color}"></span>${ITEMS[id].label} <b>${world.items[id] ?? 0}</b></span>`,
+    ).join('');
+  }
+
+  // icons are drawn a few at a time so opening the menu never stalls a frame
+  const iconQueue: Recipe[] = RECIPES.slice();
+  let iconTimer = 0;
+  let iconBusy = 0;
+  function pumpIcons() {
+    iconTimer = 0;
+    const r = iconQueue.shift();
+    if (!r) return;
+    iconBusy++;
+    if (iconBusy < 3 && iconQueue.length) iconTimer = window.setTimeout(pumpIcons, 0);
+    recipeIcon(r.kind, r.type)
+      .then((url) => ((slots.get(r.key)!.querySelector('img') as HTMLImageElement).src = url))
+      .catch((e) => console.warn('icon failed', r.key, e))
+      .finally(() => {
+        iconBusy--;
+        if (iconQueue.length && !iconTimer) iconTimer = window.setTimeout(pumpIcons, 0);
+      });
+  }
+
+  function open() {
+    if (isOpen) return;
+    isOpen = true;
+    openMenu('build');
+    document.body.classList.add('build-open');
+    if (document.pointerLockElement) document.exitPointerLock();
+    refresh();
+    panel.style.display = 'none';
+    if (iconQueue.length && !iconTimer) iconTimer = window.setTimeout(pumpIcons, 0);
+  }
+  function close() {
+    if (!isOpen) return;
+    isOpen = false;
+    closeMenu('build');
+    document.body.classList.remove('build-open');
+    opts.relock();
+  }
+  const toggle = () => (isOpen ? close() : open());
+
+  return {
+    open,
+    close,
+    toggle,
+    isOpen: () => isOpen,
+    /** warn the player that a build was refused for lack of resources */
+    say,
+    refresh,
+    /** debug: wait until every icon has been drawn */
+    iconsPending: () => iconQueue.length + iconBusy,
+  };
+}
