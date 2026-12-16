@@ -220,6 +220,10 @@ const physics = await Physics.create(world.seed);
 // Dust Basin landmarks. The Vault (bay 7 and its airlock) is where the player wakes; the rest stream in behind it.
 const landmarks = new Landmarks(world.seed);
 scene.add(landmarks.group);
+landmarks.onDoor = (open) => {
+  const [x, y, z] = landmarks.vaultPoint(0, 1.3, 4.75);
+  audio.play('hatch', { pos: [x, y, z], volume: open ? 0.8 : 0.6 });
+};
 await landmarks.load('vault');
 physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
 void landmarks.loadRest();
@@ -690,6 +694,7 @@ async function saveGame(): Promise<void> {
 }
 
 let entered = false;
+let hinted = false;
 let quitting = false;
 const pauseMenu = createPauseMenu({
   resume: () => resumeGame(),
@@ -726,6 +731,19 @@ document.addEventListener('pointerlockchange', () => {
   document.body.classList.toggle('playing', locked);
   if (locked) {
     entered = true;
+    if (!loadedSave && !debugBoot && !hinted) {
+      hinted = true;
+      const h = document.createElement('div');
+      h.style.cssText =
+        'position:fixed;left:50%;bottom:16%;transform:translateX(-50%);max-width:560px;padding:14px 22px;border-radius:8px;background:rgba(10,18,20,.78);color:#e9f1ee;font:500 16px/1.5 system-ui;z-index:20;pointer-events:none;text-align:center;transition:opacity 1.2s';
+      h.innerHTML =
+        '<b>Vault Nine, bay 7.</b> The air out there will not last: scavenge and come back to breathe.<br>' +
+        'Walk to the airlock, then look for crates and mounds. <b>E</b> open � <b>2</b> Shovel � <b>Q</b> build � <b>Tab</b> backpack � <b>Esc</b> pause<br>' +
+        'The amber light to the south is the Lantern.';
+      document.body.appendChild(h);
+      setTimeout(() => (h.style.opacity = '0'), 16000);
+      setTimeout(() => h.remove(), 17500);
+    }
     if (isMenuOpen('pause')) {
       setPaused(false);
       closeMenu('pause');
