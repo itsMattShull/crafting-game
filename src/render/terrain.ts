@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, type HeightFn } from '../sim/terrain';
 import { makeDetailTexture, loadDustBasinTextures } from './textures';
 import { Vegetation } from './vegetation';
+import type { PropSolid } from './rocks';
 
 export interface TerraformUniform {
   value: number;
@@ -175,7 +176,7 @@ interface Chunk {
 export class TerrainRenderer {
   readonly group = new THREE.Group();
   readonly terraform: TerraformUniform = { value: 0 };
-  private chunks = new Map<string, Chunk>();
+  chunks = new Map<string, Chunk>();
   private material: THREE.MeshStandardMaterial;
 
   constructor(
@@ -236,8 +237,12 @@ export class TerrainRenderer {
     }
   }
 
+  /** Called when a chunk's props appear (solids) or go away (null), so physics can mirror them. */
+  onProps: (key: string, solids: PropSolid[] | null) => void = () => {};
+
   private dropVeg(c: Chunk) {
     if (!c.veg) return;
+    for (const [k, v] of this.chunks) if (v === c) this.onProps(k, null);
     this.group.remove(c.veg.group);
     c.veg.dispose();
     c.veg = null;
@@ -285,6 +290,7 @@ export class TerrainRenderer {
       if (Math.abs(cx - pcx) <= this.vegRadius && Math.abs(cz - pcz) <= this.vegRadius) {
         c.veg = new Vegetation(cx, cz, this.seed, this.terraform, this.blocked, this.field, this.vegDensity);
         this.group.add(c.veg.group);
+        this.onProps(k, c.veg.solids);
         vegBudget--;
       }
     }

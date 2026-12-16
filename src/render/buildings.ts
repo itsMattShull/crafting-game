@@ -3,9 +3,13 @@ import {
   HATCH_H,
   HATCH_W,
   PIECES,
-  localPort,
+  cutsFor,
+  cutsKey,
   pieceBoxes,
+  type Cuts,
+  type Door,
   type PieceType,
+  type StructureType,
   type Structure,
 } from '../sim/build';
 
@@ -27,12 +31,24 @@ const windowMat = new THREE.MeshStandardMaterial({
   emissiveIntensity: 0.35,
 });
 const glass = new THREE.MeshStandardMaterial({
-  color: 0x9fc8c0,
-  roughness: 0.08,
-  metalness: 0.2,
+  color: 0xb9dcd6,
+  roughness: 0.04,
+  metalness: 0.1,
   transparent: true,
-  opacity: 0.28,
+  opacity: 0.16,
   depthWrite: false,
+  side: THREE.DoubleSide,
+  envMapIntensity: 1.6,
+});
+const steel = new THREE.MeshStandardMaterial({ color: 0xe4e6e2, roughness: 0.45, metalness: 0.6 });
+const wood = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, roughness: 0.8 });
+const concrete = new THREE.MeshStandardMaterial({ color: 0x8f918c, roughness: 0.9 });
+const fruit = new THREE.MeshStandardMaterial({ color: 0xd2452e, roughness: 0.5 });
+const leaf2 = new THREE.MeshStandardMaterial({ color: 0x2f7a2c, roughness: 0.8 });
+const growLight = new THREE.MeshStandardMaterial({
+  color: 0x201028,
+  emissive: 0xe08cff,
+  emissiveIntensity: 1.1,
 });
 const soil = new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 1 });
 const leaf = new THREE.MeshStandardMaterial({ color: 0x4f9a3a, roughness: 0.8 });
@@ -134,66 +150,171 @@ function box(
   return mesh;
 }
 
-export function buildPiece(type: PieceType): THREE.Group {
+/** A potted crop: a cluster of leaves round a stem, with a few ripe fruit. */
+function plant(g: THREE.Group, x: number, y: number, z: number, seed: number) {
+  const r = (n: number) => Math.abs(Math.sin(seed * 12.9898 + n * 78.233));
+  const leaves = 7;
+  for (let i = 0; i < leaves; i++) {
+    const a = (i / leaves) * Math.PI * 2 + r(i) * 0.5;
+    const len = 0.38 + r(i + 3) * 0.2;
+    const l = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), i % 3 ? leaf : leaf2);
+    l.scale.set(0.07, len * 0.5, 0.2 + r(i + 5) * 0.08);
+    l.position.set(x + Math.cos(a) * len * 0.45, y + 0.25 + r(i + 9) * 0.25, z + Math.sin(a) * len * 0.45);
+    l.rotation.set(0, -a, Math.PI / 2 - 0.9 - r(i) * 0.4);
+    l.rotation.order = 'YZX';
+    l.castShadow = true;
+    g.add(l);
+  }
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.035, 0.5, 5), leaf2);
+  stem.position.set(x, y + 0.22, z);
+  g.add(stem);
+  for (let i = 0; i < 2; i++) {
+    const f = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), fruit);
+    const a = r(i + 20) * 6.28;
+    f.position.set(x + Math.cos(a) * 0.17, y + 0.3 + r(i + 21) * 0.2, z + Math.sin(a) * 0.17);
+    g.add(f);
+  }
+}
+
+/**
+ * Glasshouse: a concrete plinth and knee wall, slim steel mullions and clear panes, a gabled glass roof on
+ * trusses, grow-light bars along the ridge and raised planter beds. Collision still uses pieceBoxes().
+ */
+function buildGreenhouse(g: THREE.Group, def: (typeof PIECES)[PieceType], cuts: Cuts) {
+  const { w, d, h } = def;
+  const KNEE = 0.85;
+  const RISE = 1.5;
+  // floor slab and a plinth skirt
+  box(g, floorMat, 0, -0.15, 0, w, 0.3, d);
+  const pane = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) => {
+    const m = new THREE.Mesh(boxGeo, glass);
+    m.position.set(cx, cy, cz);
+    m.scale.set(sx, sy, sz);
+    m.renderOrder = 2;
+    g.add(m);
+  };
+  for (const b of pieceBoxes('greenhouse', cuts)) {
+    if (b.kind === 'floor' || b.kind === 'roof') continue;
+    const bx = b.hx * 2;
+    const by = b.hy * 2;
+    const bz = b.hz * 2;
+    const alongX = b.hx > b.hz;
+    const len = alongX ? bx : bz;
+    const y0 = b.cy - b.hy;
+    if (b.kind === 'lintel') {
+      // above a doorway: a steel header with glass over it
+      box(g, steel, b.cx, y0 + 0.1, b.cz, alongX ? bx : 0.16, 0.2, alongX ? 0.16 : bz, true);
+      pane(b.cx, y0 + 0.2 + (by - 0.2) / 2, b.cz, alongX ? bx : 0.03, by - 0.2, alongX ? 0.03 : bz);
+      continue;
+    }
+    // knee wall + glass + top rail
+    box(
+      g,
+      concrete,
+      b.cx,
+      KNEE / 2,
+      b.cz,
+      alongX ? bx : bz > 0 ? 0.34 : 0.34,
+      KNEE,
+      alongX ? 0.34 : bz,
+      true,
+    );
+    pane(b.cx, KNEE + (h - KNEE) / 2, b.cz, alongX ? bx : 0.03, h - KNEE, alongX ? 0.03 : bz);
+    box(g, steel, b.cx, h - 0.05, b.cz, alongX ? bx : 0.12, 0.1, alongX ? 0.12 : bz, false);
+    box(g, steel, b.cx, KNEE + 0.03, b.cz, alongX ? bx : 0.12, 0.06, alongX ? 0.12 : bz, false);
+    // mullions every ~1.3 m along the segment
+    const n = Math.max(1, Math.round(len / 1.3));
+    for (let i = 0; i <= n; i++) {
+      const t = -len / 2 + (len * i) / n;
+      box(
+        g,
+        steel,
+        alongX ? b.cx + t : b.cx,
+        (KNEE + h) / 2,
+        alongX ? b.cz : b.cz + t,
+        alongX ? 0.07 : 0.12,
+        h - KNEE,
+        alongX ? 0.12 : 0.07,
+        false,
+      );
+    }
+  }
+  // gabled roof along x: ridge at z = 0
+  const slopeLen = Math.hypot(d / 2, RISE);
+  const ang = Math.atan2(RISE, d / 2);
+  for (const sz of [-1, 1]) {
+    const m = new THREE.Mesh(boxGeo, glass);
+    m.scale.set(w, 0.03, slopeLen);
+    m.position.set(0, h + RISE / 2, (sz * d) / 4);
+    m.rotation.x = sz * ang;
+    m.renderOrder = 2;
+    g.add(m);
+  }
+  // gable end glass (triangles), ridge beam, eave beams, trusses
+  for (const sx of [-1, 1]) {
+    const tri = new THREE.Shape();
+    tri.moveTo(-d / 2, 0);
+    tri.lineTo(d / 2, 0);
+    tri.lineTo(0, RISE);
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(tri), glass);
+    m.rotation.y = Math.PI / 2;
+    m.position.set((sx * (w - 0.1)) / 2, h, 0);
+    m.renderOrder = 2;
+    g.add(m);
+  }
+  box(g, steel, 0, h + RISE + 0.02, 0, w + 0.1, 0.14, 0.14, false);
+  for (const sz of [-1, 1]) box(g, steel, 0, h + 0.03, (sz * d) / 2, w + 0.1, 0.12, 0.12, false);
+  const nT = 4;
+  for (let i = 0; i <= nT; i++) {
+    const x = -w / 2 + (w * i) / nT;
+    for (const sz of [-1, 1]) {
+      const r = new THREE.Mesh(boxGeo, steel);
+      r.scale.set(0.07, 0.09, slopeLen);
+      r.position.set(x, h + RISE / 2 + 0.04, (sz * d) / 4);
+      r.rotation.x = sz * ang;
+      g.add(r);
+    }
+    // tie beam + king post inside, so the roof reads as a structure
+    box(g, steel, x, h - 0.15, 0, 0.07, 0.07, d, false);
+    box(g, steel, x, h + RISE / 2 - 0.05, 0, 0.06, RISE - 0.3, 0.06, false);
+  }
+  // purlins running along the roof slopes
+  for (const sz of [-1, 1])
+    for (const t of [0.33, 0.66]) {
+      box(g, steel, 0, h + RISE * t + 0.04, sz * (d / 2) * (1 - t), w, 0.05, 0.05, false);
+    }
+  // grow-light bars hanging under the ridge
+  for (const sz of [-1, 1]) box(g, growLight, 0, h + RISE * 0.55, sz * 0.6, w * 0.7, 0.07, 0.14, false);
+  // raised planter beds either side of a central walkway
+  let k = 0;
+  for (const sx of [-1, 1]) {
+    const bx = sx * 2.45;
+    box(g, wood, bx, 0.3, 0, 1.5, 0.6, d - 1.6, true);
+    box(g, soil, bx, 0.62, 0, 1.3, 0.06, d - 1.8, false);
+    for (let i = 0; i < 4; i++) for (const j of [-0.32, 0.32]) plant(g, bx + j, 0.65, -2.4 + i * 1.6, ++k);
+  }
+  // walkway runner
+  box(g, concrete, 0, 0.012, 0, 2.2, 0.025, d - 0.5, false);
+}
+
+export function buildPiece(type: StructureType, cuts: Cuts = {}): THREE.Group {
   const def = PIECES[type];
   const g = new THREE.Group();
   const isGlass = type === 'greenhouse';
-  for (const b of pieceBoxes(type)) {
-    const mat =
-      b.kind === 'floor' ? floorMat : isGlass && (b.kind === 'wall' || b.kind === 'roof') ? glass : hull;
-    box(g, mat, b.cx, b.cy, b.cz, b.hx * 2, b.hy * 2, b.hz * 2, !(isGlass && mat === glass));
-    if (b.kind === 'wall' && !isGlass && type !== 'airlock' && b.hy > 1 && Math.max(b.hx, b.hz) > 0.9) {
-      // recessed window slit on the outside face of larger wall segments
-      const alongX = b.hx > b.hz;
-      const side = alongX ? Math.sign(b.cz) : Math.sign(b.cx);
-      const len = Math.max(b.hx, b.hz) * 2 * 0.55;
-      const off = 0.16;
-      if (alongX) box(g, windowMat, b.cx, 1.7, b.cz + side * off, len, 0.45, 0.04, false);
-      else box(g, windowMat, b.cx + side * off, 1.7, b.cz, 0.04, 0.45, len, false);
-    }
-  }
-  if (isGlass) {
-    // frame ribs + planter beds
-    for (const ix of [-def.w / 2 + 0.1, 0, def.w / 2 - 0.1])
-      box(g, hullDark, ix, def.h / 2, 0, 0.12, def.h, def.d, false);
-    box(g, hullDark, 0, def.h - 0.05, 0, def.w, 0.1, 0.12, false);
-    for (const sx of [-1, 1]) {
-      box(g, soil, sx * 2.2, 0.25, -1.4, 1.2, 0.5, 4.2);
-      for (let i = 0; i < 5; i++) {
-        const l = new THREE.Mesh(new THREE.IcosahedronGeometry(0.35, 0), leaf);
-        l.position.set(sx * 2.2, 0.8 + (i % 2) * 0.15, -3 + i * 0.9);
-        l.castShadow = true;
-        g.add(l);
+  if (isGlass) buildGreenhouse(g, def, cuts);
+  else
+    for (const b of pieceBoxes(type, cuts)) {
+      box(g, b.kind === 'floor' ? floorMat : hull, b.cx, b.cy, b.cz, b.hx * 2, b.hy * 2, b.hz * 2, true);
+      if (b.kind === 'wall' && type !== 'airlock' && b.hy > 1 && Math.max(b.hx, b.hz) > 0.9) {
+        // recessed window slit on the outside face of larger wall segments
+        const alongX = b.hx > b.hz;
+        const side = alongX ? Math.sign(b.cz) : Math.sign(b.cx);
+        const len = Math.max(b.hx, b.hz) * 2 * 0.55;
+        const off = 0.16;
+        if (alongX) box(g, windowMat, b.cx, 1.7, b.cz + side * off, len, 0.45, 0.04, false);
+        else box(g, windowMat, b.cx + side * off, 1.7, b.cz, 0.04, 0.45, len, false);
       }
     }
-  }
-  // door frames at every port
-  for (const side of def.ports) {
-    const p = localPort(def, side);
-    const along = p.dx !== 0 ? 'z' : 'x';
-    const ox = p.x - p.dx * 0.15;
-    const oz = p.z - p.dz * 0.15;
-    const fw = 0.14;
-    const thick = 0.42;
-    const sx = along === 'z' ? thick : fw;
-    const sz = along === 'z' ? fw : thick;
-    const hz = HATCH_W / 2;
-    const dz = along === 'z' ? hz : 0;
-    const dx = along === 'x' ? hz : 0;
-    box(g, accent, ox + dx, HATCH_H / 2, oz + dz, sx, HATCH_H, sz, false);
-    box(g, accent, ox - dx, HATCH_H / 2, oz - dz, sx, HATCH_H, sz, false);
-    box(
-      g,
-      accent,
-      ox,
-      HATCH_H + 0.07,
-      oz,
-      along === 'z' ? thick : HATCH_W + fw * 2,
-      0.14,
-      along === 'z' ? HATCH_W + fw * 2 : thick,
-      false,
-    );
-  }
   if (!isGlass) {
     for (const sx of [-1, 1])
       for (const sz of [-1, 1])
@@ -218,15 +339,29 @@ export function buildPiece(type: PieceType): THREE.Group {
   }
   // ceiling lamp strips
   const long = def.w >= def.d;
-  box(g, lampMaterial, 0, def.h - 0.03, 0, long ? def.w * 0.6 : 0.25, 0.05, long ? 0.25 : def.d * 0.6, false);
+  if (!isGlass)
+    box(
+      g,
+      lampMaterial,
+      0,
+      def.h - 0.03,
+      0,
+      long ? def.w * 0.6 : 0.25,
+      0.05,
+      long ? 0.25 : def.d * 0.6,
+      false,
+    );
   if (type === 'dome') {
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(3.05, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), hull);
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(def.w / 2 + 0.05, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+      hull,
+    );
     cap.position.y = def.h + 0.3;
     cap.scale.y = 0.6;
     cap.castShadow = true;
     g.add(cap);
     for (let i = 0; i < 4; i++) {
-      const rib = new THREE.Mesh(new THREE.TorusGeometry(3.07, 0.05, 6, 24, Math.PI), hullDark);
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(def.w / 2 + 0.07, 0.05, 6, 24, Math.PI), hullDark);
       rib.position.y = def.h + 0.3;
       rib.rotation.y = (i * Math.PI) / 4;
       rib.scale.y = 0.6;
@@ -236,44 +371,104 @@ export function buildPiece(type: PieceType): THREE.Group {
     mast.position.y = def.h + 0.3 + 1.8 + 0.3;
     g.add(mast);
   }
-  if (type === 'airlock') box(g, accent, def.w / 2 - 0.1, 1.2, 0, 0.1, 2.2, 1.8, false);
+  if (type === 'airlock') box(g, accent, 0, 0.06, 0, def.w - 0.6, 0.02, def.d - 0.6, false);
   // buried skirt so pieces never float on slopes
   box(g, hullDark, 0, -3.3, 0, def.w - 0.2, 6, def.d - 0.2, false);
   return g;
 }
 
+/** A door: accent frame spanning both wall thicknesses and a leaf that slides sideways into the wall. */
+export function buildDoor(): { group: THREE.Group; leaf: THREE.Mesh } {
+  const g = new THREE.Group();
+  const fw = 0.14;
+  const thick = PIECES.door.d + 0.02;
+  for (const sx of [-1, 1])
+    box(g, accent, sx * (HATCH_W / 2 + fw / 2), HATCH_H / 2, 0, fw, HATCH_H, thick, false);
+  box(g, accent, 0, HATCH_H + fw / 2, 0, HATCH_W + fw * 2, fw, thick, false);
+  box(g, hullDark, 0, 0.03, 0, HATCH_W, 0.06, thick, false); // threshold
+  const leaf = box(g, hull, 0, HATCH_H / 2, 0, HATCH_W - 0.04, HATCH_H - 0.04, 0.12);
+  box(g, lampMaterial, 0, HATCH_H - 0.2, 0.07, 0.5, 0.05, 0.02, false);
+  return { group: g, leaf };
+}
+
 const ghostMat = (color: number) =>
   new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.38, depthWrite: false });
 
+interface PieceView {
+  g: THREE.Group;
+  key: string;
+}
+interface DoorView {
+  g: THREE.Group;
+  leaf: THREE.Mesh;
+  t: number;
+}
+
 export class BuildingRenderer {
   readonly group = new THREE.Group();
-  private byId = new Map<number, THREE.Group>();
-  private templates = new Map<PieceType, THREE.Group>();
+  private byId = new Map<number, PieceView>();
+  private doorById = new Map<number, DoorView>();
+  private templates = new Map<string, THREE.Group>();
   private ghost: THREE.Group | null = null;
   private ghostType: PieceType | null = null;
   private ok = ghostMat(0x59ff9a);
   private bad = ghostMat(0xff5959);
 
-  private template(type: PieceType) {
-    let t = this.templates.get(type);
-    if (!t) this.templates.set(type, (t = buildPiece(type)));
+  private template(type: StructureType, cuts: Cuts, key: string) {
+    const k = `${type}|${key}`;
+    let t = this.templates.get(k);
+    if (!t) this.templates.set(k, (t = buildPiece(type, cuts)));
     return t;
   }
 
-  sync(structures: Structure[]) {
+  sync(structures: Structure[], doors: Door[] = []) {
     const live = new Set(structures.map((s) => s.id));
-    for (const [id, g] of this.byId)
+    for (const [id, v] of this.byId)
       if (!live.has(id)) {
-        this.group.remove(g);
+        this.group.remove(v.g);
         this.byId.delete(id);
       }
+    const ctx = { structures, doors };
     for (const s of structures) {
-      if (this.byId.has(s.id)) continue;
-      const g = this.template(s.type).clone();
+      const key = cutsKey(s, ctx);
+      const cur = this.byId.get(s.id);
+      if (cur && cur.key === key) continue;
+      if (cur) this.group.remove(cur.g);
+      const g = this.template(s.type, cutsFor(s, ctx), key).clone();
       g.position.set(s.x, s.y, s.z);
       g.rotation.y = (s.rot * Math.PI) / 2;
-      this.byId.set(s.id, g);
+      this.byId.set(s.id, { g, key });
       this.group.add(g);
+    }
+    const liveDoors = new Set(doors.map((d) => d.id));
+    for (const [id, v] of this.doorById)
+      if (!liveDoors.has(id)) {
+        this.group.remove(v.g);
+        this.doorById.delete(id);
+      }
+    for (const d of doors) {
+      let v = this.doorById.get(d.id);
+      if (!v) {
+        const m = buildDoor();
+        m.group.position.set(d.x, d.y, d.z);
+        m.group.rotation.y = d.rot === 1 ? Math.PI / 2 : 0;
+        v = { g: m.group, leaf: m.leaf, t: d.open ? 1 : 0 };
+        this.doorById.set(d.id, v);
+        this.group.add(m.group);
+      }
+      v.leaf.userData.open = d.open;
+    }
+  }
+
+  /** Slide door leaves toward their open/closed state. */
+  animate(dt: number) {
+    for (const v of this.doorById.values()) {
+      const target = v.leaf.userData.open ? 1 : 0;
+      v.t += Math.sign(target - v.t) * Math.min(Math.abs(target - v.t), dt * 2.2);
+      const e = v.t * v.t * (3 - 2 * v.t);
+      // the leaf retracts toward one jamb (shrinks instead of sliding out past the wall)
+      v.leaf.scale.x = Math.max(0.001, 1 - e);
+      v.leaf.position.x = (-e * (HATCH_W - 0.04)) / 2;
     }
   }
 
@@ -285,7 +480,20 @@ export class BuildingRenderer {
     if (!this.ghost || this.ghostType !== p.type) {
       if (this.ghost) this.group.remove(this.ghost);
       const g = new THREE.Group();
-      for (const b of pieceBoxes(p.type)) {
+      const boxes =
+        p.type === 'door'
+          ? [
+              {
+                cx: 0,
+                cy: HATCH_H / 2,
+                cz: 0,
+                hx: HATCH_W / 2 + 0.1,
+                hy: HATCH_H / 2 + 0.1,
+                hz: PIECES.door.d / 2,
+              },
+            ]
+          : pieceBoxes(p.type);
+      for (const b of boxes) {
         const m = new THREE.Mesh(boxGeo, this.ok);
         m.position.set(b.cx, b.cy, b.cz);
         m.scale.set(b.hx * 2, b.hy * 2, b.hz * 2);
@@ -297,7 +505,7 @@ export class BuildingRenderer {
     }
     this.ghost.visible = true;
     this.ghost.position.set(p.x, p.y, p.z);
-    this.ghost.rotation.y = (p.rot * Math.PI) / 2;
+    this.ghost.rotation.y = p.type === 'door' ? (p.rot === 1 ? Math.PI / 2 : 0) : (p.rot * Math.PI) / 2;
     const mat = p.valid ? this.ok : this.bad;
     this.ghost.children.forEach((c) => ((c as THREE.Mesh).material = mat));
   }

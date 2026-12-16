@@ -27,7 +27,7 @@ import { createEnvironment } from './render/environment';
 import { createPost } from './render/post';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from './render/quality';
 import { Benchmark, Profiler } from './render/perf';
-import { TerrainRenderer } from './render/terrain';
+import { TerrainRenderer, waterLevel } from './render/terrain';
 import { createWater } from './render/water';
 import {
   PIECES,
@@ -36,6 +36,7 @@ import {
   findPlacement,
   footprint,
   nearStructure,
+  doorAtRay,
   structureAt,
   padOf,
   terrainHeight,
@@ -45,12 +46,21 @@ import {
 import { heightAt, landmarkFloor } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
 import { LANDMARKS, SPAWN } from './sim/landmark-data';
+import { createBuildMenu } from './ui/buildmenu';
+import { audio } from './audio/engine';
+import { GameAudio, type Surface } from './audio/game-audio';
+import { stepVitals, respawnPlayer } from './sim/survival';
+import { createHud } from './ui/hud';
+import { createBackpack } from './ui/backpack';
+import { isMenuOpen, isPaused } from './ui/state';
+import './ui/ui.css';
 import { FixedStepper, SIM_DT, addStarterBase, applyCommand, createWorld, stepWorld } from './sim/world';
 
 const params = new URLSearchParams(location.search);
 const world = createWorld(Number(params.get('seed') ?? 1337));
 applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
 world.growRate = Number(params.get('grow') ?? 1);
+if (params.get('free') === '1') world.free = true; // debug: building costs nothing
 if (params.has('time')) applyCommand(world, { type: 'setTime', hour: Number(params.get('time')) });
 const waterWarp = Number(params.get('waterwarp') ?? 1); // debug: speed up the water rise
 const freezeTime = params.get('freeze') === '1';
@@ -187,6 +197,7 @@ if (params.has('base')) {
   const baseAt = params.get('base')!.split(',').map(Number);
   addStarterBase(world, baseAt[0], baseAt[1]);
 }
+terrain.onProps = (key, solids) => physics.setProps(key, solids);
 
 // Debug: ?machines=type,x,z,rot;... places machines (type is a key of MACHINE_DATA, e.g. grass_2 or grow_cell)
 (params.get('machines') ?? '')
@@ -258,7 +269,7 @@ function syncMachines() {
 
 function syncStructures() {
   syncMachines();
-  const key = `${world.nextId}:${world.structures.length}`;
+  const key = `${world.nextId}:${world.structures.length}:${world.doors.map((d) => (d.open ? 'o' : 'c') + d.id).join('')}`;
   if (key === builtKey) return;
   builtKey = key;
   // rebuild props where pieces were added or removed
@@ -273,8 +284,8 @@ function syncStructures() {
     terrain.reshapeRect(...r);
     physics.reshapeRect(...r);
   }
-  buildings.sync(world.structures);
-  physics.syncStructures(world.structures);
+  buildings.sync(world.structures, world.doors);
+  physics.syncStructures(world.structures, world.doors);
 }
 syncStructures();
 
@@ -287,13 +298,17 @@ const player = new PlayerBody(physics, spawnX, landmarkFloor('vault', world.seed
 let yaw = SPAWN.yawRad;
 let pitch = 0;
 const keys = new Set<string>();
-const input = (): PlayerInput => ({
-  moveX: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
-  moveZ: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
-  jump: keys.has('Space'),
-  sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-  yaw,
-});
+const noInput = (): PlayerInput => ({ moveX: 0, moveZ: 0, jump: false, sprint: false, yaw: 0 });
+const input = (): PlayerInput =>
+  isMenuOpen()
+    ? { moveX: 0, moveZ: 0, jump: false, sprint: false, yaw }
+    : {
+        moveX: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
+        moveZ: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
+        jump: keys.has('Space'),
+        sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+        yaw,
+      };
 
 // ---- build mode -------------------------------------------------------------------------------
 type BuildTab = 'structures' | 'machines';
@@ -331,14 +346,14 @@ function renderHotbar() {
             `<div class="slot${start + i === famIdx ? ' on' : ''}"><b>${start + i + 1}</b>${x.label}</div>`,
         )
         .join('') +
-      `<div class="hint">${f.label}${f.types.length > 1 ? ` · level ${Math.min(levelIdx, f.types.length - 1) + 1}/${f.types.length} (- / = to change)` : ''} · [ ] or wheel: choose · Click place · Right-click remove · R rotate · Tab: buildings</div>`;
+      `<div class="hint">${f.label}${f.types.length > 1 ? ` · level ${Math.min(levelIdx, f.types.length - 1) + 1}/${f.types.length} (- / = to change)` : ''} · [ ] or wheel: choose · Click place · Right-click remove · R rotate · Q: build menu</div>`;
     return;
   }
   hotbar.innerHTML =
     PIECE_ORDER.map(
       (t, i) => `<div class="slot${t === selected ? ' on' : ''}"><b>${i + 1}</b>${PIECES[t].label}</div>`,
     ).join('') +
-    `<div class="hint">Click place · Right-click remove · R rotate/cycle port · Tab: machines · B exit</div>`;
+    `<div class="hint">Click place · Right-click remove · R rotate/cycle side · Door: add to an outside wall · E open/close · Q: build menu · B exit</div>`;
 }
 renderHotbar();
 function pickFamily(delta: number) {
@@ -348,6 +363,36 @@ function pickFamily(delta: number) {
   renderHotbar();
 }
 
+const buildMenu = createBuildMenu({
+  world,
+  unlockAll: params.get('unlock') === 'all',
+  relock: () => {
+    if (!isMenuOpen()) void canvas.requestPointerLock?.();
+  },
+  onSelect: (r) => {
+    buildMode = true;
+    if (r.kind === 'piece') {
+      buildTab = 'structures';
+      selected = r.type as PieceType;
+      variant = 0;
+    } else {
+      buildTab = 'machines';
+      famIdx = Math.max(
+        0,
+        MACHINE_FAMILIES.findIndex((f) => f.types.includes(r.type)),
+      );
+      levelIdx = Math.max(0, MACHINE_FAMILIES[famIdx].types.indexOf(r.type));
+    }
+    renderHotbar();
+  },
+});
+addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  if (e.code === 'KeyQ') {
+    if (buildMenu.isOpen() || !isMenuOpen()) buildMenu.toggle();
+  } else if (e.code === 'Escape' && buildMenu.isOpen()) buildMenu.close();
+});
+
 // HUD: harvested food, and a prompt for the machine under the crosshair
 const machineHud = document.createElement('div');
 machineHud.id = 'machine-hud';
@@ -356,15 +401,51 @@ const machinePrompt = document.createElement('div');
 machinePrompt.id = 'machine-prompt';
 document.getElementById('hud')!.appendChild(machinePrompt);
 
+// ---- survival HUD and backpack ----------------------------------------------------------------
+const hud = createHud(document.getElementById('hud')!);
+const foodIds = ['berry', 'potato', 'gourd'] as const;
+const backpack = createBackpack(document.body, {
+  items: () => {
+    const all: Record<string, number> = { ...world.items };
+    for (const f of foodIds) if (world.inventory[f] > 0) all[f] = (all[f] ?? 0) + world.inventory[f];
+    return all;
+  },
+  player: () => world.player,
+  equip: (id) => void applyCommand(world, { type: 'equipGear', id }),
+  unequip: (slot) => void applyCommand(world, { type: 'unequipGear', slot }),
+  use: (id) => void applyCommand(world, { type: 'useItem', id }),
+  onOpen: () => {
+    keys.clear();
+    document.exitPointerLock();
+  },
+  onClose: () => canvas.requestPointerLock(),
+});
+function vitalsToast(text: string) {
+  const t = document.createElement('div');
+  t.style.cssText =
+    'position:fixed;top:22%;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:6px;background:rgba(40,12,10,.8);color:#ffd9d4;font:600 16px system-ui;z-index:20;pointer-events:none;transition:opacity 1s';
+  t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => (t.style.opacity = '0'), 3500);
+  setTimeout(() => t.remove(), 4600);
+}
+
 addEventListener('keydown', (e) => {
+  if (e.code === 'Tab') {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (backpack.isOpen) backpack.close();
+    else if (!isMenuOpen() && !isPaused() && document.pointerLockElement === canvas) backpack.open();
+    return;
+  }
+  if (e.code === 'Escape' && backpack.isOpen) {
+    backpack.close();
+    return;
+  }
+  if (isMenuOpen()) return;
   keys.add(e.code);
   if (e.code === 'KeyB') {
     buildMode = !buildMode;
-    renderHotbar();
-  }
-  if (buildMode && e.code === 'Tab') {
-    e.preventDefault();
-    buildTab = buildTab === 'structures' ? 'machines' : 'structures';
     renderHotbar();
   }
   const n = Number(e.code.replace('Digit', ''));
@@ -400,16 +481,25 @@ addEventListener('keydown', (e) => {
   // machine interaction works in or out of build mode
   if (document.pointerLockElement === canvas && !e.repeat) {
     const m = currentAim().machine;
+    const door = doorAtRay(world.doors, aimOrigin, aimDir);
+    if (e.code === 'KeyE' && door && !m) {
+      applyCommand(world, { type: 'toggleDoor', id: door.id });
+      audio.play('hatch', { pos: [door.x, door.y + 1.2, door.z], volume: 0.7 });
+      syncStructures();
+    }
     if (e.code === 'KeyC') {
       cropPick = CROP_KINDS[(CROP_KINDS.indexOf(cropPick) + 1) % CROP_KINDS.length];
     } else if (m) {
       if (e.code === 'KeyF') {
         if (m.type === 'grow_cell') {
+          audio.play(m.crop ? 'pickup-small' : 'seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
           if (!m.crop) applyCommand(world, { type: 'plantCrop', id: m.id, crop: cropPick });
           else applyCommand(world, { type: 'harvest', id: m.id });
         }
-      } else if (e.code === 'KeyT') applyCommand(world, { type: 'toggleMachine', id: m.id });
-      else if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
+      } else if (e.code === 'KeyT') {
+        audio.play('hatch', { pos: [m.x, m.y + 0.5, m.z], volume: 0.6 });
+        applyCommand(world, { type: 'toggleMachine', id: m.id });
+      } else if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
       else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
       syncStructures();
     }
@@ -426,21 +516,25 @@ addEventListener('mousedown', (e) => {
   if (!buildMode || document.pointerLockElement !== canvas) return;
   const ray = currentAim();
   if (buildTab === 'machines') {
-    if (e.button === 0 && machinePlacement)
-      applyCommand(world, {
+    if (e.button === 0 && machinePlacement) {
+      const ok = applyCommand(world, {
         type: 'placeMachine',
         machine: machinePlacement.type,
         aimX: ray.aimX,
         aimZ: ray.aimZ,
         rot: machineRot,
       });
-    else if (e.button === 2 && ray.machine)
+      if (ok) audio.play('place-item', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
+      else if (machinePlacement.valid) buildMenu.say('Not enough resources');
+    } else if (e.button === 2 && ray.machine) {
+      audio.play('build-remove', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
       applyCommand(world, { type: 'removeMachine', id: ray.machine.id });
+    }
     syncStructures();
     return;
   }
   if (e.button === 0 && placement) {
-    applyCommand(world, {
+    const ok = applyCommand(world, {
       type: 'place',
       piece: selected,
       aimX: ray.aimX,
@@ -448,14 +542,26 @@ addEventListener('mousedown', (e) => {
       variant,
       rot: freeRot,
     });
+    if (ok)
+      audio.play(placement.snapped ? 'build-snap' : 'place-item', {
+        pos: [ray.aimX, camera.position.y - 1, ray.aimZ],
+      });
+    else if (placement.valid) buildMenu.say('Not enough resources');
+    syncStructures();
+  } else if (e.button === 2 && doorAtRay(world.doors, aimOrigin, aimDir)) {
+    const door = doorAtRay(world.doors, aimOrigin, aimDir)!;
+    audio.play('build-remove', { pos: [door.x, door.y + 1, door.z] });
+    applyCommand(world, { type: 'removeDoor', id: door.id });
     syncStructures();
   } else if (e.button === 2 && ray.hit?.structure) {
+    audio.play('build-remove', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
     applyCommand(world, { type: 'remove', id: ray.hit.structure.id });
     syncStructures();
   }
 });
 
 const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const fwdTmp = new THREE.Vector3();
 const fwd = new THREE.Vector3();
 const aimOrigin: [number, number, number] = [0, 0, 0];
 const aimDir: [number, number, number] = [0, 0, 0];
@@ -575,6 +681,13 @@ function syncLandmarks(dt: number, t: number) {
   }
 }
 
+const gameAudio = new GameAudio();
+const surfaceAt = (x: number, z: number): Surface => {
+  if (nearStructure(world.structures, x, z, 0.2)) return 'metal';
+  const h = heightAt(x, z, world.seed);
+  if (h < waterLevel.value + 0.15) return 'water';
+  return shown > 0.3 ? 'grass' : 'dust';
+};
 const stepper = new FixedStepper(SIM_DT);
 let shown = world.terraform;
 let last = performance.now();
@@ -611,7 +724,6 @@ addEventListener('keydown', (e) => {
     benchEl.style.display = 'none';
     bench.start(performance.now());
   }
-  if (e.code === 'KeyQ' && !buildMode) applyQuality(QUALITY_ORDER[(QUALITY_ORDER.indexOf(quality) + 1) % 3]);
 });
 if (params.get('bench') === '1') setTimeout(() => bench.start(performance.now()), 2500);
 let statsAcc = 0;
@@ -633,12 +745,26 @@ function frame(now: number) {
 
   const alpha = stepper.advance(dt, (step) => {
     stepWorld(world, !freezeTime);
-    player.step(step, input());
+    if (isPaused()) return;
+    player.step(step, isMenuOpen() ? noInput() : input());
+    const px = player.pos.x;
+    const pz = player.pos.z;
+    stepVitals(world.player, step, {
+      indoors: !!structureAt(world.structures, px, player.pos.y, pz),
+      terraform: world.terraform,
+    });
+    if (world.player.dead) {
+      respawnPlayer(world.player);
+      player.teleport(0, heightAt(0, spawnZ, world.seed) + 1.5, spawnZ);
+      vitalsToast('You blacked out and woke up back at the start');
+    }
   });
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
+  hud.update(world.player.vitals);
   syncStructures();
   syncLandmarks(dt, now / 1000);
+  buildings.animate(dt);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
   crops.update(world.machines, machines.all, camera, now / 1000);
   {
@@ -655,6 +781,20 @@ function frame(now: number) {
   euler.set(pitch, yaw, 0);
   camera.quaternion.setFromEuler(euler);
 
+  fwdTmp.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  gameAudio.update({
+    dt,
+    x: player.pos.x,
+    y: eye[1],
+    z: player.pos.z,
+    grounded: player.grounded,
+    sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+    fwd: fwdTmp,
+    terraform: shown,
+    hour: world.time,
+    surface: surfaceAt(player.pos.x, player.pos.z),
+    indoors: structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+  });
   env.apply(shown, world.time, camera.position);
   water.update(shown, camera, dt * waterWarp);
   water.material.uniforms.uTime.value = now / 1000;
@@ -707,7 +847,8 @@ function frame(now: number) {
   {
     const f = world.inventory;
     const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}`;
-    const prompt = machineText(aim?.machine ?? null);
+    const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
+    const prompt = aimDoor ? `E: ${aimDoor.open ? 'close' : 'open'} door` : machineText(aim?.machine ?? null);
     const k = text + '|' + prompt;
     if (k !== hudKey) {
       hudKey = k;
@@ -744,20 +885,25 @@ function frame(now: number) {
     profiler.render(
       `${QUALITY[quality].label} quality · ${terrain.loadedChunks} chunks · ${world.structures.length} pieces` +
         (benchStatus ? `\n${benchStatus}` : '') +
-        (profiler.mode === 1 ? '\nF3 details · F4 benchmark · Q quality' : ''),
+        (profiler.mode === 1 ? '\nF3 details · F4 benchmark · Q build' : ''),
     );
   }
 }
 requestAnimationFrame(frame);
 
 (window as unknown as { __game: unknown }).__game = {
+  audio,
+  gameAudio,
   world,
   landmarks,
   physics,
+  applyCommand,
+  syncStructures,
   player,
   camera,
   renderer,
   structureAt,
+  physics,
   post,
   env,
   terrain,

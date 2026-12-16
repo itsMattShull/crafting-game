@@ -1,12 +1,15 @@
 /**
- * Modular building: pieces are box shells with doorway "ports" on their sides. A new piece snaps so one
- * of its ports meets an open port of an existing piece, which is how small habitats chain into bigger bases.
+ * Modular building. Every piece is a sealed box shell on one shared grid: all heights are `WALL_H`, all
+ * footprints are multiples of `GRID`, and every side has a socket at its centre, so any piece meets any other
+ * flush with no gaps. Walls have no openings; a Door is its own piece that is placed on a wall socket and cuts
+ * a doorway through the wall (or both walls where two pieces touch).
  * Pure data and math; the renderer and physics both derive their geometry from `pieceBoxes`.
  */
 import { heightAt, makeHeightFn, type HeightFn, type Pad } from './terrain';
 
 export type Side = 'E' | 'W' | 'N' | 'S'; // E=+x, W=-x, S=+z, N=-z
-export type PieceType = 'dome' | 'room' | 'corridor' | 'junction' | 'elbow' | 'greenhouse' | 'airlock';
+export type StructureType = 'dome' | 'room' | 'corridor' | 'junction' | 'greenhouse' | 'airlock';
+export type PieceType = StructureType | 'door';
 
 export interface PieceDef {
   label: string;
@@ -14,27 +17,47 @@ export interface PieceDef {
   w: number;
   d: number;
   h: number;
+  /** sides that carry a socket (all four for every structure; doors have none) */
   ports: Side[];
 }
 
-export const HATCH_W = 2.2;
+/** Shared grid: every footprint dimension is a multiple of this. */
+export const GRID = 2;
+/** Every enclosed piece is exactly this tall so roofs and walls line up across types. */
+export const WALL_H = 3.2;
+export const HATCH_W = 2;
 export const HATCH_H = 2.4;
 const WALL_T = 0.3;
+const ALL_SIDES: Side[] = ['E', 'W', 'N', 'S'];
 
 export const PIECES: Record<PieceType, PieceDef> = {
-  dome: { label: 'Habitat dome', w: 6.4, d: 6.4, h: 3.2, ports: ['E', 'W', 'N', 'S'] },
-  room: { label: 'Large module', w: 8, d: 6, h: 3.2, ports: ['E', 'W', 'N', 'S'] },
-  corridor: { label: 'Corridor', w: 4, d: 3, h: 3.0, ports: ['E', 'W'] },
-  junction: { label: 'Junction', w: 3, d: 3, h: 3.0, ports: ['E', 'W', 'N', 'S'] },
-  elbow: { label: 'Corner', w: 3, d: 3, h: 3.0, ports: ['W', 'S'] },
-  greenhouse: { label: 'Greenhouse', w: 8, d: 8, h: 3.8, ports: ['E', 'W', 'N', 'S'] },
-  airlock: { label: 'Airlock', w: 3, d: 3, h: 3.0, ports: ['W'] },
+  dome: { label: 'Habitat dome', w: 6, d: 6, h: WALL_H, ports: ALL_SIDES },
+  room: { label: 'Large module', w: 8, d: 6, h: WALL_H, ports: ALL_SIDES },
+  corridor: { label: 'Corridor', w: 6, d: 4, h: WALL_H, ports: ALL_SIDES },
+  junction: { label: 'Junction', w: 4, d: 4, h: WALL_H, ports: ALL_SIDES },
+  greenhouse: { label: 'Greenhouse', w: 8, d: 8, h: WALL_H, ports: ALL_SIDES },
+  airlock: { label: 'Airlock', w: 4, d: 4, h: WALL_H, ports: ALL_SIDES },
+  // The door is not a room: it is added onto a wall side and cuts a doorway there. w is the opening width,
+  // d the frame depth (spanning the wall of both pieces where they touch).
+  door: { label: 'Door', w: HATCH_W, d: 0.6, h: HATCH_H, ports: [] },
 };
 export const PIECE_ORDER = Object.keys(PIECES) as PieceType[];
+export const isDoorType = (t: PieceType): t is 'door' => t === 'door';
+
+export interface Door {
+  id: number;
+  /** centre of the opening on the wall plane (the outer face of the piece it is added to) */
+  x: number;
+  y: number; // floor height
+  z: number;
+  /** 0: the wall runs along x (normal along z); 1: the wall runs along z (normal along x) */
+  rot: 0 | 1;
+  open: boolean;
+}
 
 export interface Structure {
   id: number;
-  type: PieceType;
+  type: StructureType;
   x: number;
   y: number; // floor height
   z: number;
@@ -88,8 +111,17 @@ export function worldPorts(s: Structure): WorldPort[] {
   });
 }
 
-/** Local-space collision/render boxes for a piece (floor top at y=0). */
-export function pieceBoxes(type: PieceType): Box[] {
+/** An opening in one wall, as an interval (metres) along the wall from its centre in piece-local space. */
+export interface Cut {
+  a0: number;
+  a1: number;
+  /** true: wall removed floor to roof (two pieces joined); false: a door-height doorway with a lintel */
+  full: boolean;
+}
+export type Cuts = Partial<Record<Side, Cut[]>>;
+
+/** Local-space collision/render boxes for a piece (floor top at y=0). Walls are solid except at `cuts`. */
+export function pieceBoxes(type: StructureType, cuts: Cuts = {}): Box[] {
   const def = PIECES[type];
   const { w, d, h } = def;
   const out: Box[] = [
@@ -97,12 +129,13 @@ export function pieceBoxes(type: PieceType): Box[] {
     { kind: 'roof', cx: 0, cy: h + 0.15, cz: 0, hx: w / 2, hy: 0.15, hz: d / 2 },
   ];
   const t = WALL_T / 2;
-  for (const side of ['E', 'W', 'N', 'S'] as Side[]) {
+  for (const side of ALL_SIDES) {
     const [dx, dz] = SIDE_DIR[side];
     const alongX = dx === 0; // N/S walls run along x
     const len = alongX ? w : d;
     const off = alongX ? (dz * d) / 2 - dz * t : (dx * w) / 2 - dx * t;
     const mk = (a0: number, a1: number, y0: number, y1: number, kind: Box['kind']) => {
+      if (a1 - a0 < 0.01) return;
       const c = (a0 + a1) / 2;
       const half = (a1 - a0) / 2;
       const cy = (y0 + y1) / 2;
@@ -113,24 +146,111 @@ export function pieceBoxes(type: PieceType): Box[] {
           : { kind, cx: off, cy, cz: c, hx: t, hy, hz: half },
       );
     };
-    if (def.ports.includes(side)) {
-      mk(-len / 2, -HATCH_W / 2, 0, h, 'wall');
-      mk(HATCH_W / 2, len / 2, 0, h, 'wall');
-      mk(-HATCH_W / 2, HATCH_W / 2, HATCH_H, h, 'lintel');
-    } else {
-      mk(-len / 2, len / 2, 0, h, 'wall');
+    let cursor = -len / 2;
+    for (const c of [...(cuts[side] ?? [])].sort((x, y) => x.a0 - y.a0)) {
+      mk(cursor, c.a0, 0, h, 'wall');
+      if (!c.full) mk(c.a0, c.a1, HATCH_H, h, 'lintel');
+      cursor = Math.max(cursor, c.a1);
     }
+    mk(cursor, len / 2, 0, h, 'wall');
   }
   return out;
 }
 
+export interface BuildCtx {
+  structures: readonly Structure[];
+  doors: readonly Door[];
+}
+
+/** World-space outward normal and face-centre coordinates of a piece's side. */
+function worldSide(s: Structure, side: Side) {
+  const def = PIECES[s.type];
+  const p = localPort(def, side);
+  const [x, z] = rotXZ(p.x, p.z, s.rot);
+  const [nx, nz] = rotXZ(p.dx, p.dz, s.rot);
+  // unit vector along the wall in world space
+  const [ax, az] = rotXZ(p.dx === 0 ? 1 : 0, p.dx === 0 ? 0 : 1, s.rot);
+  return { cx: s.x + x, cz: s.z + z, nx, nz, ax, az, len: p.dx === 0 ? def.w : def.d };
+}
+
+/**
+ * The openings in a piece's walls: full-height wherever another piece touches the wall (the two rooms
+ * become one space), and door-height where a Door sits on the wall.
+ */
+export function cutsFor(s: Structure, ctx: BuildCtx): Cuts {
+  const cuts: Cuts = {};
+  const f = footprint(s);
+  for (const side of ALL_SIDES) {
+    const ws = worldSide(s, side);
+    const list: Cut[] = [];
+    // joined neighbours
+    for (const o of ctx.structures) {
+      if (o === s || o.id === s.id || Math.abs(o.y - s.y) > 1.5) continue;
+      const g = footprint(o);
+      let lo: number;
+      let hi: number;
+      if (ws.nx !== 0) {
+        const edge = ws.nx > 0 ? g.x0 : g.x1;
+        if (Math.abs(edge - (ws.nx > 0 ? f.x1 : f.x0)) > 0.1) continue;
+        lo = Math.max(f.z0, g.z0);
+        hi = Math.min(f.z1, g.z1);
+      } else {
+        const edge = ws.nz > 0 ? g.z0 : g.z1;
+        if (Math.abs(edge - (ws.nz > 0 ? f.z1 : f.z0)) > 0.1) continue;
+        lo = Math.max(f.x0, g.x0);
+        hi = Math.min(f.x1, g.x1);
+      }
+      if (hi - lo < HATCH_W * 0.9) continue; // a sliver of contact stays a wall
+      const c0 = (lo - (ws.nx !== 0 ? ws.cz : ws.cx)) * (ws.nx !== 0 ? ws.az : ws.ax);
+      const c1 = (hi - (ws.nx !== 0 ? ws.cz : ws.cx)) * (ws.nx !== 0 ? ws.az : ws.ax);
+      list.push({ a0: Math.min(c0, c1), a1: Math.max(c0, c1), full: true });
+    }
+    // doors on this wall
+    for (const door of ctx.doors) {
+      const normalX = door.rot === 1;
+      if (normalX !== (ws.nx !== 0)) continue;
+      const n = normalX ? door.x - ws.cx : door.z - ws.cz;
+      if (Math.abs(n) > 0.1) continue;
+      const a = ((normalX ? door.z - ws.cz : door.x - ws.cx) * (normalX ? ws.az : ws.ax)) as number;
+      if (Math.abs(a) > ws.len / 2 - HATCH_W / 2 - 0.05) continue;
+      if (list.some((c) => c.full && a > c.a0 - 0.2 && a < c.a1 + 0.2)) continue;
+      list.push({ a0: a - HATCH_W / 2, a1: a + HATCH_W / 2, full: false });
+    }
+    if (list.length) cuts[side] = list;
+  }
+  return cuts;
+}
+
 /** Collision boxes in world space (axis-aligned since pieces rotate in quarter turns). */
-export function worldBoxes(s: Structure): Box[] {
-  return pieceBoxes(s.type).map((b) => {
+export function worldBoxes(s: Structure, ctx: BuildCtx = { structures: [], doors: [] }): Box[] {
+  return pieceBoxes(s.type, cutsFor(s, ctx)).map((b) => {
     const [x, z] = rotXZ(b.cx, b.cz, s.rot);
     const swap = s.rot & 1;
     return { ...b, cx: s.x + x, cy: s.y + b.cy, cz: s.z + z, hx: swap ? b.hz : b.hx, hz: swap ? b.hx : b.hz };
   });
+}
+
+/** Box filling a closed door's opening (world space). */
+export function doorLeafBox(d: Door): Box {
+  const alongX = d.rot === 0;
+  const half = HATCH_W / 2;
+  return {
+    kind: 'wall',
+    cx: d.x,
+    cy: d.y + HATCH_H / 2,
+    cz: d.z,
+    hx: alongX ? half : 0.1,
+    hy: HATCH_H / 2,
+    hz: alongX ? 0.1 : half,
+  };
+}
+
+/** A key that changes whenever the walls of piece `s` change (neighbours or doors added/removed). */
+export function cutsKey(s: Structure, ctx: BuildCtx): string {
+  const c = cutsFor(s, ctx);
+  return ALL_SIDES.map((k) =>
+    (c[k] ?? []).map((v) => `${k}${v.a0.toFixed(2)}:${v.a1.toFixed(2)}${v.full ? 'f' : 'd'}`).join(','),
+  ).join('|');
 }
 
 export function footprint(s: Structure): { x0: number; x1: number; z0: number; z1: number } {
@@ -163,6 +283,7 @@ export const MAX_STRUCTURES = 300;
 interface BuildState {
   seed: number;
   structures: Structure[];
+  doors: Door[];
 }
 
 /** Floor top sits this far above the levelled ground under it; the slab is buried so there is no lip. */
@@ -206,7 +327,7 @@ export function padsOf(structures: readonly Structure[], seed: number): Pad[] {
 
 let fieldCache: { seed: number; key: string; fn: HeightFn } | null = null;
 /** Terrain height including levelled pads under every structure. Cached until the structure set changes. */
-export function terrainHeight(state: BuildState): HeightFn {
+export function terrainHeight(state: Pick<BuildState, 'seed' | 'structures'>): HeightFn {
   let sum = 0;
   for (const s of state.structures) sum += s.id;
   const key = `${state.structures.length}:${sum}`;
@@ -217,7 +338,7 @@ export function terrainHeight(state: BuildState): HeightFn {
 }
 
 /** Largest cut or fill (metres) the candidate would need, measured against the current ground. */
-function cutFill(state: BuildState, cand: Structure): number {
+function cutFill(state: Pick<BuildState, 'seed' | 'structures'>, cand: Structure): number {
   const f = footprint(cand);
   const hf = terrainHeight(state);
   const level = cand.y - FLOOR_LIFT;
@@ -243,15 +364,54 @@ function openPorts(all: Structure[]): WorldPort[] {
 
 function validate(state: BuildState, p: Omit<Placement, 'valid'>): boolean {
   if (state.structures.length >= MAX_STRUCTURES) return false;
-  const cand: Structure = { id: -1, type: p.type, x: p.x, y: p.y, z: p.z, rot: p.rot };
+  const cand: Structure = { id: -1, type: p.type as StructureType, x: p.x, y: p.y, z: p.z, rot: p.rot };
   if (cutFill(state, cand) > MAX_CUT_FILL) return false;
   return !state.structures.some((s) => overlaps(cand, s));
 }
 
 /**
+ * Wall sockets where a door may be added: the centre of every exterior wall that has no door yet.
+ * Walls already joined to another piece are open, so they take no door.
+ */
+export function doorSockets(
+  state: Pick<BuildState, 'structures' | 'doors'>,
+): { x: number; y: number; z: number; rot: 0 | 1 }[] {
+  const out: { x: number; y: number; z: number; rot: 0 | 1 }[] = [];
+  const ctx = { structures: state.structures, doors: [] as Door[] };
+  for (const s of state.structures) {
+    const cuts = cutsFor(s, ctx);
+    for (const side of ALL_SIDES) {
+      const ws = worldSide(s, side);
+      // skip if the centre of the wall is inside a joined opening
+      const joined = (cuts[side] ?? []).some((c) => c.full && c.a0 - 0.2 < 0 && c.a1 + 0.2 > 0);
+      if (joined) continue;
+      const rot = (ws.nx !== 0 ? 1 : 0) as 0 | 1;
+      if (state.doors.some((d) => d.rot === rot && Math.hypot(d.x - ws.cx, d.z - ws.cz) < 0.8)) continue;
+      out.push({ x: ws.cx, y: s.y, z: ws.cz, rot });
+    }
+  }
+  return out;
+}
+
+function findDoorPlacement(state: BuildState, ax: number, az: number): Placement {
+  let best: { x: number; y: number; z: number; rot: 0 | 1 } | null = null;
+  let bestD = 3.5;
+  for (const k of doorSockets(state)) {
+    const d = Math.hypot(k.x - ax, k.z - az);
+    if (d < bestD) {
+      bestD = d;
+      best = k;
+    }
+  }
+  if (!best) return { type: 'door', x: ax, y: 0, z: az, rot: 0, snapped: false, valid: false };
+  return { type: 'door', x: best.x, y: best.y, z: best.z, rot: best.rot, snapped: true, valid: true };
+}
+
+/**
  * Where would `type` go if the player aims at (ax, az)?
- * Snaps to the nearest open port within `snapRange`; `variant` picks which of the new piece's ports joins.
- * Otherwise places free-standing on the terrain with rotation `freeRot`.
+ * Rooms snap to the nearest open wall socket within `snapRange`; `variant` picks which side of the new piece
+ * joins. A door snaps onto the centre of the nearest exterior wall. Otherwise a room is placed free-standing
+ * with rotation `freeRot`.
  */
 export function findPlacement(
   state: BuildState,
@@ -262,6 +422,7 @@ export function findPlacement(
   freeRot: number,
   snapRange = 7,
 ): Placement {
+  if (isDoorType(type)) return findDoorPlacement(state, ax, az);
   const def = PIECES[type];
   let best: WorldPort | null = null;
   let bestD = snapRange;
@@ -273,8 +434,8 @@ export function findPlacement(
     }
   }
   if (best) {
-    const parent = state.structures.find(
-      (s) => worldPorts(s).includes(best!) || worldPorts(s).some((q) => q.x === best!.x && q.z === best!.z),
+    const parent = state.structures.find((s) =>
+      worldPorts(s).some((q) => q.x === best!.x && q.z === best!.z && q.dx === best!.dx && q.dz === best!.dz),
     );
     const side = def.ports[((variant % def.ports.length) + def.ports.length) % def.ports.length];
     const lp = localPort(def, side);
@@ -310,6 +471,39 @@ export function findPlacement(
     }
   const base = { type, x: ax, y: sum / n + FLOOR_LIFT, z: az, rot, snapped: false };
   return { ...base, valid: validate(state, base) };
+}
+
+/** Closest door to a ray (within `reach` metres along it), for opening, closing and removal. */
+export function doorAtRay(
+  doors: readonly Door[],
+  origin: [number, number, number],
+  dir: [number, number, number],
+  reach = 4,
+): Door | null {
+  let best: Door | null = null;
+  let bestT = Infinity;
+  for (const d of doors) {
+    const cx = d.x;
+    const cy = d.y + HATCH_H / 2;
+    const cz = d.z;
+    const t = (cx - origin[0]) * dir[0] + (cy - origin[1]) * dir[1] + (cz - origin[2]) * dir[2];
+    if (t < 0.2 || t > reach) continue;
+    const px = origin[0] + dir[0] * t - cx;
+    const py = origin[1] + dir[1] * t - cy;
+    const pz = origin[2] + dir[2] * t - cz;
+    const along = d.rot === 0 ? px : pz;
+    const across = d.rot === 0 ? pz : px;
+    if (
+      Math.abs(along) < HATCH_W / 2 + 0.15 &&
+      Math.abs(py) < HATCH_H / 2 + 0.15 &&
+      Math.abs(across) < 0.8 &&
+      t < bestT
+    ) {
+      bestT = t;
+      best = d;
+    }
+  }
+  return best;
 }
 
 /** Nearest structure whose footprint contains the point (for removal). */

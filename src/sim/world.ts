@@ -2,7 +2,7 @@
  * Authoritative game state. Plain, JSON-serializable data only; no renderer, DOM or physics types.
  * All mutations go through commands so a server can later validate and replicate them.
  */
-import { findPlacement, type PieceType, type Structure } from './build';
+import { cutsFor, findPlacement, isDoorType, type Door, type PieceType, type Structure } from './build';
 import {
   CROP_KINDS,
   cropStage,
@@ -14,6 +14,10 @@ import {
   type Machine,
   type MachineType,
 } from './machines';
+import { starterItems, type Items } from './items';
+import { applyConsumable, createPlayerState, isConsumable, type PlayerState } from './survival';
+import { GEAR } from '../data/gear';
+import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
 export const SIM_DT = 1 / 60;
 
@@ -24,7 +28,15 @@ export interface WorldState {
   /** 0 = ruined and harsh, 1 = fully restored. Placeholder for the real 4-meter Vitality Index. */
   terraform: number;
   structures: Structure[];
+  /** Doors added onto wall sides; rooms that touch are joined without one. */
+  doors: Door[];
   machines: Machine[];
+  /** Carried resources by item id (see items.ts). Building spends these. */
+  items: Items;
+  /** Survival meters and equipped gear. */
+  player: PlayerState;
+  /** Debug/creative: building costs nothing and nothing is refunded. */
+  free?: boolean;
   /** Harvested food by crop. */
   inventory: Record<CropKind, number>;
   /** Multiplier on crop growth time (debug: ?grow=10). */
@@ -42,6 +54,8 @@ export type Command =
   /** Placement is re-derived and validated from the aim point, so a server can run the same command. */
   | { type: 'place'; piece: PieceType; aimX: number; aimZ: number; variant: number; rot: number }
   | { type: 'remove'; id: number }
+  | { type: 'removeDoor'; id: number }
+  | { type: 'toggleDoor'; id: number }
   | { type: 'placeMachine'; machine: MachineType; aimX: number; aimZ: number; rot: number }
   | { type: 'removeMachine'; id: number }
   /** Swap a Grass Spreader / Flower Bloomer / Storage for its next (+1) or previous (-1) level. */
@@ -49,7 +63,10 @@ export type Command =
   | { type: 'toggleMachine'; id: number }
   | { type: 'plantCrop'; id: number; crop: CropKind }
   | { type: 'harvest'; id: number }
-  | { type: 'setTime'; hour: number };
+  | { type: 'setTime'; hour: number }
+  | { type: 'equipGear'; id: string }
+  | { type: 'unequipGear'; slot: number }
+  | { type: 'useItem'; id: string };
 
 export function createWorld(seed = 1337): WorldState {
   return {
@@ -58,7 +75,10 @@ export function createWorld(seed = 1337): WorldState {
     tick: 0,
     terraform: 0,
     structures: [],
+    doors: [],
     machines: [],
+    items: { ...starterItems(), water_flask: 3, oxygen_canister: 1, filter_mk1: 1 },
+    player: createPlayerState(),
     inventory: { berry: 0, potato: 0, gourd: 0 },
     growRate: 1,
     nextId: 1,
@@ -75,7 +95,53 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'place': {
       const p = findPlacement(state, cmd.piece, cmd.aimX, cmd.aimZ, cmd.variant, cmd.rot);
       if (!p.valid) return false;
+      if (!state.free) {
+        const cost = pieceCost(p.type);
+        if (!canAfford(state.items, cost)) return false;
+        spend(state.items, cost);
+      }
+      if (isDoorType(p.type)) {
+        state.doors.push({
+          id: state.nextId++,
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          rot: p.rot === 1 ? 1 : 0,
+          open: false,
+        });
+        return true;
+      }
       state.structures.push({ id: state.nextId++, type: p.type, x: p.x, y: p.y, z: p.z, rot: p.rot });
+      pruneDoors(state);
+      return true;
+    }
+    case 'equipGear': {
+      if (!GEAR[cmd.id]) return false;
+      const gear = state.player.gear;
+      const from = state.items[cmd.id] ?? 0;
+      const slot = gear.indexOf(null);
+      if (from < 1) return false;
+      if (slot < 0) return false;
+      // one of each kind: replace an equipped item of the same id is pointless, so refuse duplicates of non-stacking gear
+      if (gear.includes(cmd.id)) return false;
+      state.items[cmd.id] = from - 1;
+      if (state.items[cmd.id] <= 0) delete state.items[cmd.id];
+      gear[slot] = cmd.id;
+      return true;
+    }
+    case 'unequipGear': {
+      const id = state.player.gear[cmd.slot];
+      if (!id) return false;
+      state.player.gear[cmd.slot] = null;
+      state.items[id] = (state.items[id] ?? 0) + 1;
+      return true;
+    }
+    case 'useItem': {
+      const have = state.items[cmd.id] ?? (state.inventory as Record<string, number>)[cmd.id] ?? 0;
+      if (have < 1 || !isConsumable(cmd.id)) return false;
+      applyConsumable(state.player, cmd.id);
+      if (cmd.id in state.inventory) (state.inventory as Record<string, number>)[cmd.id]--;
+      else if (--state.items[cmd.id] <= 0) delete state.items[cmd.id];
       return true;
     }
     case 'setTime':
@@ -84,6 +150,11 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'placeMachine': {
       const p = findMachinePlacement(state, cmd.machine, cmd.aimX, cmd.aimZ, cmd.rot);
       if (!p.valid) return false;
+      if (!state.free) {
+        const cost = machineCost(p.type);
+        if (!canAfford(state.items, cost)) return false;
+        spend(state.items, cost);
+      }
       state.machines.push({
         id: state.nextId++,
         type: p.type,
@@ -98,6 +169,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'removeMachine': {
       const i = state.machines.findIndex((m) => m.id === cmd.id);
       if (i < 0) return false;
+      if (!state.free) refund(state.items, machineCost(state.machines[i].type));
       state.machines.splice(i, 1);
       return true;
     }
@@ -106,6 +178,16 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       if (!m) return false;
       const next = levelOf(m.type, cmd.delta);
       if (next === m.type) return false;
+      if (!state.free) {
+        // pay the new level, get the old one back
+        refund(state.items, machineCost(m.type));
+        const cost = machineCost(next);
+        if (!canAfford(state.items, cost)) {
+          spend(state.items, machineCost(m.type));
+          return false;
+        }
+        spend(state.items, cost);
+      }
       m.type = next;
       return true;
     }
@@ -131,24 +213,62 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'remove': {
       const i = state.structures.findIndex((s) => s.id === cmd.id);
       if (i < 0) return false;
+      if (!state.free) refund(state.items, pieceCost(state.structures[i].type));
       state.structures.splice(i, 1);
+      pruneDoors(state);
+      return true;
+    }
+    case 'removeDoor': {
+      const i = state.doors.findIndex((d) => d.id === cmd.id);
+      if (i < 0) return false;
+      if (!state.free) refund(state.items, pieceCost('door'));
+      state.doors.splice(i, 1);
+      return true;
+    }
+    case 'toggleDoor': {
+      const d = state.doors.find((x) => x.id === cmd.id);
+      if (!d) return false;
+      d.open = !d.open;
       return true;
     }
   }
 }
 
-/** A pre-joined starter habitat, built with the same placement rules the player uses. */
+/** Drop doors that no longer sit on an exterior wall (the wall was removed, or a room joined against it). */
+function pruneDoors(state: WorldState): void {
+  state.doors = state.doors.filter((d) =>
+    state.structures.some((s) => {
+      const cuts = cutsFor(s, { structures: state.structures, doors: [d] });
+      return Object.values(cuts).some((l) => l?.some((c) => !c.full));
+    }),
+  );
+}
+
+/** A pre-joined starter habitat: rooms snapped flush (their shared walls open), plus doors on the outside. */
 export function addStarterBase(state: WorldState, cx: number, cz: number): void {
+  const wasFree = state.free;
+  state.free = true; // the vault is already built
+  try {
+    buildStarterBase(state, cx, cz);
+  } finally {
+    state.free = wasFree;
+  }
+}
+function buildStarterBase(state: WorldState, cx: number, cz: number): void {
   applyCommand(state, { type: 'place', piece: 'dome', aimX: cx, aimZ: cz, variant: 0, rot: 0 });
   const hub = state.structures[state.structures.length - 1];
   if (!hub) return; // site too steep to build on
   const at = (piece: PieceType, x: number, z: number, variant: number) =>
     applyCommand(state, { type: 'place', piece, aimX: x, aimZ: z, variant, rot: 0 });
-  at('corridor', hub.x - 3.2, hub.z, 0);
+  at('corridor', hub.x - 3.5, hub.z, 0);
   const cor = state.structures[state.structures.length - 1];
-  at('room', cor.x - 2, cor.z, 0);
-  at('airlock', hub.x + 3.2, hub.z, 0);
-  at('greenhouse', hub.x, hub.z - 3.2, 3);
+  at('room', cor.x - 3.5, cor.z, 0);
+  at('airlock', hub.x + 3.5, hub.z, 0);
+  at('greenhouse', hub.x, hub.z - 3.5, 3);
+  // the airlock gets an exterior door on its far side
+  const lock = state.structures.find((s) => s.type === 'airlock');
+  if (lock)
+    applyCommand(state, { type: 'place', piece: 'door', aimX: lock.x + 2, aimZ: lock.z, variant: 0, rot: 0 });
 }
 
 export function stepWorld(state: WorldState, advanceTime = true): void {
