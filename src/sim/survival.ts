@@ -27,7 +27,7 @@ export interface SurvivalContext {
   terraform: number;
 }
 
-export const AIR_DRAIN = 100 / 300; // per second outside, no gear: 5 minutes
+export const AIR_DRAIN = 100 / 75; // per second outside, no gear: 75 seconds of air (opening-hour design)
 export const AIR_REFILL = 12;
 export const WATER_DRAIN = 100 / 900; // 15 minutes empty-to-dry
 export const HAZARD_BUILD = 100 / 240; // at full ruin, no filter: 4 minutes to the limit
@@ -37,7 +37,8 @@ export const HEALTH_REGEN = 1.5;
 export function createPlayerState(): PlayerState {
   return {
     vitals: { air: 100, health: 100, water: 100, hazard: 0 },
-    gear: Array.from({ length: GEAR_SLOTS }, (_, i) => (i === 0 ? 'breather' : null)),
+    // nothing equipped: the Breather is the first thing the player crafts to stay out longer
+    gear: Array.from({ length: GEAR_SLOTS }, () => null),
     dead: false,
   };
 }

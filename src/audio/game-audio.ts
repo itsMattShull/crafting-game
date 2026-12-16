@@ -1,4 +1,5 @@
 import { audio } from './engine';
+import { STEP_TAKES } from './footsteps';
 
 export type Surface = 'dust' | 'grass' | 'rock' | 'metal' | 'water';
 
@@ -32,6 +33,10 @@ export class GameAudio {
   private px = NaN;
   private pz = NaN;
   private stride = 0;
+  private lastTake = -1;
+  private warmed = new Set<string>();
+  /** seconds on the ground since the last landing: no steps in the air or on the frame of a hop */
+  private groundT = 0;
   private air = 0;
   private wasGrounded = true;
   private alt = 0;
@@ -54,7 +59,8 @@ export class GameAudio {
     if (!Number.isNaN(this.px)) {
       const d = Math.hypot(f.x - this.px, f.z - this.pz);
       if (f.moving === false) this.stride = 0;
-      else if (f.grounded && d < 2 && d > 0.004) {
+      else if (!f.grounded || this.groundT < 0.12) this.stride = Math.min(this.stride, 1.2);
+      else if (d < 2 && d > 0.004) {
         this.stride += d;
         const len = f.sprint ? 3.0 : 2.2;
         if (this.stride >= len) {
@@ -67,6 +73,7 @@ export class GameAudio {
     this.pz = f.z;
 
     // landing
+    this.groundT = f.grounded ? this.groundT + f.dt : 0;
     if (f.grounded) {
       if (!this.wasGrounded && this.air > 0.3)
         audio.play('land', { volume: Math.min(1, 0.5 + this.air * 0.5), jitter: 0.04 });
@@ -80,7 +87,18 @@ export class GameAudio {
   private step(f: AudioFrame) {
     this.steps++;
     this.alt ^= 1;
-    const id = f.surface === 'dust' && f.sprint ? 'step-dust-run' : `step-${f.surface}`;
+    // a single footfall (the step-* sounds are eight-step walking demos for the sound lab)
+    let take = Math.floor(Math.random() * STEP_TAKES);
+    if (take === this.lastTake) take = (take + 1) % STEP_TAKES;
+    this.lastTake = take;
+    const set = f.surface === 'dust' && f.sprint ? 'foot-dust-run' : `foot-${f.surface}`;
+    const id = `${set}-${take}`;
+    if (!this.warmed.has(set)) {
+      // render every take of this surface now, so later steps never skip while one is being made
+      this.warmed.add(set);
+      for (let i = 0; i < STEP_TAKES; i++)
+        void audio.load(`${set}-${i}`).catch(() => this.warmed.delete(set));
+    }
     audio.play(id, { volume: (f.sprint ? 0.8 : 0.6) * (this.alt ? 0.92 : 1), jitter: 0.05 });
   }
 

@@ -9,8 +9,11 @@ const run = (p: ReturnType<typeof createPlayerState>, secs: number, indoors: boo
 describe('survival', () => {
   it('drains air and builds hazard outside, refills inside', () => {
     const p = createPlayerState();
+    expect(p.gear.every((g) => g === null)).toBe(true); // the Breather has to be crafted
+    p.gear[0] = 'breather';
     run(p, 120, false);
     expect(p.vitals.air).toBeLessThan(85);
+    expect(p.vitals.air).toBeGreaterThan(0);
     expect(p.vitals.hazard).toBeGreaterThan(20);
     const air = p.vitals.air;
     run(p, 10, true);
@@ -25,12 +28,18 @@ describe('survival', () => {
   });
   it('gear slows the drain and a healed world is gentler', () => {
     const a = createPlayerState();
+    a.gear[0] = 'breather';
     const b = createPlayerState();
-    b.gear = b.gear.map(() => null);
+    run(b, 30, false);
+    // 75 s of air without a Breather
+    expect(b.vitals.air).toBeLessThan(65);
+    expect(b.vitals.air).toBeGreaterThan(55);
+    run(b, 30, false);
     run(a, 60, false);
     run(b, 60, false);
     expect(a.vitals.air).toBeGreaterThan(b.vitals.air);
     const c = createPlayerState();
+    c.gear[0] = 'breather';
     run(c, 60, false, 1);
     expect(c.vitals.hazard).toBeLessThan(a.vitals.hazard);
   });

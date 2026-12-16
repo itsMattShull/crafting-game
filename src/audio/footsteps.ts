@@ -193,7 +193,34 @@ const INFO: [Surface, string, string][] = [
   ['water', 'Shallow water', 'Wet slaps and scattered droplet bubbles for lake edges and flooded areas.'],
 ];
 
+/** How many single-step takes each surface has; the game picks one at random per footfall. */
+export const STEP_TAKES = 4;
+const single = (surface: Surface, seed: number, weight: number, pace: number, peak: number): Buf[] => [
+  D.normalize([D.fade(D.dcBlock(step(surface, seed, weight, pace)), 0.001, 0.08)], peak)[0],
+];
+
+/** One footfall per sound: the game plays one per stride, so nothing keeps sounding once the player stops. */
+const singleSteps: SoundDef[] = [
+  ...INFO.flatMap(([s, title], k) =>
+    Array.from({ length: STEP_TAKES }, (_, i) => ({
+      id: `foot-${s}-${i}`,
+      category: 'Footsteps' as Category,
+      title: `Single step ${i + 1}: ${title}`,
+      desc: 'One footfall, as played in game for each stride.',
+      make: () => single(s, 5000 + k * 100 + i * 7, i % 2 ? 0.88 : 1, 1, 0.3),
+    })),
+  ),
+  ...Array.from({ length: STEP_TAKES }, (_, i) => ({
+    id: `foot-dust-run-${i}`,
+    category: 'Footsteps' as Category,
+    title: `Single running step ${i + 1}: Dust and dry soil`,
+    desc: 'One footfall at a sprint, as played in game for each stride.',
+    make: () => single('dust', 6000 + i * 7, 1.35 * (i % 2 ? 0.9 : 1), 0.56 / 0.34, 0.34),
+  })),
+];
+
 export const footstepSounds: SoundDef[] = [
+  ...singleSteps,
   ...INFO.map(([s, title, desc], k) => ({
     id: `step-${s}`,
     category: 'Footsteps' as Category,

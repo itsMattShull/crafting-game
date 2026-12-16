@@ -1,7 +1,7 @@
 /** Tab backpack: inventory grid on the left, gear slots beside the Warden on the right, hover tooltip. */
-import { BASE_INVENTORY_SLOTS, GEAR_SLOTS, isGear } from '../data/gear';
+import { BASE_INVENTORY_SLOTS, GEAR, GEAR_SLOTS, isGear } from '../data/gear';
 import { inventorySlots, isConsumable, type PlayerState } from '../sim/survival';
-import { MAX_STACK, TOOLS, TOOL_RECIPES, type ToolId } from '../sim/items';
+import { GEAR_RECIPES, MAX_STACK, TOOLS, TOOL_RECIPES, type ToolId } from '../sim/items';
 import { itemMeta } from './itemmeta';
 import { iconHtml, makeTip, slotEl } from './slots';
 import { closeMenu, openMenu } from './uistate';
@@ -18,6 +18,8 @@ export interface BackpackHooks {
   /** Hand tools the player owns, and crafting one from the pack. */
   tools(): readonly string[];
   craft(tool: ToolId): boolean;
+  /** Craft a piece of gear (the Breather). */
+  craftGear(id: string): boolean;
   /** Called after the backpack closes so the game can re-grab the mouse. */
   onClose(): void;
   onOpen(): void;
@@ -94,6 +96,35 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
       card.title = TOOLS[tool].desc;
       card.addEventListener('click', () => {
         if (ok && hooks.craft(tool)) render();
+      });
+      craftList.appendChild(card);
+    }
+    const p = hooks.player();
+    for (const [id, cost] of Object.entries(GEAR_RECIPES)) {
+      const def = GEAR[id];
+      if (!def) continue;
+      const owned = p.gear.includes(id) || (items[id] ?? 0) > 0;
+      const ok = !owned && Object.entries(cost).every(([k, n]) => (items[k] ?? 0) >= n);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'bp-recipe' + (owned ? ' owned' : ok ? ' ok' : ' short');
+      card.innerHTML = `<div class="nm">${def.label}</div><div class="cost">${Object.entries(cost)
+        .map(
+          ([k, n]) =>
+            `<span class="${(items[k] ?? 0) >= n ? '' : 'lack'}" title="${itemMeta(k).label}">${iconHtml(k)}<i>${n}</i></span>`,
+        )
+        .join('')}</div><div class="st">${
+        owned
+          ? p.gear.includes(id)
+            ? 'Crafted · equipped'
+            : 'Crafted · in your pack'
+          : ok
+            ? 'Click to craft'
+            : 'Missing materials'
+      }</div>`;
+      card.title = def.desc;
+      card.addEventListener('click', () => {
+        if (ok && hooks.craftGear(id)) render();
       });
       craftList.appendChild(card);
     }

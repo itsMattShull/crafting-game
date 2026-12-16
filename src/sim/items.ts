@@ -49,6 +49,11 @@ export const TOOL_RECIPES: Partial<Record<ToolId, Items>> = {
   reclaimer: { scrap: 2, circuit: 1, cell: 1 },
 };
 
+/** Gear crafted from the backpack (equipped straight away when a gear slot is free). Basic ground resources only. */
+export const GEAR_RECIPES: Record<string, Items> = {
+  breather: { scrap: 2, silica: 2, alloy: 1 },
+};
+
 /** A generous kit (debug ?rich=1 and tests); a real new world starts with an empty pack. */
 export function starterItems(): Items {
   return { scrap: 90, alloy: 24, silica: 40, clay: 24, fiber: 24, cell: 8, circuit: 8, polymer: 12, seed: 6 };

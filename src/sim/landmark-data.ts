@@ -46,9 +46,11 @@ export const LANDMARKS: LandmarkDef[] = [
     id: 'lantern',
     glb: 'lm_lantern',
     extra: ['lm_lantern_surroundings'],
-    x: 30,
-    z: 330,
-    rot: Math.PI,
+    // 900 m out (opening-hour design), on high ground left of the airlock's view so it is seen on the way out;
+    // the door faces the Vault
+    x: -366,
+    z: 822,
+    rot: Math.atan2(366, -822),
     foot: { x0: -13, x1: 15, z0: -10, z1: 12 },
     fall: 16,
   },

@@ -15,6 +15,80 @@ const KINDS: CacheKind[] = [
   'warden_cache',
 ];
 const SHOW_RADIUS = 110;
+/** The starter supply locker (cache id 1) gets a waypoint until it has been opened, so a new player finds it. */
+const STARTER_ID = 1;
+
+function spriteTex(draw: (g: CanvasRenderingContext2D, w: number, h: number) => void, w: number, h: number) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d')!, w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** A soft light column with a floating diamond over it (additive, unlit, drawn through dust). */
+function makeBeacon(): THREE.Group {
+  const g = new THREE.Group();
+  const beamTex = spriteTex(
+    (c, w, h) => {
+      const gx = c.createLinearGradient(0, 0, w, 0);
+      gx.addColorStop(0, 'rgba(120,230,255,0)');
+      gx.addColorStop(0.5, 'rgba(160,240,255,1)');
+      gx.addColorStop(1, 'rgba(120,230,255,0)');
+      c.fillStyle = gx;
+      c.fillRect(0, 0, w, h);
+      c.globalCompositeOperation = 'destination-in';
+      const gy = c.createLinearGradient(0, 0, 0, h);
+      gy.addColorStop(0, 'rgba(0,0,0,0)');
+      gy.addColorStop(0.7, 'rgba(0,0,0,0.55)');
+      gy.addColorStop(1, 'rgba(0,0,0,0.9)');
+      c.fillStyle = gy;
+      c.fillRect(0, 0, w, h);
+    },
+    32,
+    256,
+  );
+  const mat = (map: THREE.Texture, opacity: number) =>
+    new THREE.SpriteMaterial({
+      map,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+      opacity,
+    });
+  const beam = new THREE.Sprite(mat(beamTex, 0.55));
+  beam.center.set(0.5, 0);
+  beam.scale.set(0.9, 9, 1);
+  beam.name = 'beam';
+  const diaTex = spriteTex(
+    (c, w, h) => {
+      const glow = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      glow.addColorStop(0, 'rgba(140,235,255,0.55)');
+      glow.addColorStop(1, 'rgba(140,235,255,0)');
+      c.fillStyle = glow;
+      c.fillRect(0, 0, w, h);
+      c.beginPath();
+      c.moveTo(w / 2, h * 0.2);
+      c.lineTo(w * 0.72, h / 2);
+      c.lineTo(w / 2, h * 0.8);
+      c.lineTo(w * 0.28, h / 2);
+      c.closePath();
+      c.fillStyle = 'rgba(225,250,255,1)';
+      c.fill();
+    },
+    128,
+    128,
+  );
+  const dia = new THREE.Sprite(mat(diaTex, 1));
+  dia.scale.setScalar(1.1);
+  dia.name = 'diamond';
+  g.add(beam, dia);
+  g.userData.noAO = true;
+  return g;
+}
 
 interface Live {
   site: CacheSite;
@@ -31,9 +105,13 @@ export class CacheRenderer {
   private live = new Map<number, Live>();
   readonly sites: CacheSite[];
   ready = false;
+  private beacon = makeBeacon();
+  private beaconT = 0;
 
   constructor(seed: number) {
     this.sites = cacheSites(seed);
+    this.beacon.visible = false;
+    this.group.add(this.beacon);
   }
 
   async load() {
@@ -101,6 +179,23 @@ export class CacheRenderer {
       }
     }
     for (const l of this.live.values()) l.mixer.update(dt);
+    // waypoint over the starter locker until it is opened
+    const st = this.sites.find((s) => s.id === STARTER_ID);
+    const show = !!st && !got.has(STARTER_ID) && !this.live.get(STARTER_ID)?.open;
+    this.beacon.visible = show;
+    if (show && st) {
+      this.beaconT += dt;
+      const d = Math.hypot(st.x - px, st.z - pz);
+      this.beacon.position.set(st.x, st.y + 0.1, st.z);
+      const dia = this.beacon.getObjectByName('diamond')!;
+      dia.position.y = 2.9 + Math.sin(this.beaconT * 2.2) * 0.12;
+      // fades out as the player walks right up to it, so it never sits in their face
+      const fade = Math.min(1, Math.max(0.25, (d - 2) / 6));
+      ((this.beacon.getObjectByName('beam') as THREE.Sprite).material as THREE.SpriteMaterial).opacity =
+        0.5 * fade;
+      ((dia as THREE.Sprite).material as THREE.SpriteMaterial).opacity =
+        0.75 + 0.25 * Math.sin(this.beaconT * 3);
+    }
   }
 
   /** The cache (opened or not) the ray points at, within `reach` metres of the eye. */

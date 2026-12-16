@@ -94,9 +94,31 @@ export function createPost(
     g._overrideVisibility = () => {
       base();
       scene.traverse((o) => {
-        if (o.userData.noAO && o.visible) {
+        if (!o.visible) return;
+        // sprites, points and see-through effects would draw as solid world-aligned quads with the normal material
+        // (the Lantern's glow became a huge black square from behind)
+        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+        const fx =
+          (o as THREE.Sprite).isSprite ||
+          (o as THREE.Points).isPoints ||
+          (m && !Array.isArray(m) && m.transparent && !m.depthWrite);
+        if (o.userData.noAO || fx) {
           o.visible = false;
           g._visibilityCache.push(o);
+          return;
+        }
+        // the shared normal material applies the plant grow-in scale (attribute aThr); instanced meshes without it
+        // (rocks, loose resources, props) would read 0 and collapse to nothing, so their AO showed whatever was
+        // behind them (trees and the Vault arch "through" the rocks). Give them an always-present value.
+        const im = o as THREE.InstancedMesh;
+        if (im.isInstancedMesh) {
+          const geo = im.geometry;
+          const need = im.instanceMatrix.count;
+          const a = geo.getAttribute('aThr') as THREE.InstancedBufferAttribute | undefined;
+          if (!a || (geo.userData.aoThr && a.count < need)) {
+            geo.setAttribute('aThr', new THREE.InstancedBufferAttribute(new Float32Array(need).fill(2), 1));
+            geo.userData.aoThr = true;
+          }
         }
       });
     };

@@ -219,6 +219,8 @@ body.paused #hotbar {
   opacity: 0.7;
 }
 .rg-dev #panel {
+  /* the panel is hidden in play with an inline display:none; inside Settings it must always show */
+  display: flex !important;
   position: static;
   transform: none;
   width: auto;

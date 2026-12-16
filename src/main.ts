@@ -54,6 +54,7 @@ import { itemMeta } from './ui/itemmeta';
 import { slotsUsed } from './sim/inventory';
 import { DIG_SECONDS } from './sim/caches';
 import { LANDMARKS, SPAWN, inVaultAir } from './sim/landmark-data';
+import { GEAR } from './data/gear';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
@@ -466,6 +467,19 @@ const backpack = createBackpack(document.body, {
   },
   use: (id) => void applyCommand(world, { type: 'useItem', id }),
   tools: () => world.tools,
+  craftGear: (id) => {
+    const ok = applyCommand(world, { type: 'craftGear', id });
+    if (ok) {
+      audio.play('craft-complete', { volume: 0.8 });
+      toast(
+        world.player.gear.includes(id)
+          ? `${GEAR[id].label} crafted and equipped. Your air lasts much longer outside`
+          : `${GEAR[id].label} crafted. Equip it from your backpack`,
+        'good',
+      );
+    }
+    return ok;
+  },
   craft: (tool) => {
     const ok = applyCommand(world, { type: 'craftTool', tool });
     if (ok) {
@@ -591,6 +605,25 @@ packMeter.id = 'pack-meter';
 document.body.appendChild(packMeter);
 let packKey = '';
 
+// Esc that closes a menu (backpack, construction, a container, or leaving build placement) must never also
+// open the pause menu. Chrome can hand the mouse back for the relock and then drop it again for the same Esc
+// press, so any mouse loss right after such an Esc is ignored.
+let menuEscAt = -1e9;
+addEventListener(
+  'keydown',
+  (e) => {
+    if (e.code !== 'Escape') return;
+    if ((isMenuOpen() && !isMenuOpen('pause')) || buildMode) menuEscAt = performance.now();
+  },
+  true,
+);
+addEventListener(
+  'keyup',
+  (e) => {
+    if (e.code === 'Escape' && performance.now() - menuEscAt < 3000) menuEscAt = performance.now();
+  },
+  true,
+);
 addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'KeyQ') {
@@ -982,8 +1015,8 @@ document.addEventListener('pointerlockchange', () => {
       h.style.cssText =
         'position:fixed;left:50%;bottom:16%;transform:translateX(-50%);max-width:560px;padding:14px 22px;border-radius:8px;background:rgba(10,18,20,.78);color:#e9f1ee;font:500 16px/1.5 system-ui;z-index:20;pointer-events:none;text-align:center;transition:opacity 1.2s';
       h.innerHTML =
-        '<b>Vault Nine, bay 7.</b> The air out there will not last: scavenge and come back to breathe.<br>' +
-        'Open the supply locker outside the airlock (<b>E</b>), craft a Reclaimer in your backpack (<b>Tab</b>), then hold the left mouse button on loose resources to collect them.<br>' +
+        '<b>Vault Nine, bay 7.</b> Outside, your air lasts about 75 seconds: scavenge and come back to breathe.<br>' +
+        'Open the marked supply locker outside the airlock (<b>E</b>), craft a Reclaimer in your backpack (<b>Tab</b>), then hold the left mouse button on loose resources to collect them. A Breather (scrap, silica, alloy) lets you stay out much longer.<br>' +
         '<b>Q</b> build · <b>F</b> take apart · <b>1</b>/<b>2</b> tools · <b>Esc</b> pause';
       document.body.appendChild(h);
       setTimeout(() => (h.style.opacity = '0'), 22000);
@@ -999,6 +1032,7 @@ document.addEventListener('pointerlockchange', () => {
   // Lost the mouse. Esc (or any other cause) opens the pause menu unless another menu took the mouse on purpose.
   setTimeout(() => {
     if (!entered || quitting || isMenuOpen() || document.pointerLockElement === canvas) return;
+    if (performance.now() - menuEscAt < 1500) return; // that Esc closed a menu: back to play, not pause
     if (buildMode) {
       // Esc while placing a build item goes back to the construction menu, not the pause menu
       buildMode = false;
@@ -1013,7 +1047,12 @@ document.addEventListener('pointerlockchange', () => {
 // a small "click to resume" and the next click takes the mouse back. No pause menu.
 document.addEventListener('pointerlockerror', () => {});
 addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && isMenuOpen('pause')) resumeGame();
+  if (e.code !== 'Escape' || e.repeat) return;
+  if (isMenuOpen('pause')) resumeGame();
+  // in play without the mouse (the browser refused to hand it back): Esc still pauses
+  else if (entered && !quitting && !isMenuOpen() && !buildMode && document.pointerLockElement !== canvas) {
+    if (performance.now() - menuEscAt > 400) openPause();
+  }
 });
 // autosave: every 3 minutes, and when the tab is hidden or closed
 setInterval(() => {
@@ -1183,6 +1222,7 @@ function frame(now: number) {
     Math.hypot(player.pos.x - player.prev.x, player.pos.z - player.prev.z) * 60,
     env,
     innerWidth / innerHeight,
+    !isMenuOpen() && player.grounded && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => keys.has(k)),
   );
   {
     camera.updateMatrixWorld();

@@ -16,8 +16,8 @@ export const GEAR: Record<string, GearDef> = {
   breather: {
     id: 'breather',
     label: 'Breather',
-    desc: 'Black-cup mask that scrubs the thin air. Halves how fast your air runs down outside.',
-    airMult: 0.5,
+    desc: 'Black-cup mask that scrubs the thin air. Your air lasts four times as long outside (about 5 minutes).',
+    airMult: 0.25,
     color: '#2b2b30',
   },
   filter_mk1: {
