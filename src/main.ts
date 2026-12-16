@@ -51,16 +51,38 @@ import { GameAudio, type Surface } from './audio/game-audio';
 import { stepVitals, respawnPlayer } from './sim/survival';
 import { createHud } from './ui/hud';
 import { createBackpack } from './ui/backpack';
-import { isMenuOpen, isPaused } from './ui/state';
 import './ui/ui.css';
 import { FixedStepper, SIM_DT, addStarterBase, applyCommand, createWorld, stepWorld } from './sim/world';
+import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
+import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
+import { closeMenu, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
 
 const params = new URLSearchParams(location.search);
+// Debug/screenshot URLs skip the start menu and never write saves. ?menu=0 forces this.
+const DEBUG_PARAMS = [
+  'cam',
+  'build',
+  'machines',
+  'bench',
+  't',
+  'time',
+  'seed',
+  'base',
+  'spreaders',
+  'perf',
+  'hud',
+  'freeze',
+];
+const debugBoot = params.get('menu') === '0' || DEBUG_PARAMS.some((k) => params.has(k));
+const startChoice: StartChoice = debugBoot ? { mode: 'new', name: 'Debug', slot: -1 } : await runStartMenu();
+const loadedSave: SaveData | null = startChoice.mode === 'load' ? startChoice.save : null;
 const world = createWorld(Number(params.get('seed') ?? 1337));
-applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
+if (loadedSave) Object.assign(world, loadedSave.world);
+else applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
 world.growRate = Number(params.get('grow') ?? 1);
 if (params.get('free') === '1') world.free = true; // debug: building costs nothing
-if (params.has('time')) applyCommand(world, { type: 'setTime', hour: Number(params.get('time')) });
+if (params.has('time') && !loadedSave)
+  applyCommand(world, { type: 'setTime', hour: Number(params.get('time')) });
 const waterWarp = Number(params.get('waterwarp') ?? 1); // debug: speed up the water rise
 const freezeTime = params.get('freeze') === '1';
 
@@ -204,7 +226,7 @@ terrain.onProps = (key, solids) => physics.setProps(key, solids);
   .filter(Boolean)
   .forEach((t) => {
     const [type, x, z, rot] = t.split(',');
-    if (MACHINE_DATA[type])
+    if (MACHINE_DATA[type] && !loadedSave)
       applyCommand(world, {
         type: 'placeMachine',
         machine: type,
@@ -296,6 +318,15 @@ const player = new PlayerBody(physics, spawnX, landmarkFloor('vault', world.seed
 
 let yaw = SPAWN.yawRad;
 let pitch = 0;
+if (loadedSave) {
+  const p = loadedSave.player;
+  yaw = p.yaw;
+  pitch = p.pitch;
+  terrain.update(p.x, p.z, 100);
+  physics.update(p.x, p.z, 9);
+  player.teleport(p.x, p.y, p.z);
+  restoreExtras(loadedSave.extras);
+}
 const keys = new Set<string>();
 const noInput = (): PlayerInput => ({ moveX: 0, moveZ: 0, jump: false, sprint: false, yaw: 0 });
 const input = (): PlayerInput =>
@@ -406,6 +437,7 @@ function vitalsToast(text: string) {
 }
 
 addEventListener('keydown', (e) => {
+  if (isPaused()) return;
   if (e.code === 'Tab') {
     e.preventDefault();
     if (e.repeat) return;
@@ -567,16 +599,108 @@ let hudKey = '';
 
 const startEl = document.getElementById('start')!;
 startEl.addEventListener('click', () => canvas.requestPointerLock());
-document.addEventListener('pointerlockchange', () => {
-  document.body.classList.toggle('playing', document.pointerLockElement === canvas);
-  // Esc while placing something: stop placing and go back to the construction menu (not the pause menu).
-  // This runs synchronously, so the menu is already open when the pause menu checks for one.
-  if (document.pointerLockElement !== canvas && buildMode && !isMenuOpen()) {
-    buildMode = false;
-    renderHotbar();
-    buildMenu.open();
-  }
+
+// ---- saving, pause menu ---------------------------------------------------------------------------
+let playSeconds = loadedSave?.playSeconds ?? 0;
+const createdAt = loadedSave?.createdAt ?? Date.now();
+const saveSlot = startChoice.mode === 'load' ? startChoice.save.slot : startChoice.slot;
+const saveName = startChoice.mode === 'load' ? startChoice.save.name : startChoice.name;
+const savingEnabled = !debugBoot && saveSlot >= 0;
+let lastSaveAt = performance.now();
+
+async function saveGame(): Promise<void> {
+  if (!savingEnabled) return;
+  await writeSave({
+    v: 1,
+    name: saveName,
+    slot: saveSlot,
+    createdAt,
+    savedAt: Date.now(),
+    playSeconds: Math.round(playSeconds),
+    world,
+    player: { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw, pitch },
+    extras: collectExtras(),
+  });
+  lastSaveAt = performance.now();
+}
+
+let entered = false;
+let quitting = false;
+const pauseMenu = createPauseMenu({
+  resume: () => resumeGame(),
+  save: saveGame,
+  quit: async () => {
+    quitting = true;
+    try {
+      await saveGame();
+    } catch (err) {
+      quitting = false;
+      throw err;
+    }
+    location.reload(); // back to the start menu with everything freshly reset
+  },
+  setQuality: (q) => applyQuality(q),
+  devPanel: document.getElementById('panel') ?? undefined,
 });
+function openPause() {
+  if (isMenuOpen('pause')) return;
+  keys.clear();
+  setPaused(true);
+  openMenu('pause');
+  pauseMenu.open();
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+function resumeGame() {
+  setPaused(false);
+  closeMenu('pause');
+  pauseMenu.close();
+  canvas.requestPointerLock();
+}
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === canvas;
+  document.body.classList.toggle('playing', locked);
+  if (locked) {
+    entered = true;
+    if (isMenuOpen('pause')) {
+      setPaused(false);
+      closeMenu('pause');
+      pauseMenu.close();
+    }
+    return;
+  }
+  // Lost the mouse. Esc (or any other cause) opens the pause menu unless another menu took the mouse on purpose.
+  setTimeout(() => {
+    if (!entered || quitting || isMenuOpen() || document.pointerLockElement === canvas) return;
+    if (buildMode) {
+      // Esc while placing a build item goes back to the construction menu, not the pause menu
+      buildMode = false;
+      renderHotbar();
+      buildMenu.open();
+      return;
+    }
+    openPause();
+  }, 0);
+});
+// the browser refuses a re-lock right after Esc: fall back to the menu so nothing is lost
+document.addEventListener('pointerlockerror', () => {
+  if (entered && !quitting && !isMenuOpen('pause')) openPause();
+});
+addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && isMenuOpen('pause')) resumeGame();
+});
+// autosave: every 3 minutes, and when the tab is hidden or closed
+setInterval(() => {
+  if (!isPaused() && performance.now() - lastSaveAt > 180000) void saveGame().catch(() => {});
+}, 15000);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && entered && !quitting) void saveGame().catch(() => {});
+});
+addEventListener('pagehide', () => {
+  if (entered && !quitting) void saveGame().catch(() => {});
+});
+hideLoading();
+if (loadedSave || !debugBoot) startEl.querySelector('p')!.textContent = 'Click to enter the world';
+
 addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas) return;
   yaw -= e.movementX * 0.0022;
@@ -682,6 +806,7 @@ addEventListener('keydown', (e) => {
 });
 if (params.get('bench') === '1') setTimeout(() => bench.start(performance.now()), 2500);
 let statsAcc = 0;
+let gameClock = 0;
 const hourText = (h: number) =>
   `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
 const lampSort: { d: number; i: number }[] = [];
@@ -695,8 +820,11 @@ const vaultLampPos: [number, number, number][] = [];
 
 function frame(now: number) {
   requestAnimationFrame(frame);
-  const dt = (now - last) / 1000;
+  // While the Esc menu is open nothing advances: dt is zero for the sim, physics, animation and shader clocks.
+  const dt = isPaused() ? 0 : (now - last) / 1000;
   last = now;
+  gameClock += dt;
+  if (entered) playSeconds += dt;
 
   const alpha = stepper.advance(dt, (step) => {
     stepWorld(world, !freezeTime);
@@ -723,7 +851,7 @@ function frame(now: number) {
   syncLandmarks(dt, now / 1000);
   buildings.animate(dt);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
-  crops.update(world.machines, machines.all, camera, now / 1000);
+  crops.update(world.machines, machines.all, camera, gameClock);
   {
     const near: MachineInstance[] = [];
     if (mist.density > 0)
@@ -741,6 +869,7 @@ function frame(now: number) {
   fwdTmp.set(0, 0, -1).applyQuaternion(camera.quaternion);
   gameAudio.update({
     dt,
+    paused: isPaused(),
     x: player.pos.x,
     y: eye[1],
     z: player.pos.z,
@@ -754,7 +883,7 @@ function frame(now: number) {
   });
   env.apply(shown, world.time, camera.position);
   water.update(shown, camera, dt * waterWarp);
-  water.material.uniforms.uTime.value = now / 1000;
+  water.material.uniforms.uTime.value = gameClock;
   water.material.uniforms.uFogDensity.value = env.fog.density;
   water.material.uniforms.uDay.value = 1 - env.night;
 
@@ -824,7 +953,7 @@ function frame(now: number) {
     post.grade.uniforms.uRay.value = sp.z < 1 && env.sunDir.y > -0.03 ? 0.35 + lowSun * 0.9 : 0;
     post.grade.uniforms.uRayColor.value.copy(env.sunColor);
   }
-  post.grade.uniforms.uTime.value = (now / 1000) % 10;
+  post.grade.uniforms.uTime.value = gameClock % 10;
   tval.textContent = `${Math.round(shown * 100)}%`;
   hval.textContent = hourText(world.time);
   if (document.activeElement !== timeSlider) timeSlider.value = String(world.time);
