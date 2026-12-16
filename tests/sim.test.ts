@@ -1,3 +1,4 @@
+import { createPlayerState } from '../src/sim/survival';
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
@@ -144,7 +145,8 @@ describe('world', () => {
       structures: [],
       doors: [],
       machines: [],
-      items: starterItems(),
+      items: { ...starterItems(), water_flask: 3, oxygen_canister: 1, filter_mk1: 1 },
+      player: createPlayerState(),
       inventory: { berry: 0, potato: 0, gourd: 0 },
       growRate: 1,
       nextId: 1,
