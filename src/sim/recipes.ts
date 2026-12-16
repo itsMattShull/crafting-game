@@ -47,7 +47,7 @@ const CATEGORY_GROUP: Record<string, string> = {
 const PIECE_INFO: Record<PieceType, { cost: Cost; text: string }> = {
   dome: {
     cost: { scrap: 10, silica: 6 },
-    text: 'A pressurised dome with four doorways. The hub of any habitat.',
+    text: 'A pressurised dome. The hub of any habitat.',
   },
   room: {
     cost: { scrap: 14, alloy: 4 },
@@ -55,14 +55,17 @@ const PIECE_INFO: Record<PieceType, { cost: Cost; text: string }> = {
   },
   corridor: { cost: { scrap: 6 }, text: 'A short sealed passage that joins two modules.' },
   junction: { cost: { scrap: 5 }, text: 'A four-way connector for branching your base.' },
-  elbow: { cost: { scrap: 5 }, text: 'A corner passage that turns your base ninety degrees.' },
   greenhouse: {
     cost: { scrap: 12, silica: 14, fiber: 4 },
     text: 'A glazed hall for sheltering soil and seedlings from the dust.',
   },
   airlock: {
     cost: { scrap: 10, alloy: 4, circuit: 1 },
-    text: 'A sealed exit that keeps the dust out of your base.',
+    text: 'A sealed chamber that keeps the dust out of your base.',
+  },
+  door: {
+    cost: { scrap: 3, alloy: 1 },
+    text: 'A sliding door. Add it to an outside wall; rooms that touch open into each other on their own.',
   },
 };
 
