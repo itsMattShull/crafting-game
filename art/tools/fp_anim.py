@@ -12,11 +12,17 @@ def _ease(u): return u * u * (3 - 2 * u)
 def _vp_add(vp, dW=(0, 0, 0), dpron=0.0, dext=0.0, duln=0.0, dynamic=False):
     W = Vector(vp["wrist"]) + Vector(dW); E_, U_ = (V.WRIST_EXT_DYN, V.WRIST_ULN_DYN) if dynamic else (V.WRIST_EXT, V.WRIST_ULN)
     ext = min(max(vp["ext"] + dext, E_[0]), E_[1]); uln = min(max(vp["uln"] + duln, U_[0]), U_[1])
-    return dict(wrist=tuple(W), pron=vp["pron"] + dpron, ext=ext, uln=uln)
+    out = dict(wrist=tuple(W), pron=vp["pron"] + dpron, ext=ext, uln=uln)
+    if "pole" in vp: out["pole"] = tuple(vp["pole"])
+    return out
 
 def _vp_lerp(a, b, t):
     W = Vector(a["wrist"]).lerp(Vector(b["wrist"]), t)
-    return dict(wrist=tuple(W), pron=a["pron"] + (b["pron"] - a["pron"]) * t, ext=a["ext"] + (b["ext"] - a["ext"]) * t, uln=a["uln"] + (b["uln"] - a["uln"]) * t)
+    out = dict(wrist=tuple(W), pron=a["pron"] + (b["pron"] - a["pron"]) * t, ext=a["ext"] + (b["ext"] - a["ext"]) * t, uln=a["uln"] + (b["uln"] - a["uln"]) * t)
+    if "pole" in a or "pole" in b:   # elbow pole blends too (the pointing HOLD opens the elbow out to the right)
+        pa = Vector(a.get("pole", V.ELBOW_POLE)).normalized(); pb = Vector(b.get("pole", V.ELBOW_POLE)).normalized()
+        out["pole"] = tuple(pa.lerp(pb, t).normalized())
+    return out
 
 def idle(vp, hp, secs=4.0, amp=1.0):
     """Breathing sway, 0.25 Hz: the hand rises / settles a few millimetres, tiny forearm roll. Loops."""

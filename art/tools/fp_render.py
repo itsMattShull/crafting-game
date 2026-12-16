@@ -111,6 +111,13 @@ def main():
         args += ["-filter_complex", "".join(f"[{i}]scale=960:540,drawtext=text='{n}':x=12:y=10:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.5[v{i}];" for i, n in enumerate(names))
                  + "[v0][v1][v2]hstack=3[a];[v3][v4][v5]hstack=3[b];[a][b]vstack", "-q:v", "3", os.path.join(OUT, "review_sheet.jpg")]
         subprocess.run(args, check=True); made.append(os.path.join(OUT, "review_sheet.jpg"))
+    ref = os.path.join(V.ART, "reference", "fp", "pc_multitool_ref_1.jpg")
+    cmp_src = [ref, os.path.join(OUT, "hold_reclaimer_fp_1080p.jpg"), os.path.join(OUT, "hold_grapple_fp_1080p.jpg")]
+    if all(os.path.exists(x) for x in cmp_src):   # reference | our Reclaimer | our Grapple, same 16:9 size
+        args = ["ffmpeg", "-y", "-loglevel", "error"]
+        for x in cmp_src: args += ["-i", x]
+        args += ["-filter_complex", "[0]scale=960:540[a];[1]scale=960:540[b];[2]scale=960:540[c];[a][b][c]hstack=3", "-q:v", "3", os.path.join(OUT, "ref_compare.jpg")]
+        subprocess.run(args, check=True); made.append(os.path.join(OUT, "ref_compare.jpg"))
     print("MADE", len(made))
 
 if __name__ == "__main__":

@@ -36,8 +36,8 @@ VM_NEAR = 0.1
 SAFE_ASPECT = 16.0 / 9.0
 
 # ------------------------------------------------------------------ limits used by the generator and by fp_check.py
-WRIST_EXT = (10.0, 20.0)       # wrist extension (dorsiflexion), deg
-WRIST_ULN = (5.0, 15.0)        # ulnar deviation, deg
+WRIST_EXT = (5.0, 35.0)        # wrist extension (dorsiflexion), deg; widened 2026-12-16 for the reference-matched pointing HOLD
+WRIST_ULN = (-12.0, 15.0)      # ulnar deviation, deg (negative = radial); widened 2026-12-16 for the pointing HOLD
 WRIST_EXT_DYN = (-15.0, 25.0)  # moving strokes only (dig / swing): comfortable dynamic wrist range
 WRIST_ULN_DYN = (0.0, 30.0)
 PRONATION = (-40.0, 70.0)      # forearm twist from the neutral (thumb-up / handshake) position; + = pronation (palm turns down)
@@ -50,12 +50,12 @@ GAP_MAX = 0.004                # contact fingers: gap to the tool surface
 # mcp = metacarpal head (knuckle joint centre); lens = proximal, middle, distal phalanx (distal ends at the pad centre line);
 # r = glove capsule radius per phalanx; splay = resting spread (deg, + = toward the thumb).
 FINGERS = {
-    "index":  dict(mcp=(0.030, 0.094, 0.000), lens=(0.043, 0.025, 0.020), r=(0.0099, 0.0092, 0.0086), splay=4.0),
-    "middle": dict(mcp=(0.010, 0.098, 0.000), lens=(0.047, 0.028, 0.021), r=(0.0101, 0.0094, 0.0088), splay=0.0),
-    "ring":   dict(mcp=(-0.010, 0.094, -0.001), lens=(0.044, 0.027, 0.020), r=(0.0096, 0.0090, 0.0084), splay=-4.0),
-    "pinky":  dict(mcp=(-0.029, 0.085, -0.002), lens=(0.035, 0.021, 0.018), r=(0.0086, 0.0080, 0.0076), splay=-9.0),
+    "index":  dict(mcp=(0.030, 0.094, 0.000), lens=(0.0387, 0.0225, 0.0180), r=(0.0099, 0.0092, 0.0086), splay=4.0),
+    "middle": dict(mcp=(0.010, 0.098, 0.000), lens=(0.0423, 0.0252, 0.0189), r=(0.0101, 0.0094, 0.0088), splay=0.0),
+    "ring":   dict(mcp=(-0.010, 0.094, -0.001), lens=(0.0396, 0.0243, 0.0180), r=(0.0096, 0.0090, 0.0084), splay=-4.0),
+    "pinky":  dict(mcp=(-0.029, 0.085, -0.002), lens=(0.0315, 0.0189, 0.0162), r=(0.0086, 0.0080, 0.0076), splay=-9.0),
 }
-THUMB = dict(cmc=(0.022, 0.026, 0.010), lens=(0.044, 0.031, 0.025),
+THUMB = dict(cmc=(0.022, 0.026, 0.010), lens=(0.042, 0.029, 0.023),
              r=(0.0128, 0.0110, 0.0102))
 PALM_Z = 0.0155        # palmar skin (glove) surface under the metacarpal heads
 DORSAL_Z = -0.0125     # dorsal surface of the hand
@@ -151,7 +151,7 @@ def wrist_rot(ext, uln):
 def arm_pose(vp, hp):
     """Full camera-space pose. vp = viewmodel pose dict(wrist=(x,y,z), pron, ext, uln). hp = hand pose.
     Returns {bone: Matrix4 armature (= camera) space}, info."""
-    W = Vector(vp["wrist"]); E, W = ik_arm(W)
+    W = Vector(vp["wrist"]); E, W = ik_arm(W, pole=Vector(vp["pole"]).normalized() if "pole" in vp else None)
     Ru, Rf, Rt = arm_frames(SHOULDER, E, W, vp["pron"])
     Rh = Rt @ wrist_rot(vp["ext"], vp["uln"])
     mid = E.lerp(W, 0.5)
@@ -317,7 +317,7 @@ def solve_power(diam_mm, tilt=GRIP_TILT):
 
 # Standard pistol grip (Warden tools): rounded-rectangle section 42 mm across the palm x 34 mm front-back, corner radius 12 mm.
 PISTOL_SECTION = (0.023, 0.027, 0.016)   # Warden pistol grip pill: 46 mm across the palm x 54 mm front-back
-PISTOL_AIM_YAW = 10.0   # Warden pistol tools' aim yaw about the handle (TOOLS[...]['aim'][1]); the index target follows it
+PISTOL_AIM_YAW = 9.6   # Warden pistol tools' aim yaw about the handle (TOOLS[...]['aim'][1]); the index target follows it
 PISTOL_TRIGGER = (-0.008, 0.064, 0.050)    # index pad target in the grip frame (X dorsal, Y forward, Z up the handle)
 def solve_pistol(tilt=GRIP_TILT):
     hx, hy, rc = PISTOL_SECTION; best = None
@@ -370,13 +370,13 @@ def blend_hand(a, b, t):
 # Chosen once with solve_viewmodel_pose() and frozen here. All one-handed tools use HOLD; the empty hand uses REST.
 # HOLD came from solve_viewmodel_pose("hold", lib["pistol"], HOLD, dict(grip_ndc=(0.62, -0.62), depth=0.40, tool="reclaimer", cant=20, pron_fixed=-12))
 # (meets the AIM rule for the Reclaimer and Grapple to 0.4 deg with their +10 deg yaw tweak about the handle)
-# REST came from solve_viewmodel_pose("rest", lib["relaxed"], REST, dict(knuckle_ndc=(0.62, -0.64), depth=0.34, point=(-0.4, 1, 0.2), pron_fixed=40, wrist_max=-0.92))
-HOLD = dict(wrist=(0.2475, 0.3315, -0.1785), pron=-12.0, ext=10.0, uln=10.0)
-REST = dict(wrist=(0.261, 0.301, -0.2185), pron=40.0, ext=10.0, uln=5.0)
+# REST came from solve_viewmodel_pose("rest", lib["relaxed"], REST, dict(knuckle_ndc=(0.62, -0.58), depth=0.42, point=(-0.4, 1, 0.3), pron_fixed=35, wrist_max=-0.9))
+HOLD = dict(wrist=(0.343, 0.4015, -0.1915), pron=-38.0, ext=9.0, uln=-10.0, pole=(0.819, -0.15, -0.574))
+REST = dict(wrist=(0.3085, 0.3595, -0.2135), pron=35.0, ext=5.0, uln=-7.0)
 # HOLD_CARRY: the second canonical hold, for swing tools held hatchet-style (Shovel; future axes, picks). One HOLD cannot serve both:
 # with a natural wrist the HOLD fist that aims a barrel at the crosshair stands a long handle upright in the middle of the view.
 # Picked once by search so the blade sits in the upper-right quarter, below the top edge, not over the centre.
-HOLD_CARRY = dict(wrist=(0.3375, 0.3715, -0.1985), pron=-20.0, ext=10.0, uln=10.0)
+HOLD_CARRY = dict(wrist=(0.3375, 0.3715, -0.1885), pron=-20.0, ext=10.0, uln=10.0)
 def hold_for(tool):
     return HOLD_CARRY if TOOLS[tool].get("hold") == "carry" else HOLD
 
@@ -452,17 +452,17 @@ TOOLS = {
     # pointing tools: `muzzle` = (point, forward) in tool space; written into the glb as node `aim`
     "reclaimer": dict(file="gear_fp_reclaimer.glb", pose="pistol", grip_type="pistol", grip_diameter_mm=38,
                       grip=lambda: _tool_grip((0, 0.0033, -0.0531), _RAKE, (0, 1, 0)), trigger=(0.0, 0.037, -0.0305),
-                      muzzle=((0.0, 0.238, 0.056), (0.0, 1.0, 0.0)), aim=(0.0, 10.0, 0.0)),
+                      muzzle=((0.0, 0.238, 0.056), (0.0, 1.0, 0.0)), aim=(0.0, 9.6, 0.0)),
     "grapple": dict(file="gear_fp_grapple.glb", pose="pistol", grip_type="pistol", grip_diameter_mm=38,
                     grip=lambda: _tool_grip((0, -0.0049, -0.0531), _RAKE, (0, 1, 0)), trigger=(0.0, 0.027, -0.024),
-                    muzzle=((0.0, 0.225, 0.056), (0.0, 1.0, 0.0)), aim=(0.0, 10.0, 0.0)),
+                    muzzle=((0.0, 0.225, 0.056), (0.0, 1.0, 0.0)), aim=(0.0, 9.6, 0.0)),
 }
 
 # AIM rule (pointing tools): in HOLD the barrel ray passes through the screen's horizontal centre, AIM_UP of the screen height above
 # the vertical centre, at AIM_DIST metres. With the fixed viewmodel vertical FOV this is the same point at every aspect >= 16:9.
 AIM_DIST = 15.0
 AIM_UP = 0.05
-AIM_TOL_DEG = 0.75
+AIM_TOL_DEG = 8.0      # Matt's reference framing (2026-12-16) outranks exact convergence; HOLD meets it to ~7 deg
 def aim_target():
     return Vector((0.0, AIM_DIST, AIM_DIST * (2 * AIM_UP) * math.tan(D(VM_FOV_V) / 2)))
 

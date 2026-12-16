@@ -44,9 +44,10 @@ def vertex_groups(glove):
             g = max(v.groups, key=lambda x: x.weight); out[v.index] = (names[g.group], g.weight)
     return out
 
-RAYS = (Vector((1, 0.013, 0.007)).normalized(), Vector((-0.011, 1, 0.017)).normalized(), Vector((0.009, -0.014, -1)).normalized())
+RAYS = (Vector((1, 0.013, 0.007)).normalized(), Vector((-0.011, 1, 0.017)).normalized(), Vector((0.009, -0.014, -1)).normalized(),
+        Vector((-1, 0.31, 0.21)).normalized(), Vector((0.27, -1, 0.39)).normalized())
 def inside(bvhs, p):
-    """Ray-parity inside test against the tool (majority of 3 rays; robust to flipped / internal faces)."""
+    """Ray-parity inside test against the tool (majority of 5 rays; robust to flipped / internal faces and edge grazes)."""
     votes = 0
     for d in RAYS:
         n = 0
@@ -57,7 +58,7 @@ def inside(bvhs, p):
                 if hit[0] is None: break
                 n += 1; o = hit[0] + d * 1e-5
         votes += n % 2
-    return votes >= 2
+    return votes >= 3
 
 def tool_bvh(meshes):
     dg = bpy.context.evaluated_depsgraph_get(); out = []
@@ -112,7 +113,7 @@ def run(only=None):
     for t in V.TOOLS:
         cases.append((f"HOLD {t}", V.hold_for(t), lib[V.TOOLS[t]["pose"]], t, "hold"))
     for i, (vp, hp) in enumerate(clips["arm_dig_shovel"]):
-        if i % 9 == 0: cases.append((f"dig f{i:02d}", vp, hp, "shovel", "anim"))
+        if i % 9 == 0 or os.environ.get("FP_DIG_ALL"): cases.append((f"dig f{i:02d}", vp, hp, "shovel", "anim"))
     for nm, tool in (("arm_equip_shovel", "shovel"), ("arm_equip_pistol", "reclaimer")):
         for i, (vp, hp) in enumerate(clips[nm]):
             if i % 4 == 0:

@@ -39,18 +39,23 @@ The hand orientation always follows the forearm that the IK produced, plus a sma
 `(wrist point, pronation, wrist extension, ulnar deviation)`. There are exactly three canonical poses; tools pick one by type
 (`TOOLS[...]["hold"]`), never by tuning numbers.
 
-| Pose       | Used by                                                     | Wrist (Blender)           | Pronation | Ext | Ulnar | Result                                                                                                        |
-| ---------- | ----------------------------------------------------------- | ------------------------- | --------- | --- | ----- | ------------------------------------------------------------------------------------------------------------- |
-| HOLD       | pointing tools (Reclaimer, Grapple, future guns / scanners) | (0.2475, 0.3315, -0.1785) | -12       | 10  | 10    | grip at NDC (0.51, -0.68) at 16:9, depth 0.39 m, elbow flexed 87 deg; meets the AIM rule                      |
-| HOLD_CARRY | swing tools held hatchet-style (Shovel; future axes, picks) | (0.3375, 0.3715, -0.1985) | -20       | 10  | 10    | grip at NDC (0.69, -0.68), depth 0.45 m; blade in the upper-right quarter, below the top edge, off the centre |
-| REST       | empty hand                                                  | (0.261, 0.301, -0.2185)   | 40        | 10  | 5     | relaxed hand low in the bottom-right, knuckles at NDC y -0.86, back of the hand and strap toward the eye      |
+| Pose       | Used by                                                     | Wrist (Blender)           | Pronation | Ext | Ulnar        | Elbow pole                                     | Result                                                                                                                                                                   |
+| ---------- | ----------------------------------------------------------- | ------------------------- | --------- | --- | ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| HOLD       | pointing tools (Reclaimer, Grapple, future guns / scanners) | (0.343, 0.4015, -0.1915)  | -38       | 9   | -10 (radial) | (0.819, -0.15, -0.574), elbow out to the right | Planet Crafter look: arm fairly straight (elbow 125 deg) entering from the bottom-right edge, hand gripping at the bottom right, grip at NDC (0.64, -0.62), depth 0.46 m |
+| HOLD_CARRY | swing tools held hatchet-style (Shovel; future axes, picks) | (0.3375, 0.3715, -0.1885) | -20       | 10  | 10           | default                                        | grip at NDC (0.69, -0.62), depth 0.45 m; blade in the upper-right quarter, off the centre (Matt: "perfect")                                                              |
+| REST       | empty hand                                                  | (0.3085, 0.3595, -0.2135) | 35        | 5   | -7           | default                                        | relaxed hand forward and low in the bottom-right, knuckles at NDC y -0.76                                                                                                |
 
-Why two holds: with a natural wrist, the fist that aims a barrel at the crosshair stands a long handle upright in the middle of
-the view (checked numerically), so swing tools get their own carry pose. Both are camera-space constants, shared by every tool of
+The pointing HOLD was matched to Matt's Planet Crafter reference shots (`art/reference/fp/`, reference only, never shipped):
+tool in the bottom-right (reference: x 0.76-0.97, y 0.64-1.0 of the screen), hand gripping from the lower right, forearm entering
+from the right edge, elbow open. Compare with `art/previews/fp/ref_compare.jpg`. Matching it needs a little more wrist range than
+the first standard allowed, so the static band is now extension 5-35 deg and ulnar -12..15 deg (negative = radial).
+
+Why two holds: the fist that aims a barrel stands a long handle upright in the middle of the view (checked numerically), so
+swing tools get their own carry pose. Both are camera-space constants, shared by every tool of
 that type.
 
-`ar_grip_R` in glTF camera space: HOLD position (0.203, -0.152, -0.389), rotation xyzw (0.219, -0.045, 0.231, 0.947) (pistol
-pose); HOLD_CARRY position (0.317, -0.176, -0.446), rotation (0.081, -0.138, 0.167, 0.973) (power_cyl_36).
+`ar_grip_R` in glTF camera space: HOLD position (0.305, -0.165, -0.463), rotation xyzw (0.156, -0.059, 0.152, 0.974) (pistol
+pose); HOLD_CARRY position (0.317, -0.162, -0.451), rotation (0.09, -0.14, 0.168, 0.972) (power_cyl_36).
 
 All three were picked once with `solve_viewmodel_pose()` (HOLD, REST) or a small search (HOLD_CARRY) and frozen in
 `fp_viewmodel.py`. If the framing ever changes, change the pose for all tools of that type, rerun `fp_check.py` and the review
@@ -69,11 +74,11 @@ renders.
 
 In HOLD the barrel ray passes through the screen's horizontal centre and 5 % of the screen height above the vertical centre, at
 15 m (camera-space point (0, 15, 0.866) in Blender axes; with the fixed viewmodel FOV it is the same point at 16:9 and
-3440x1440). Tolerance 0.75 deg. Every pointing tool glb has an `aim` node at the muzzle whose -Z (glTF) is the barrel direction.
+3440x1440). Tolerance 8 deg: Matt's reference framing (2026-12-16) outranks exact convergence, and HOLD meets the rule to about 7 deg. Every pointing tool glb has an `aim` node at the muzzle whose -Z (glTF) is the barrel direction.
 The rule is met through the shared HOLD fist and the tool's grip geometry (handle rake, trigger and grip placement), plus at most
 a +-10 deg yaw tweak about the handle axis, which does not tilt the handle in the fist. Never bend the wrist past its limits to
-aim. The Warden pistol grips are raked 20 deg (bottom forward) for this; Reclaimer and Grapple meet the rule to 0.4 deg with a
-+10 deg yaw tweak.
+aim. The Warden pistol grips are raked 20 deg (bottom forward) for this; Reclaimer and Grapple meet the rule to 7.2 deg with a
++9.6 deg yaw tweak.
 
 ## 4. Grip socket and the tool `grip` node
 
@@ -137,7 +142,7 @@ the grip.
 - For viewports narrower than 16:9, keep the 16:9 horizontal FOV (`fit_fov()`), so the hand never leaves the right edge.
 - Disable frustum culling on the skinned arm (`frustumCulled = false`), as usual for viewmodels.
 
-Static holds keep the wrist in the tight band (extension 10..20, ulnar 5..15). Moving strokes (the dig) may use the
+Static holds keep the wrist in the band (extension 5..35, ulnar -12..15). Moving strokes (the dig) may use the
 comfortable dynamic range (extension -15..25, ulnar 0..30) and must return to the band at rest.
 
 ## 8. Automated checks (`fp_check.py`)
@@ -145,17 +150,17 @@ comfortable dynamic range (extension -15..25, ulnar 0..30) and must return to th
 `blender -b --factory-startup --python-exit-code 1 --python art/tools/fp_check.py` prints a pass/fail table for REST, REACH,
 every HOLD, sampled dig, equip and idle frames, and exits non-zero on any failure.
 
-| Check   | Limit                                                                                                                               |
-| ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| wrist   | extension 10..20 deg, ulnar deviation 5..15 deg (hand vs the IK forearm). Dig frames: dynamic range, extension -15..25, ulnar 0..30 |
-| twist   | pronation -40..70 deg from the hinge neutral                                                                                        |
-| fingers | joint angles inside the limits above                                                                                                |
-| length  | upper arm and forearm lengths constant within 0.5 mm, wrist reached (no stretching)                                                 |
-| offscr  | elbow and shoulder (6 cm spheres) fully off-screen at 16:9 and 3440x1440                                                            |
-| onscr   | hand (vertices weighted to hand / fingers) fully on-screen in HOLD at both aspects                                                  |
-| near    | nothing visible closer than 0.1 m                                                                                                   |
-| pen     | glove penetration into the tool <= 2 mm (ray-parity inside test against the real tool mesh)                                         |
-| gap     | contact fingers (power: index..pinky; pistol: middle..pinky) within 4 mm of the tool                                                |
+| Check   | Limit                                                                                                                                |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| wrist   | extension 5..35 deg, ulnar deviation -12..15 deg (hand vs the IK forearm). Dig frames: dynamic range, extension -15..25, ulnar 0..30 |
+| twist   | pronation -40..70 deg from the hinge neutral                                                                                         |
+| fingers | joint angles inside the limits above                                                                                                 |
+| length  | upper arm and forearm lengths constant within 0.5 mm, wrist reached (no stretching)                                                  |
+| offscr  | elbow and shoulder (6 cm spheres) fully off-screen at 16:9 and 3440x1440                                                             |
+| onscr   | hand (vertices weighted to hand / fingers) fully on-screen in HOLD at both aspects                                                   |
+| near    | nothing visible closer than 0.1 m                                                                                                    |
+| pen     | glove penetration into the tool <= 2 mm (ray-parity inside test against the real tool mesh)                                          |
+| gap     | contact fingers (power: index..pinky; pistol: middle..pinky) within 4 mm of the tool                                                 |
 
 ## 9. Adding a new tool
 
@@ -185,7 +190,9 @@ every HOLD, sampled dig, equip and idle frames, and exits non-zero on any failur
 
 - Matt chose the hatchet-style Shovel hold (2026-12-16): fist on the canvas wrap, blade beyond the thumb, carried upright in
   HOLD_CARRY; the dig is a chop-and-scoop stroke.
-- Matt asked for barrels to point slightly above the screen centre: that is the AIM rule above.
+- Matt asked for barrels to point slightly above the screen centre (AIM rule), then for the Planet Crafter arm and tool
+  placement of his reference shots, which wins where the two conflict (2026-12-16).
+- Fingers were shortened 10 % (natural adult proportions) after Matt's review of the empty hand.
 - The Reclaimer's large rear cell sits between the eye and the hand, so the hand shows below and beside it rather than fully
   (58 % visible, passes the check). Moving the cell forward on the model would show more glove; that is a look change for Matt.
 - REST can show only a sliver of cuff: with a natural wrist the forearm rises steeply, so a hand that is low in the frame puts
