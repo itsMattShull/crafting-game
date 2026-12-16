@@ -27,7 +27,7 @@ import { createEnvironment } from './render/environment';
 import { createPost } from './render/post';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from './render/quality';
 import { Benchmark, Profiler } from './render/perf';
-import { TerrainRenderer } from './render/terrain';
+import { TerrainRenderer, waterLevel } from './render/terrain';
 import { createWater } from './render/water';
 import {
   PIECES,
@@ -43,6 +43,8 @@ import {
   type Placement,
 } from './sim/build';
 import { heightAt } from './sim/terrain';
+import { audio } from './audio/engine';
+import { GameAudio, type Surface } from './audio/game-audio';
 import { FixedStepper, SIM_DT, addStarterBase, applyCommand, createWorld, stepWorld } from './sim/world';
 
 const params = new URLSearchParams(location.search);
@@ -387,11 +389,14 @@ addEventListener('keydown', (e) => {
     } else if (m) {
       if (e.code === 'KeyF') {
         if (m.type === 'grow_cell') {
+          audio.play(m.crop ? 'pickup-small' : 'seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
           if (!m.crop) applyCommand(world, { type: 'plantCrop', id: m.id, crop: cropPick });
           else applyCommand(world, { type: 'harvest', id: m.id });
         }
-      } else if (e.code === 'KeyT') applyCommand(world, { type: 'toggleMachine', id: m.id });
-      else if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
+      } else if (e.code === 'KeyT') {
+        audio.play('hatch', { pos: [m.x, m.y + 0.5, m.z], volume: 0.6 });
+        applyCommand(world, { type: 'toggleMachine', id: m.id });
+      } else if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
       else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
       syncStructures();
     }
@@ -408,7 +413,8 @@ addEventListener('mousedown', (e) => {
   if (!buildMode || document.pointerLockElement !== canvas) return;
   const ray = currentAim();
   if (buildTab === 'machines') {
-    if (e.button === 0 && machinePlacement)
+    if (e.button === 0 && machinePlacement) {
+      audio.play('place-item', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
       applyCommand(world, {
         type: 'placeMachine',
         machine: machinePlacement.type,
@@ -416,12 +422,17 @@ addEventListener('mousedown', (e) => {
         aimZ: ray.aimZ,
         rot: machineRot,
       });
-    else if (e.button === 2 && ray.machine)
+    } else if (e.button === 2 && ray.machine) {
+      audio.play('build-remove', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
       applyCommand(world, { type: 'removeMachine', id: ray.machine.id });
+    }
     syncStructures();
     return;
   }
   if (e.button === 0 && placement) {
+    audio.play(placement.snapped ? 'build-snap' : 'place-item', {
+      pos: [ray.aimX, camera.position.y - 1, ray.aimZ],
+    });
     applyCommand(world, {
       type: 'place',
       piece: selected,
@@ -432,12 +443,14 @@ addEventListener('mousedown', (e) => {
     });
     syncStructures();
   } else if (e.button === 2 && ray.hit?.structure) {
+    audio.play('build-remove', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
     applyCommand(world, { type: 'remove', id: ray.hit.structure.id });
     syncStructures();
   }
 });
 
 const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const fwdTmp = new THREE.Vector3();
 const fwd = new THREE.Vector3();
 const aimOrigin: [number, number, number] = [0, 0, 0];
 const aimDir: [number, number, number] = [0, 0, 0];
@@ -537,6 +550,13 @@ if (camOverride) {
 }
 if (params.get('hud') === '0') document.getElementById('hud')!.style.display = 'none';
 
+const gameAudio = new GameAudio();
+const surfaceAt = (x: number, z: number): Surface => {
+  if (nearStructure(world.structures, x, z, 0.2)) return 'metal';
+  const h = heightAt(x, z, world.seed);
+  if (h < waterLevel.value + 0.15) return 'water';
+  return shown > 0.3 ? 'grass' : 'dust';
+};
 const stepper = new FixedStepper(SIM_DT);
 let shown = world.terraform;
 let last = performance.now();
@@ -609,6 +629,20 @@ function frame(now: number) {
   euler.set(pitch, yaw, 0);
   camera.quaternion.setFromEuler(euler);
 
+  fwdTmp.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  gameAudio.update({
+    dt,
+    x: player.pos.x,
+    y: eye[1],
+    z: player.pos.z,
+    grounded: player.grounded,
+    sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+    fwd: fwdTmp,
+    terraform: shown,
+    hour: world.time,
+    surface: surfaceAt(player.pos.x, player.pos.z),
+    indoors: structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+  });
   env.apply(shown, world.time, camera.position);
   water.update(shown, camera, dt * waterWarp);
   water.material.uniforms.uTime.value = now / 1000;
@@ -695,6 +729,8 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 (window as unknown as { __game: unknown }).__game = {
+  audio,
+  gameAudio,
   world,
   player,
   camera,
