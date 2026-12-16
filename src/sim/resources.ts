@@ -1,5 +1,6 @@
 /**
- * Loose basic resources lying on the ground (scrap, silica, clay, a little alloy), picked up with the Reclaimer.
+ * Loose basic resources lying on the ground (scrap, silica, clay, water crystals, a little alloy), picked up with
+ * the Reclaimer.
  * Positions are a pure function of the seed; the world only stores which ones were taken (`world.gathered`).
  * A denser field lies just outside the Vault so the first minutes have something to collect.
  */
@@ -18,10 +19,12 @@ export interface ResourceNode {
 }
 
 const WEIGHTS: [string, number][] = [
-  ['scrap', 0.38],
-  ['silica', 0.3],
-  ['clay', 0.2],
-  ['alloy', 0.12],
+  ['scrap', 0.33],
+  ['silica', 0.26],
+  ['clay', 0.17],
+  ['alloy', 0.11],
+  // frost-bound water crystals: the player's drinking water comes from these (Workbench makes Water Flasks)
+  ['water_crystal', 0.13],
 ];
 function pick(t: number): string {
   let a = 0;
@@ -34,7 +37,7 @@ function pick(t: number): string {
 
 const PER_CHUNK = 6;
 /** Outside the Vault airlock (model +z) the ground opens onto the basin. */
-const FIELD = { x: 1, z: 22, r0: 6, r1: 34, count: 18 };
+const FIELD = { x: 1, z: 22, r0: 6, r1: 34, count: 20 };
 
 function clear(x: number, z: number, seed: number): boolean {
   for (const l of LANDMARKS) {
@@ -78,8 +81,18 @@ let field: { seed: number; nodes: ResourceNode[] } | null = null;
 function fieldNodes(seed: number): ResourceNode[] {
   if (field?.seed === seed) return field.nodes;
   const nodes: ResourceNode[] = [];
-  // the first few are guaranteed and close: two of each common kind
-  const firsts = ['scrap', 'silica', 'clay', 'scrap', 'silica', 'clay', 'alloy'];
+  // the first few are guaranteed and close: two of each common kind, and enough water crystals for a flask
+  const firsts = [
+    'scrap',
+    'silica',
+    'clay',
+    'water_crystal',
+    'scrap',
+    'silica',
+    'clay',
+    'water_crystal',
+    'alloy',
+  ];
   for (let i = 0; i < 400 && nodes.length < FIELD.count; i++) {
     const a = hash2(i, 11, seed) * Math.PI * 2;
     const r =

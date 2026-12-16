@@ -193,6 +193,18 @@ function materials() {
       opacity: 0.92,
     }),
     clay: std({ map: clayTex, roughness: 0.52, metalness: 0 }),
+    // water crystals: clear blue ice with a faint inner glow so they read at a distance against the dust
+    ice: std({
+      color: 0x2c9be8,
+      roughness: 0.05,
+      metalness: 0,
+      emissive: 0x1466b8,
+      emissiveIntensity: 0.6,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.92,
+    }),
+    frost: std({ color: 0xdfeef4, roughness: 0.7, metalness: 0, flatShading: true }),
     fiber: std({ color: 0x9cad5e, roughness: 0.75, metalness: 0 }),
     twine: std({ color: 0x6b4a2b, roughness: 0.9 }),
     cellBody: std({ color: 0x23282d, roughness: 0.35, metalness: 0.7 }),
@@ -384,6 +396,40 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
         xf(
           crystal(r, h, s + i),
           [Math.cos(a) * d, 0.08, Math.sin(a) * d],
+          [Math.sin(a) * lean, 0, -Math.cos(a) * lean],
+        ),
+      ]);
+    }
+    return out;
+  },
+  water_crystal: (v) => {
+    const s = Math.floor(v * 1000) + 77;
+    const out: [string, THREE.BufferGeometry][] = [
+      [
+        'rock',
+        lumpy(new THREE.IcosahedronGeometry(0.19, 2), 0.05, 7, s).scale(1.3, 0.42, 1.1).translate(0, 0.04, 0),
+      ],
+      // a rime of frost crusted on the stone round the crystals' roots
+      [
+        'frost',
+        lumpy(new THREE.IcosahedronGeometry(0.13, 1), 0.04, 9, s + 1)
+          .scale(1.4, 0.35, 1.2)
+          .translate(0, 0.1, 0),
+      ],
+    ];
+    // fewer, fatter, taller crystals than silica, clustered and leaning out like a geode shard
+    const n = 4 + Math.floor(v * 3);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + v * 5;
+      const lean = i === 0 ? 0.08 : 0.3 + rnd(i, s, 1) * 0.35;
+      const h = i === 0 ? 0.26 + v * 0.06 : 0.1 + rnd(i, s, 2) * 0.14;
+      const r = i === 0 ? 0.05 : 0.03 + rnd(i, s, 3) * 0.025;
+      const d = i === 0 ? 0 : 0.05 + rnd(i, s, 4) * 0.06;
+      out.push([
+        'ice',
+        xf(
+          crystal(r, h, s + i),
+          [Math.cos(a) * d, 0.1, Math.sin(a) * d],
           [Math.sin(a) * lean, 0, -Math.cos(a) * lean],
         ),
       ]);

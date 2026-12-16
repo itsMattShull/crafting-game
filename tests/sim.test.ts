@@ -327,3 +327,101 @@ describe('workbench crafting', () => {
     expect(applyCommand(w, { type: 'craftItem', machine: 999, id: 'polymer' })).toBe(false);
   });
 });
+
+describe('water crystals', () => {
+  it('lie near the Vault and melt into a Water Flask at a workbench', async () => {
+    const { resourceNodes } = await import('../src/sim/resources');
+    const { CHUNK_SIZE } = await import('../src/sim/terrain');
+    const w = createWorld();
+    const near: string[] = [];
+    for (let cx = -2; cx <= 2; cx++)
+      for (let cz = -1; cz <= 3; cz++)
+        for (const n of resourceNodes(cx, cz, w.seed))
+          if (Math.hypot(n.x - 1, n.z - 22) < 40 && n.item === 'water_crystal') near.push(n.key);
+    expect(CHUNK_SIZE).toBeGreaterThan(0);
+    expect(near.length).toBeGreaterThanOrEqual(2);
+    w.free = true;
+    applyCommand(w, { type: 'placeMachine', machine: 'workbench', aimX: 3, aimZ: 18, rot: 0 });
+    w.free = false;
+    const bench = w.machines.find((m) => m.type === 'workbench')!;
+    // gathered with the Reclaimer like any ground resource
+    w.tools.push('reclaimer');
+    expect(applyCommand(w, { type: 'gather', key: near[0] })).toBe(true);
+    expect(applyCommand(w, { type: 'craftItem', machine: bench.id, id: 'water_flask' })).toBe(false);
+    expect(applyCommand(w, { type: 'gather', key: near[1] })).toBe(true);
+    expect(w.items).toEqual({ water_crystal: 2 });
+    expect(applyCommand(w, { type: 'craftItem', machine: bench.id, id: 'water_flask' })).toBe(true);
+    expect(w.items).toEqual({ water_flask: 1 });
+  });
+});
+
+describe('machines indoors', () => {
+  const base = () => {
+    const w = createWorld();
+    w.free = true;
+    applyCommand(w, { type: 'place', piece: 'room', aimX: 40, aimZ: 0, variant: 0, rot: 0 });
+    return { w, room: w.structures[0] };
+  };
+  it('puts a workbench on a room floor, but not grass spreaders', () => {
+    const { w, room } = base();
+    const bench = {
+      type: 'placeMachine' as const,
+      machine: 'workbench',
+      aimX: room.x,
+      aimZ: room.z - 1.8,
+      rot: 0,
+    };
+    expect(applyCommand(w, bench)).toBe(true);
+    const m = w.machines[0];
+    expect(m.y).toBeCloseTo(room.y, 5);
+    // grass spreaders are outdoor machines
+    expect(
+      applyCommand(w, { type: 'placeMachine', machine: 'grass_1', aimX: room.x, aimZ: room.z + 1.5, rot: 0 }),
+    ).toBe(false);
+    // not through the wall
+    expect(applyCommand(w, { ...bench, aimZ: room.z - 2.9 })).toBe(false);
+  });
+  it('keeps doorways clear', () => {
+    const { w, room } = base();
+    applyCommand(w, { type: 'place', piece: 'door', aimX: room.x + 4, aimZ: room.z, variant: 0, rot: 0 });
+    expect(w.doors.length).toBe(1);
+    // right in front of the door (bench turned to run along the wall)
+    expect(
+      applyCommand(w, {
+        type: 'placeMachine',
+        machine: 'workbench',
+        aimX: room.x + 2.9,
+        aimZ: room.z,
+        rot: 1,
+      }),
+    ).toBe(false);
+    // the same spot on the far wall, which has no door, is fine
+    expect(
+      applyCommand(w, {
+        type: 'placeMachine',
+        machine: 'workbench',
+        aimX: room.x - 2.9,
+        aimZ: room.z,
+        rot: 1,
+      }),
+    ).toBe(true);
+  });
+  it('is taken apart with its building', () => {
+    const { w, room } = base();
+    w.free = false;
+    w.items = { scrap: 99, alloy: 99, silica: 99, clay: 99, circuit: 99, cell: 99, polymer: 99 };
+    expect(
+      applyCommand(w, { type: 'placeMachine', machine: 'workbench', aimX: room.x, aimZ: room.z, rot: 0 }),
+    ).toBe(true);
+    expect(applyCommand(w, { type: 'remove', id: room.id })).toBe(true);
+    expect(w.machines.length).toBe(0);
+  });
+  it('aims at the floor from inside a building', async () => {
+    const { aimRay } = await import('../src/sim/build');
+    const { w, room } = base();
+    const hit = aimRay(w, [room.x, room.y + 1.6, room.z], [0, -0.6, -0.8]);
+    expect(hit?.structure?.id).toBe(room.id);
+    expect(hit!.point[1]).toBeCloseTo(room.y, 5);
+    expect(Math.hypot(hit!.point[0] - room.x, hit!.point[2] - room.z)).toBeGreaterThan(1.5);
+  });
+});

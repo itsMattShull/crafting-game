@@ -15,7 +15,7 @@ export interface ItemMeta {
 const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
   water_flask: {
     label: 'Water Flask',
-    desc: 'Clean water from the vault tanks. Use it to restore 40 water.',
+    desc: 'Clean drinking water, melted down from water crystals at a Workbench. Use it to restore 40 water.',
     color: '#5fb7e5',
   },
   berry: {

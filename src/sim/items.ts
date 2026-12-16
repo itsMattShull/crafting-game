@@ -1,6 +1,6 @@
 /** Resource items the player carries and spends. Pure data. */
 export type ItemId =
-  'scrap' | 'alloy' | 'silica' | 'clay' | 'fiber' | 'cell' | 'circuit' | 'polymer' | 'seed';
+  'scrap' | 'alloy' | 'silica' | 'clay' | 'water_crystal' | 'fiber' | 'cell' | 'circuit' | 'polymer' | 'seed';
 
 export interface ItemDef {
   label: string;
@@ -15,6 +15,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   alloy: { label: 'Salvaged Alloy', color: '#d6a35c', glyph: 'Al' },
   silica: { label: 'Dust Silica', color: '#d9c7a0', glyph: 'Si' },
   clay: { label: 'Clay', color: '#c0694a', glyph: 'Cl' },
+  water_crystal: { label: 'Water Crystal', color: '#6cc8ee', glyph: 'Wc' },
   fiber: { label: 'Plant Fiber', color: '#79b85a', glyph: 'Fb' },
   cell: { label: 'Power Cell', color: '#5ad1e6', glyph: 'Pc' },
   circuit: { label: 'Circuit Board', color: '#3fa56a', glyph: 'Cb' },
@@ -33,7 +34,7 @@ export type Items = Record<string, number>;
 export const MAX_STACK = 1;
 
 /** Ground resources the Reclaimer picks up out in the world. */
-export const BASIC_RESOURCES = ['scrap', 'silica', 'clay', 'alloy'] as const;
+export const BASIC_RESOURCES = ['scrap', 'silica', 'clay', 'alloy', 'water_crystal'] as const;
 
 /** Hand tools: held in the right hand, chosen from the hotbar, never take backpack slots. */
 export type ToolId = 'reclaimer' | 'shovel';
@@ -65,6 +66,8 @@ export const WORKBENCH_RECIPES: { id: string; cost: Items }[] = [
   { id: 'filter_mk1', cost: { scrap: 1, silica: 2 } },
   { id: 'oxygen_canister', cost: { alloy: 1, cell: 1 } },
   { id: 'breather', cost: { scrap: 2, silica: 2, alloy: 1 } },
+  // water crystals melt down into drinking water (Matt, 2026-12-16)
+  { id: 'water_flask', cost: { water_crystal: 2 } },
 ];
 
 /** A generous kit (debug ?rich=1 and tests); a real new world starts with an empty pack. */
