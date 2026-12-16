@@ -92,6 +92,8 @@ export class Landmarks {
   readonly items = new Map<LandmarkId, LandmarkInstance>();
   /** 0 closed .. 1 open */
   airlockOpen = 0;
+  /** Called when the airlock door starts opening (true) or closing (false). */
+  onDoor: ((open: boolean) => void) | null = null;
   private airlockTarget = 0;
   private airlockDoor: THREE.Object3D | null = null;
   private airlockBase = new THREE.Vector3();
@@ -214,6 +216,7 @@ export class Landmarks {
     if (this.airlockDoor) {
       const [lx, lz] = worldToLocal(LANDMARK_BY_ID.vault, px, pz);
       const near = Math.hypot(lx, lz - 4.75) < 2.6;
+      if (near !== (this.airlockTarget === 1)) this.onDoor?.(near);
       this.airlockTarget = near ? 1 : 0;
       const speed = dt / 0.8;
       this.airlockOpen += Math.max(-speed, Math.min(speed, this.airlockTarget - this.airlockOpen));
