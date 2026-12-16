@@ -8,6 +8,8 @@ export interface AudioFrame {
   y: number;
   z: number;
   grounded: boolean;
+  /** Movement keys held. Steps only count while the player is actually walking (no steps from settling or sliding). */
+  moving?: boolean;
   sprint: boolean;
   /** Camera forward vector, for 3D placement. */
   fwd: { x: number; y: number; z: number };
@@ -51,7 +53,8 @@ export class GameAudio {
     // footsteps: one step per stride walked while on the ground
     if (!Number.isNaN(this.px)) {
       const d = Math.hypot(f.x - this.px, f.z - this.pz);
-      if (f.grounded && d < 2 && d > 1e-4) {
+      if (f.moving === false) this.stride = 0;
+      else if (f.grounded && d < 2 && d > 0.004) {
         this.stride += d;
         const len = f.sprint ? 3.0 : 2.2;
         if (this.stride >= len) {

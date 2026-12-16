@@ -14,12 +14,15 @@ import {
   type Machine,
   type MachineType,
 } from './machines';
-import { starterItems, type Items } from './items';
+import { TOOL_RECIPES, type Items, type ToolId } from './items';
+import { addTo, roomFor, takeFrom } from './inventory';
+import { findResource } from './resources';
+import { inventorySlots } from './survival';
 import { applyConsumable, createPlayerState, isConsumable, type PlayerState } from './survival';
 import { GEAR } from '../data/gear';
 import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
-import { cacheSites } from './caches';
+import { CACHE_SLOTS, cacheSites } from './caches';
 import { MACHINE_DATA } from './machine-data.gen';
 
 export const SIM_DT = 1 / 60;
@@ -44,11 +47,27 @@ export interface WorldState {
   inventory: Record<CropKind, number>;
   /** Ids of scavenge caches already opened (see sim/caches.ts). */
   collected: number[];
+  /** Contents of opened caches (`cache:<id>`) and storage machines (`machine:<id>`). */
+  containers: Record<string, Items>;
+  /** Keys of ground resources already reclaimed (see sim/resources.ts). */
+  gathered: string[];
+  /** Items lying on the ground (deconstruction refunds that did not fit in the pack). */
+  drops: Drop[];
+  /** Hand tools the player owns (hotbar). */
+  tools: ToolId[];
   /** Multiplier on crop growth time (debug: ?grow=10). */
   growRate: number;
   nextId: number;
   /** Hour of day, 0..24. */
   time: number;
+}
+
+export interface Drop {
+  id: number;
+  item: string;
+  x: number;
+  y: number;
+  z: number;
 }
 
 /** Real seconds for a full day/night cycle. */
@@ -72,8 +91,64 @@ export type Command =
   | { type: 'equipGear'; id: string }
   | { type: 'unequipGear'; slot: number }
   | { type: 'useItem'; id: string }
-  /** Open a scavenge cache (loot comes from the seed, so a server can validate it). */
-  | { type: 'collectCache'; id: number };
+  /** Open a scavenge cache for the first time: its loot (from the seed) becomes the cache's contents. */
+  | { type: 'openCache'; id: number }
+  /** Move one item between the pack and a container (`take` = container to pack). */
+  | { type: 'transfer'; container: string; id: string; dir: 'take' | 'put' }
+  | { type: 'craftTool'; tool: ToolId }
+  /** Reclaim a ground resource into the pack. */
+  | { type: 'gather'; key: string }
+  | { type: 'pickupDrop'; id: number };
+
+const FOOD = new Set(['berry', 'potato', 'gourd']);
+/** Slots of a storage machine by level. */
+export const STORAGE_SLOTS = [16, 24, 32];
+
+/** How many more of `id` the backpack can take. Food (in `inventory`) shares the pack's slots. */
+export function packRoom(state: WorldState, id: string): number {
+  const cap = inventorySlots(state.player);
+  const inv = state.inventory as Record<string, number>;
+  return FOOD.has(id) ? roomFor(id, cap, inv, state.items) : roomFor(id, cap, state.items, inv);
+}
+/** Puts up to `n` of `id` in the pack; returns how many fit. */
+export function giveToPack(state: WorldState, id: string, n: number): number {
+  const k = Math.min(n, packRoom(state, id));
+  if (k <= 0) return 0;
+  if (FOOD.has(id)) (state.inventory as Record<string, number>)[id] += k;
+  else addTo(state.items, id, k);
+  return k;
+}
+function takeFromPack(state: WorldState, id: string, n: number): number {
+  if (FOOD.has(id)) {
+    const inv = state.inventory as Record<string, number>;
+    const k = Math.min(inv[id] ?? 0, n);
+    inv[id] -= k;
+    return k;
+  }
+  return takeFrom(state.items, id, n);
+}
+/** Slots of a container key (opened cache or storage machine); 0 if it does not exist. */
+export function containerSlots(state: WorldState, key: string): number {
+  if (key.startsWith('cache:')) return state.collected.includes(Number(key.slice(6))) ? CACHE_SLOTS : 0;
+  if (key.startsWith('machine:')) {
+    const m = state.machines.find((x) => x.id === Number(key.slice(8)));
+    if (!m || MACHINE_DATA[m.type]?.family !== 'storage') return 0;
+    return STORAGE_SLOTS[Math.max(0, (MACHINE_DATA[m.type].level || 1) - 1)] ?? STORAGE_SLOTS[0];
+  }
+  return 0;
+}
+/** Refunds a cost into the pack; whatever does not fit is dropped on the ground around (x, z). */
+function refundOrDrop(state: WorldState, cost: Items, x: number, y: number, z: number): void {
+  let k = 0;
+  for (const [id, n] of Object.entries(cost)) {
+    const left = n - giveToPack(state, id, n);
+    for (let i = 0; i < left; i++, k++) {
+      const a = k * 2.399; // golden-angle spiral so the pile spreads out
+      const r = 0.6 + Math.sqrt(k) * 0.45;
+      state.drops.push({ id: state.nextId++, item: id, x: x + Math.cos(a) * r, y, z: z + Math.sin(a) * r });
+    }
+  }
+}
 
 export function createWorld(seed = 1337): WorldState {
   return {
@@ -84,10 +159,14 @@ export function createWorld(seed = 1337): WorldState {
     structures: [],
     doors: [],
     machines: [],
-    items: { ...starterItems(), water_flask: 3, oxygen_canister: 1, filter_mk1: 1 },
+    items: {},
     player: createPlayerState(),
     inventory: { berry: 0, potato: 0, gourd: 0 },
     collected: [],
+    containers: {},
+    gathered: [],
+    drops: [],
+    tools: ['shovel'],
     growRate: 1,
     nextId: 1,
     time: 10.5,
@@ -107,6 +186,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
         const cost = pieceCost(p.type);
         if (!canAfford(state.items, cost)) return false;
         spend(state.items, cost);
+        prune(state.items);
       }
       if (isDoorType(p.type)) {
         state.doors.push({
@@ -139,7 +219,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     }
     case 'unequipGear': {
       const id = state.player.gear[cmd.slot];
-      if (!id) return false;
+      if (!id || packRoom(state, id) < 1) return false;
       state.player.gear[cmd.slot] = null;
       state.items[id] = (state.items[id] ?? 0) + 1;
       return true;
@@ -152,11 +232,49 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       else if (--state.items[cmd.id] <= 0) delete state.items[cmd.id];
       return true;
     }
-    case 'collectCache': {
+    case 'openCache': {
       const site = cacheSites(state.seed).find((c) => c.id === cmd.id);
       if (!site || state.collected.includes(site.id)) return false;
       state.collected.push(site.id);
-      for (const [k, n] of Object.entries(site.loot)) state.items[k] = (state.items[k] ?? 0) + n;
+      state.containers[`cache:${site.id}`] = { ...site.loot };
+      return true;
+    }
+    case 'transfer': {
+      const cap = containerSlots(state, cmd.container);
+      if (!cap) return false;
+      const box = (state.containers[cmd.container] ??= {});
+      if (cmd.dir === 'take') {
+        if (!((box[cmd.id] ?? 0) > 0) || packRoom(state, cmd.id) < 1) return false;
+        takeFrom(box, cmd.id, 1);
+        giveToPack(state, cmd.id, 1);
+      } else {
+        if (roomFor(cmd.id, cap, box) < 1 || takeFromPack(state, cmd.id, 1) < 1) return false;
+        addTo(box, cmd.id, 1);
+      }
+      return true;
+    }
+    case 'craftTool': {
+      const cost = TOOL_RECIPES[cmd.tool];
+      if (!cost || state.tools.includes(cmd.tool)) return false;
+      if (!state.free) {
+        if (!canAfford(state.items, cost)) return false;
+        spend(state.items, cost);
+        for (const k of Object.keys(cost)) if ((state.items[k] ?? 0) <= 0) delete state.items[k];
+      }
+      state.tools.push(cmd.tool);
+      return true;
+    }
+    case 'gather': {
+      if (!state.tools.includes('reclaimer') || state.gathered.includes(cmd.key)) return false;
+      const node = findResource(cmd.key, state.seed);
+      if (!node || giveToPack(state, node.item, 1) < 1) return false;
+      state.gathered.push(cmd.key);
+      return true;
+    }
+    case 'pickupDrop': {
+      const i = state.drops.findIndex((d) => d.id === cmd.id);
+      if (i < 0 || giveToPack(state, state.drops[i].item, 1) < 1) return false;
+      state.drops.splice(i, 1);
       return true;
     }
     case 'setTime':
@@ -184,7 +302,14 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'removeMachine': {
       const i = state.machines.findIndex((m) => m.id === cmd.id);
       if (i < 0) return false;
-      if (!state.free) refund(state.items, machineCost(state.machines[i].type));
+      const m = state.machines[i];
+      if (!state.free) refundOrDrop(state, machineCost(m.type), m.x, m.y, m.z);
+      // a storage locker spills what it held
+      const box = state.containers[`machine:${m.id}`];
+      if (box) {
+        refundOrDrop(state, box, m.x, m.y, m.z);
+        delete state.containers[`machine:${m.id}`];
+      }
       state.machines.splice(i, 1);
       return true;
     }
@@ -221,14 +346,15 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'harvest': {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m?.crop || !cropStage(m.crop.growth).ripe) return false;
-      state.inventory[m.crop.kind]++;
+      if (giveToPack(state, m.crop.kind, 1) < 1) return false;
       m.crop.growth = 0; // the bed replants itself
       return true;
     }
     case 'remove': {
       const i = state.structures.findIndex((s) => s.id === cmd.id);
       if (i < 0) return false;
-      if (!state.free) refund(state.items, pieceCost(state.structures[i].type));
+      const st = state.structures[i];
+      if (!state.free) refundOrDrop(state, pieceCost(st.type), st.x, st.y, st.z);
       state.structures.splice(i, 1);
       pruneDoors(state);
       return true;
@@ -236,7 +362,8 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'removeDoor': {
       const i = state.doors.findIndex((d) => d.id === cmd.id);
       if (i < 0) return false;
-      if (!state.free) refund(state.items, pieceCost('door'));
+      const d = state.doors[i];
+      if (!state.free) refundOrDrop(state, pieceCost('door'), d.x, d.y, d.z);
       state.doors.splice(i, 1);
       return true;
     }
@@ -247,6 +374,10 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       return true;
     }
   }
+}
+
+function prune(items: Items): void {
+  for (const k of Object.keys(items)) if (!(items[k] > 0)) delete items[k];
 }
 
 /** Drop doors that no longer sit on an exterior wall (the wall was removed, or a room joined against it). */

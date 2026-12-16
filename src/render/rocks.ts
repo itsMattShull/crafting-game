@@ -54,8 +54,15 @@ function rockMaterial() {
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** Instanced rocks for one chunk: one InstancedMesh per kit variant. */
-export function buildRocks(
+type RockItem = { s: Scatter; scale: number; sink: number };
+export interface RockPlan {
+  byKind: Record<RockKind, RockItem[]>;
+  /** horizontal discs (x, z, r) covered by rocks, so other props are not planted inside them */
+  discs: [number, number, number][];
+}
+
+/** Where a chunk's rocks go. Pure placement (no meshes), so neighbouring chunks can check against it too. */
+export function planRocks(
   cx: number,
   cz: number,
   seed: number,
@@ -63,18 +70,20 @@ export function buildRocks(
   blocked: (x: number, z: number) => boolean,
   hf: HeightFn | undefined,
   rng: (a: number, b: number, i: number, salt: number) => number,
-  solids?: PropSolid[],
-): THREE.InstancedMesh[] {
-  if (!kit || !kit.length) return [];
+): RockPlan {
+  const byKind: Record<RockKind, RockItem[]> = { boulder: [], slab: [], spire: [], chunk: [] };
+  const discs: [number, number, number][] = [];
+  if (!kit || !kit.length) return { byKind, discs };
   const n = [0, 1, 0] as [number, number, number];
   const slopeOf = (s: Scatter) => 1 - normalAt(s.x, s.z, seed, n, hf)[1];
   const free = (s: Scatter) => !blocked(s.x, s.z);
-
-  type Item = { s: Scatter; scale: number; sink: number };
-  const byKind: Record<RockKind, Item[]> = { boulder: [], slab: [], spire: [], chunk: [] };
+  const radiusOf = (kind: RockKind) =>
+    Math.max(0.3, ...kit!.filter((v) => v.kind === kind).map((v) => v.geometry.boundingSphere?.radius ?? 1));
   const push = (kind: RockKind, s: Scatter, lo: number, hi: number, salt: number) => {
     const t = hash2(Math.round(s.x * 13), Math.round(s.z * 13), seed + salt);
-    byKind[kind].push({ s, scale: lerp(lo, hi, t), sink: lerp(0.1, 0.2, s.threshold) });
+    const scale = lerp(lo, hi, t);
+    byKind[kind].push({ s, scale, sink: lerp(0.1, 0.2, s.threshold) });
+    discs.push([s.x, s.z, radiusOf(kind) * scale * 0.85]);
   };
 
   for (const s of scatterChunk(cx, cz, seed, 3, Math.round(9 * density), rng, 0).filter(free)) {
@@ -109,7 +118,28 @@ export function buildRocks(
   for (const s of scatterChunk(cx, cz, seed, 7, Math.round(10 * density), rng, 0).filter(free)) {
     if (slopeOf(s) * 6 > s.threshold) push('spire', s, 0.8, 1.6, 5);
   }
+  return { byKind, discs };
+}
 
+/** True when (x, z) with clearance `pad` falls inside one of the rock discs. */
+export function inRocks(
+  discs: readonly [number, number, number][],
+  x: number,
+  z: number,
+  pad: number,
+): boolean {
+  for (const [rx, rz, r] of discs) {
+    const d = r + pad;
+    if ((x - rx) * (x - rx) + (z - rz) * (z - rz) < d * d) return true;
+  }
+  return false;
+}
+
+/** Instanced rocks for one chunk: one InstancedMesh per kit variant. */
+export function buildRocks(plan: RockPlan, solids?: PropSolid[]): THREE.InstancedMesh[] {
+  if (!kit || !kit.length) return [];
+  type Item = RockItem;
+  const { byKind } = plan;
   const out: THREE.InstancedMesh[] = [];
   const mat = rockMaterial();
   const m = new THREE.Matrix4();

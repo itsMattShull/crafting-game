@@ -27,43 +27,44 @@ export interface CacheSite {
   loot: Items;
 }
 
+// Small hauls: every item takes its own slot (MAX_STACK = 1), so a full cache is a full trip home.
 const LOOT: Record<CacheKind, [string, number, number][]> = {
   salvage_crate_a: [
-    ['scrap', 6, 12],
-    ['silica', 2, 5],
-    ['alloy', 0, 2],
+    ['scrap', 2, 4],
+    ['silica', 1, 2],
+    ['alloy', 0, 1],
   ],
   salvage_crate_b: [
-    ['scrap', 8, 14],
-    ['fiber', 1, 4],
-    ['clay', 0, 3],
+    ['scrap', 2, 4],
+    ['fiber', 1, 2],
+    ['clay', 0, 2],
   ],
   salvage_crate_c: [
-    ['scrap', 5, 10],
-    ['polymer', 1, 3],
-    ['alloy', 0, 2],
+    ['scrap', 2, 3],
+    ['polymer', 1, 2],
+    ['alloy', 0, 1],
   ],
   field_locker: [
     ['circuit', 1, 2],
-    ['cell', 1, 2],
-    ['polymer', 2, 4],
-    ['scrap', 2, 5],
+    ['cell', 1, 1],
+    ['polymer', 1, 2],
+    ['scrap', 1, 2],
   ],
   seed_box: [
     ['seed', 2, 3],
-    ['fiber', 3, 6],
+    ['fiber', 1, 3],
   ],
   dust_mound: [
-    ['silica', 6, 12],
-    ['clay', 4, 9],
-    ['scrap', 0, 4],
+    ['silica', 2, 4],
+    ['clay', 2, 3],
+    ['scrap', 0, 1],
   ],
   warden_cache: [
-    ['alloy', 4, 7],
-    ['cell', 2, 3],
-    ['circuit', 2, 3],
+    ['alloy', 2, 3],
+    ['cell', 1, 2],
+    ['circuit', 1, 2],
     ['oxygen_canister', 1, 1],
-    ['water_flask', 1, 2],
+    ['water_flask', 1, 1],
   ],
 };
 const COMMON: CacheKind[] = [
@@ -81,8 +82,23 @@ const COMMON: CacheKind[] = [
 /** Seconds a buried mound takes to dig out before its hatch opens. */
 export const DIG_SECONDS = 3;
 
+/** Slots in a cache once it is open (it can hold things the player leaves in it, too). */
+export const CACHE_SLOTS = 12;
+
+/**
+ * The supply locker by the Vault airlock: exactly what the first Reclaimer needs, plus a little water and air.
+ * Always cache id 1.
+ */
+export const STARTER_CACHE = {
+  kind: 'field_locker' as CacheKind,
+  x: 4.2,
+  z: 15.5,
+  loot: { scrap: 2, circuit: 1, cell: 1, water_flask: 1, oxygen_canister: 1 } as Items,
+};
+
 const cache = new Map<number, CacheSite[]>();
 
+/** Few, far apart: the starter locker, a thin scatter over the basin, and a Warden cache by each landmark. */
 export function cacheSites(seed: number): CacheSite[] {
   const hit = cache.get(seed);
   if (hit) return hit;
@@ -103,33 +119,26 @@ export function cacheSites(seed: number): CacheSite[] {
     });
     out.push({ id, kind, x, z, y: heightAt(x, z, seed), rot: hash2(id, 7, seed) * Math.PI * 2, loot });
   };
-  // 1. a first ring right outside the vault so the opening has something to find
-  for (let i = 0; i < 400 && out.length < 8; i++) {
-    const a = hash2(i, 1, seed) * Math.PI * 2;
-    const r = 14 + hash2(i, 2, seed) * 24;
-    tryPlace(COMMON[i % COMMON.length], Math.sin(a) * r + 2, 9 + Math.cos(a) * r, 9);
+  // 1. the starter locker (id 1), turned to face the airlock
+  {
+    const { x, z, kind, loot } = STARTER_CACHE;
+    out.push({ id: 1, kind, x, z, y: heightAt(x, z, seed), rot: Math.PI + 0.5, loot: { ...loot } });
   }
-  // 2. a wider scatter
-  for (let i = 400; i < 4000 && out.length < 60; i++) {
+  // 2. a thin scatter over the basin, never close to the Vault (the ground there has loose resources instead)
+  for (let i = 400; i < 4000 && out.length < 15; i++) {
     const a = hash2(i, 1, seed) * Math.PI * 2;
-    const r = 40 + hash2(i, 2, seed) * 260;
-    tryPlace(COMMON[i % COMMON.length], Math.sin(a) * r, Math.cos(a) * r, 22);
+    const r = 70 + hash2(i, 2, seed) * 250;
+    tryPlace(COMMON[i % COMMON.length], Math.sin(a) * r, Math.cos(a) * r, 70);
   }
-  // 3. a Warden cache and a locker near every landmark except the Vault
+  // 3. a Warden cache near every landmark except the Vault
   for (const l of LANDMARKS) {
     if (l.id === 'vault' || l.id === 'annex') continue;
-    let placed = 0;
-    for (let i = 0; i < 300 && placed < 2; i++) {
+    for (let i = 0; i < 300; i++) {
       const a = hash2(i, 5, seed + l.x) * Math.PI * 2;
       const r = 26 + hash2(i, 6, seed + l.z) * 16;
       const before = out.length;
-      tryPlace(
-        placed === 0 ? 'warden_cache' : 'field_locker',
-        l.x + Math.sin(a) * r,
-        l.z + Math.cos(a) * r,
-        8,
-      );
-      if (out.length > before) placed++;
+      tryPlace('warden_cache', l.x + Math.sin(a) * r, l.z + Math.cos(a) * r, 8);
+      if (out.length > before) break;
     }
   }
   cache.set(seed, out);

@@ -7,6 +7,7 @@ import { SLOT_COUNT, deleteSave, listSaves, loadSave, type SaveData, type SaveSu
 import { getSettings, setSettings } from '../settings';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from '../render/quality';
 import { closeMenu, isMenuOpen, isPaused, onMenuChange, openMenu } from './state';
+import { createGlobe, type Globe } from './globe';
 
 export type StartChoice = { mode: 'new'; name: string; slot: number } | { mode: 'load'; save: SaveData };
 
@@ -113,10 +114,28 @@ export function runStartMenu(): Promise<StartChoice> {
     openMenu('start');
     const screen = el('div', 'rg-screen start');
     document.body.append(screen);
-    const show = (...nodes: HTMLElement[]) => screen.replaceChildren(...nodes);
+    // swap the card, keep the globe canvas and its caption
+    const show = (...nodes: HTMLElement[]) => {
+      for (const c of [...screen.children])
+        if (!c.classList.contains('rg-globe') && !c.classList.contains('rg-globe-cap')) c.remove();
+      screen.append(...nodes);
+    };
     let saves: (SaveSummary | null)[] = Array(SLOT_COUNT).fill(null);
+    // the planet as the player last left it, turning behind the menu
+    let globe: Globe | null = null;
+    const latest = () =>
+      saves.reduce<SaveSummary | null>((a, s) => (s && (!a || s.savedAt > a.savedAt) ? s : a), null);
+    const showLatest = () => {
+      const l = latest();
+      globe?.setRestoration(
+        l?.restoration ?? 0,
+        l ? `${l.name} · ${Math.round(l.restoration * 100)}% restored` : '',
+      );
+    };
 
     const finish = (choice: StartChoice) => {
+      globe?.dispose();
+      globe = null;
       const loading = el('div', 'rg-loading', choice.mode === 'new' ? 'Creating world…' : 'Loading world…');
       document.body.append(loading);
       screen.remove();
@@ -146,6 +165,10 @@ export function runStartMenu(): Promise<StartChoice> {
       saves.forEach((s, i) => {
         if (!s) return;
         const row = el('div', 'rg-slot');
+        row.addEventListener('mouseenter', () =>
+          globe?.setRestoration(s.restoration, `${s.name} · ${Math.round(s.restoration * 100)}% restored`),
+        );
+        row.addEventListener('mouseleave', showLatest);
         const info = el(
           'div',
           '',
@@ -216,6 +239,9 @@ export function runStartMenu(): Promise<StartChoice> {
 
     void listSaves().then((s) => {
       saves = s;
+      const l = latest();
+      globe = createGlobe(screen, l?.restoration ?? 0);
+      showLatest();
       home();
     });
   });

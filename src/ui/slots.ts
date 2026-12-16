@@ -1,0 +1,75 @@
+/** Shared inventory slot rendering (backpack, containers): item pictures, counts and hover tooltips. */
+import { itemIcon } from '../render/icons';
+import { itemMeta, type ItemMeta } from './itemmeta';
+
+function svgIcon(m: ItemMeta): string {
+  const c = m.color;
+  if (m.kind === 'gear')
+    return `<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="9" fill="none" stroke="${c}" stroke-width="5" stroke-dasharray="5 3.2"/><circle cx="16" cy="16" r="5.2" fill="${c}"/><circle cx="16" cy="16" r="2" fill="#10181c"/></svg>`;
+  if (m.kind === 'consumable')
+    return `<svg viewBox="0 0 32 32"><circle cx="16" cy="17" r="10" fill="${c}"/><circle cx="12.5" cy="13.5" r="3" fill="#fff" opacity=".3"/><path d="M16 7c0-3 2-4.5 4.5-4.5" stroke="#6d8f3b" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>`;
+  return `<svg viewBox="0 0 32 32"><polygon points="16,3 28,10 25,25 12,29 4,18 7,8" fill="${c}"/><polygon points="16,3 28,10 16,15 7,8" fill="#fff" opacity=".28"/><polygon points="16,15 28,10 25,25 12,29" fill="#000" opacity=".22"/></svg>`;
+}
+
+/** The picture for an item: a render of its 3D model when it has one, else a drawn glyph. */
+export function iconHtml(id: string): string {
+  let url: string | null;
+  try {
+    url = itemIcon(id);
+  } catch {
+    url = null;
+  }
+  return url ? `<img class="ic" src="${url}" alt="" draggable="false"/>` : svgIcon(itemMeta(id));
+}
+
+export interface Tip {
+  show(el: HTMLElement, id: string, extra: string): void;
+  hide(): void;
+}
+
+/** A tooltip living inside `frame` (positioned relative to it). */
+export function makeTip(frame: HTMLElement): Tip {
+  const tip = document.createElement('div');
+  tip.className = 'bp-tip';
+  tip.hidden = true;
+  frame.appendChild(tip);
+  return {
+    show(el, id, extra) {
+      const m = itemMeta(id);
+      tip.innerHTML = `<h3>${m.label}</h3><p>${m.desc}</p>${extra ? `<p class="act">${extra}</p>` : ''}`;
+      tip.hidden = false;
+      const fr = frame.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const w = 280;
+      let x = r.left - fr.left + r.width * 0.6;
+      if (x + w > fr.width - 8) x = r.left - fr.left - w + r.width * 0.4;
+      tip.style.left = `${Math.max(8, x)}px`;
+      tip.style.top = `${r.bottom - fr.top - 6}px`;
+    },
+    hide() {
+      tip.hidden = true;
+    },
+  };
+}
+
+export function slotEl(
+  tip: Tip,
+  id: string | null,
+  n: number,
+  extra: string,
+  onClick?: () => void,
+): HTMLElement {
+  const el = document.createElement('div');
+  el.className = 'bp-slot' + (id ? ' full' : '');
+  if (id) {
+    el.innerHTML = `${iconHtml(id)}${n > 1 ? `<b>${n}</b>` : ''}`;
+    el.addEventListener('mouseenter', () => tip.show(el, id, extra));
+    el.addEventListener('mouseleave', () => tip.hide());
+    if (onClick)
+      el.addEventListener('click', () => {
+        tip.hide();
+        onClick();
+      });
+  }
+  return el;
+}

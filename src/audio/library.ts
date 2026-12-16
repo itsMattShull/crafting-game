@@ -762,6 +762,29 @@ const interaction: SoundDef[] = [
     make: () => finishShot(D.mono(D.reverb(cacheOpen(), 0.16, 0.7, 0.5, 0.12)), 0.68, 0.12),
   },
   {
+    id: 'reclaim-beam',
+    category: 'Interaction',
+    title: 'Reclaimer beam',
+    desc: 'A soft electric hum that swells and settles while the Reclaimer pulls something in, with a faint shimmer on top. Repeats every 0.9 s while held.',
+    make: () => {
+      const len = 0.95;
+      let ph = 0;
+      const hum = D.gen(len, (t) => {
+        ph += (TAU * (118 + 14 * Math.sin(TAU * 1.1 * t))) / D.SR;
+        const env = D.smooth(0, 0.12, t) * (1 - D.smooth(0.7, len, t));
+        return (Math.sin(ph) * 0.6 + Math.sin(ph * 2) * 0.25 + Math.sin(ph * 3.01) * 0.12) * env;
+      });
+      const shimmer = D.mul(
+        D.bp(D.white(len, new Rng(77)), 3200, 3),
+        (t) => D.smooth(0, 0.2, t) * (1 - D.smooth(0.6, len, t)) * (0.5 + 0.5 * Math.sin(TAU * 9 * t)),
+      );
+      const out = D.buf(len);
+      D.mixInto(out, D.lp(hum, 1400), 0, 0.8);
+      D.mixInto(out, shimmer, 0, 0.12);
+      return D.normalize([D.fade(out, 0.01, 0.05)], 0.5);
+    },
+  },
+  {
     id: 'craft-complete',
     category: 'Interaction',
     title: 'Craft complete',

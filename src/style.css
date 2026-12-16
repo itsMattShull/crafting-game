@@ -217,3 +217,17 @@ body.playing #start {
 #title {
   display: none;
 }
+
+/* after the first entry, losing the mouse (e.g. Esc out of a menu) just shows a small pill; play goes on */
+#start.resume {
+  background: transparent;
+  place-items: end center;
+  padding-bottom: 22vh;
+}
+#start .resume-pill {
+  padding: 8px 18px;
+  border-radius: 6px;
+  background: rgba(10, 14, 16, 0.72);
+  color: #e9f1ee;
+  font: 600 15px system-ui;
+}

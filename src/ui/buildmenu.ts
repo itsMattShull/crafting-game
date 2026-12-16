@@ -1,5 +1,5 @@
 import './buildmenu.css';
-import { recipeIcon } from '../render/icons';
+import { itemIcon, recipeIcon } from '../render/icons';
 import { ITEMS, ITEM_ORDER } from '../sim/items';
 import { GROUPS, RECIPES, canAfford, isUnlocked, type Recipe } from '../sim/recipes';
 import type { WorldState } from '../sim/world';
@@ -15,9 +15,13 @@ export interface BuildMenuOptions {
   unlockAll?: boolean;
 }
 
+/** The item's rendered picture (from its 3D model), on a dark hex. */
 const hex = (id: string, size = 34) => {
+  const url = itemIcon(id);
   const d = ITEMS[id as keyof typeof ITEMS];
-  return `<div class="bm-hex" style="background:${d?.color ?? '#888'};width:${size}px;height:${size}px">${d?.glyph ?? '?'}</div>`;
+  return url
+    ? `<div class="bm-hex pic" style="width:${size}px;height:${size}px"><img src="${url}" alt="" draggable="false"/></div>`
+    : `<div class="bm-hex" style="background:${d?.color ?? '#888'};width:${size}px;height:${size}px">${d?.glyph ?? '?'}</div>`;
 };
 
 /** The Q construction menu: every buildable by group, with a hover panel showing what it costs. */
@@ -116,7 +120,7 @@ export function createBuildMenu(opts: BuildMenuOptions) {
     }
     bar.innerHTML = ITEM_ORDER.map(
       (id) =>
-        `<span><span class="dot" style="background:${ITEMS[id].color}"></span>${ITEMS[id].label} <b>${world.items[id] ?? 0}</b></span>`,
+        `<span>${itemIcon(id) ? `<img class="dot pic" src="${itemIcon(id)}" alt=""/>` : `<span class="dot" style="background:${ITEMS[id].color}"></span>`}${ITEMS[id].label} <b>${world.items[id] ?? 0}</b></span>`,
     ).join('');
   }
 
