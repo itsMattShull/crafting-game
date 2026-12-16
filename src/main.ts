@@ -45,7 +45,9 @@ import {
 import { heightAt, landmarkFloor } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
+import { Viewmodel } from './render/viewmodel';
 import { ITEMS } from './sim/items';
+import { DIG_SECONDS } from './sim/caches';
 import { LANDMARKS, SPAWN, inVaultAir } from './sim/landmark-data';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
@@ -224,6 +226,8 @@ void landmarks.loadRest();
 const caches = new CacheRenderer(world.seed);
 scene.add(caches.group);
 void caches.load();
+const viewmodel = new Viewmodel();
+void viewmodel.load();
 const spawnX = SPAWN.x;
 const spawnZ = SPAWN.z;
 // ?base=x,z adds a pre-built starter base (used to test building on slopes); the real game starts with nothing
@@ -453,7 +457,12 @@ function openCache(site: {
   z: number;
   loot: Record<string, number>;
 }) {
+  if (site.kind === 'dust_mound' && viewmodel.held !== 'shovel') {
+    vitalsToast('Equip the Shovel to dig this up (press 2)');
+    return;
+  }
   const secs = caches.open(site.id);
+  if (site.kind === 'dust_mound') viewmodel.dig(DIG_SECONDS, performance.now() / 1000);
   const at: [number, number, number] = [site.x, site.y + 0.4, site.z];
   audio.play(site.kind === 'dust_mound' ? 'dig-stroke' : 'pry', { pos: at });
   setTimeout(() => {
@@ -507,6 +516,8 @@ addEventListener('keydown', (e) => {
     buildMode = !buildMode;
     renderHotbar();
   }
+  if (!buildMode && (e.code === 'Digit1' || e.code === 'Digit2'))
+    viewmodel.equip(e.code === 'Digit1' ? 'hand' : 'shovel');
   if (buildMode && e.code === 'KeyR') {
     if (buildTab === 'machines') machineRot++;
     else if (placement?.snapped) variant++;
@@ -904,6 +915,13 @@ function frame(now: number) {
   syncStructures();
   syncLandmarks(dt, now / 1000);
   caches.update(dt, player.pos.x, player.pos.z, world.collected);
+  viewmodel.update(
+    dt,
+    now / 1000,
+    Math.hypot(player.pos.x - player.prev.x, player.pos.z - player.prev.z) * 60,
+    env,
+    innerWidth / innerHeight,
+  );
   {
     camera.updateMatrixWorld();
     fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
@@ -1023,6 +1041,12 @@ function frame(now: number) {
   renderer.info.reset(); // autoReset is off so draw/triangle counts cover every pass, not just the last
   const r0 = performance.now();
   post.composer.render();
+  if (viewmodel.ready && viewmodel.visible && !isMenuOpen()) {
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    renderer.render(viewmodel.scene, viewmodel.camera);
+    renderer.autoClear = true;
+  }
   profiler.cpuRenderMs += (performance.now() - r0 - profiler.cpuRenderMs) * 0.1;
   profiler.tick(now);
   const benchStatus = bench.tick(now);
