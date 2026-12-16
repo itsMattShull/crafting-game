@@ -148,6 +148,7 @@ describe('world', () => {
       items: { ...starterItems(), water_flask: 3, oxygen_canister: 1, filter_mk1: 1 },
       player: createPlayerState(),
       inventory: { berry: 0, potato: 0, gourd: 0 },
+      collected: [],
       growRate: 1,
       nextId: 1,
       time: 10.5,
@@ -226,5 +227,27 @@ describe('building on slopes', () => {
           refused = !applyCommand(w, { type: 'place', piece: 'room', aimX: x, aimZ: z, variant: 0, rot: 0 });
       }
     expect(refused).toBe(true);
+  });
+});
+
+describe('caches and landmarks', () => {
+  it('cache sites are deterministic, spaced out and give loot once', async () => {
+    const { cacheSites } = await import('../src/sim/caches');
+    const a = cacheSites(1337);
+    expect(a.length).toBeGreaterThan(20);
+    expect(JSON.stringify(cacheSites(1337))).toBe(JSON.stringify(a));
+    const w = createWorld(1337);
+    const before = { ...w.items };
+    expect(applyCommand(w, { type: 'collectCache', id: a[0].id })).toBe(true);
+    expect(applyCommand(w, { type: 'collectCache', id: a[0].id })).toBe(false);
+    const gained = Object.entries(a[0].loot).every(([k, n]) => w.items[k] === (before[k] ?? 0) + n);
+    expect(gained).toBe(true);
+  });
+  it('the terrain under the Vault is level and its air zone covers the hall', async () => {
+    const { heightAt } = await import('../src/sim/terrain');
+    const { inVaultAir } = await import('../src/sim/landmark-data');
+    expect(Math.abs(heightAt(-3, 4, 1337) - heightAt(3, -3, 1337))).toBeLessThan(0.01);
+    expect(inVaultAir(0, 0)).toBe(true);
+    expect(inVaultAir(0, 12)).toBe(false);
   });
 });
