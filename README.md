@@ -17,6 +17,12 @@ Phase 0 spike: click to play, WASD + Shift + Space. Drag **World restoration** t
 
 Debug URL params: `?t=0.5` (restoration), `?time=18` (hour), `?freeze=1` (stop the clock), `?seed=7`, `?cam=x,y,z,yawDeg,pitchDeg`, `?build=1&piece=room`, `?ao=0` (disable ambient occlusion), `?hud=0`, `?quality=low|medium|high`, `?perf=2` (detailed overlay), `?bench=1` (run the preset benchmark), `?base=x,z` (move the starter base, e.g. onto a slope).
 
+## Playing
+
+New World starts in Vault Nine, bay 7 (Dust Basin). Walk out through the airlock (the Vault is always breathable; sealed rooms you build are too). The amber Lantern 330 m south is the first landmark; the Pumphouse, Bone Orchard and Launch Platform are further out. **E** opens salvage crates, lockers and seed boxes (and doors); buried mounds need the Shovel (**2**, **1** for the empty hand). **Q** construction menu, **Tab** backpack, **Esc** pause/settings/save/quit. Restoration grows while machines work. `?debug=1` brings back the restoration and time sliders, `?rich=1` starts with the old generous inventory.
+
+Landmark models live in `public/models/landmarks` (Blender exports with textures shrunk by `tools/shrink_glb_textures.py`; the Vault exit was opened with `tools/patch_vault_exit.py`). Layout and pads: `src/sim/landmark-data.ts`. Caches: `src/sim/caches.ts`.
+
 ## Architecture
 
 - `src/sim/` is the game simulation. Pure TypeScript and plain data: no three.js, DOM or physics imports (enforced by ESLint and a test). State is JSON-serializable and mutated through commands, stepped at a fixed 60 Hz. This is what lets phases 2 and 3 (cloud saves, authoritative server) reuse it.

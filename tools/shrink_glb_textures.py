@@ -14,8 +14,9 @@ import sys
 
 from PIL import Image
 
-MAX_SIZE = 1024
-JPEG_QUALITY = 88
+import os
+MAX_SIZE = int(os.environ.get("MAX_SIZE", "1024"))
+JPEG_QUALITY = int(os.environ.get("JPEG_QUALITY", "88"))
 
 
 def read_glb(path):

@@ -42,7 +42,13 @@ import {
   type PieceType,
   type Placement,
 } from './sim/build';
-import { heightAt } from './sim/terrain';
+import { heightAt, landmarkFloor } from './sim/terrain';
+import { Landmarks } from './render/landmarks';
+import { CacheRenderer } from './render/caches';
+import { Viewmodel } from './render/viewmodel';
+import { ITEMS } from './sim/items';
+import { DIG_SECONDS } from './sim/caches';
+import { LANDMARKS, SPAWN, inVaultAir } from './sim/landmark-data';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
@@ -76,7 +82,15 @@ const startChoice: StartChoice = debugBoot ? { mode: 'new', name: 'Debug', slot:
 const loadedSave: SaveData | null = startChoice.mode === 'load' ? startChoice.save : null;
 const world = createWorld(Number(params.get('seed') ?? 1337));
 if (loadedSave) Object.assign(world, loadedSave.world);
-else applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
+else {
+  applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
+}
+if (!loadedSave && !params.has('rich')) {
+  // The player wakes with almost nothing: enough scrap for a first dome, the rest is out there to be found
+  for (const k of ['alloy', 'clay', 'fiber', 'cell', 'circuit', 'polymer', 'seed']) delete world.items[k];
+  world.items.scrap = 16;
+  world.items.silica = 8;
+}
 world.growRate = Number(params.get('grow') ?? 1);
 if (params.get('free') === '1') world.free = true; // debug: building costs nothing
 if (params.has('time') && !loadedSave)
@@ -184,7 +198,14 @@ qualitySelect.addEventListener('change', () => {
 applyQuality(quality);
 
 terrain.blocked = (x, z) =>
-  nearStructure(world.structures, x, z, 2.5) || nearMachine(world.machines, x, z, 1.2);
+  nearStructure(world.structures, x, z, 2.5) ||
+  nearMachine(world.machines, x, z, 1.2) ||
+  LANDMARKS.some((l) => {
+    const dx = x - l.x;
+    const dz = z - l.z;
+    const r = Math.hypot(l.foot.x1 - l.foot.x0, l.foot.z1 - l.foot.z0) / 2 + 3;
+    return dx * dx + dz * dz < r * r;
+  });
 const buildings = new BuildingRenderer();
 scene.add(buildings.group);
 
@@ -196,11 +217,25 @@ const lamps = Array.from({ length: QUALITY.high.lamps }, () => {
 });
 
 const physics = await Physics.create(world.seed);
+// Dust Basin landmarks. The Vault (bay 7 and its airlock) is where the player wakes; the rest stream in behind it.
+const landmarks = new Landmarks(world.seed);
+scene.add(landmarks.group);
+await landmarks.load('vault');
+physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
+void landmarks.loadRest();
+const caches = new CacheRenderer(world.seed);
+scene.add(caches.group);
+void caches.load();
+const viewmodel = new Viewmodel();
+void viewmodel.load();
+const spawnX = SPAWN.x;
+const spawnZ = SPAWN.z;
+// ?base=x,z adds a pre-built starter base (used to test building on slopes); the real game starts with nothing
+if (params.has('base') && !loadedSave) {
+  const baseAt = params.get('base')!.split(',').map(Number);
+  addStarterBase(world, baseAt[0], baseAt[1]);
+}
 terrain.onProps = (key, solids) => physics.setProps(key, solids);
-const spawnZ = 6;
-// ?base=x,z moves the starter base (used to test building on slopes)
-const baseAt = params.get('base')?.split(',').map(Number) ?? [0, -14];
-if (!loadedSave) addStarterBase(world, baseAt[0], baseAt[1]);
 
 // Debug: ?machines=type,x,z,rot;... places machines (type is a key of MACHINE_DATA, e.g. grass_2 or grow_cell)
 (params.get('machines') ?? '')
@@ -293,12 +328,12 @@ function syncStructures() {
 syncStructures();
 
 for (let i = 0; i < 30; i++) {
-  terrain.update(0, spawnZ, 100);
-  physics.update(0, spawnZ, 9);
+  terrain.update(spawnX, spawnZ, 100);
+  physics.update(spawnX, spawnZ, 9);
 }
-const player = new PlayerBody(physics, 0, heightAt(0, spawnZ, world.seed) + 1.5, spawnZ);
+const player = new PlayerBody(physics, spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
 
-let yaw = 0;
+let yaw = SPAWN.yawRad;
 let pitch = 0;
 if (loadedSave) {
   const p = loadedSave.player;
@@ -408,6 +443,50 @@ const backpack = createBackpack(document.body, {
   },
   onClose: () => canvas.requestPointerLock(),
 });
+const lootLabel = (k: string) =>
+  k === 'water_flask'
+    ? 'Water Flask'
+    : k === 'oxygen_canister'
+      ? 'Oxygen Canister'
+      : (ITEMS[k as keyof typeof ITEMS]?.label ?? k);
+function openCache(site: {
+  id: number;
+  kind: string;
+  x: number;
+  y: number;
+  z: number;
+  loot: Record<string, number>;
+}) {
+  if (site.kind === 'dust_mound' && viewmodel.held !== 'shovel') {
+    vitalsToast('Equip the Shovel to dig this up (press 2)');
+    return;
+  }
+  const secs = caches.open(site.id);
+  if (site.kind === 'dust_mound') viewmodel.dig(DIG_SECONDS, performance.now() / 1000);
+  const at: [number, number, number] = [site.x, site.y + 0.4, site.z];
+  audio.play(site.kind === 'dust_mound' ? 'dig-stroke' : 'pry', { pos: at });
+  setTimeout(() => {
+    if (!applyCommand(world, { type: 'collectCache', id: site.id })) return;
+    audio.play('cache-open', { pos: at });
+    audio.play('pickup-small', { pos: at, volume: 0.7 });
+    const t = document.createElement('div');
+    t.style.cssText =
+      'position:fixed;top:26%;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:6px;background:rgba(14,30,24,.82);color:#d8f3dc;font:600 16px system-ui;z-index:20;pointer-events:none;transition:opacity 1s;text-align:center';
+    t.textContent =
+      'Found: ' +
+      Object.entries(site.loot)
+        .map(([k, n]) => `${n} ${lootLabel(k)}`)
+        .join(' � ');
+    document.body.appendChild(t);
+    setTimeout(() => (t.style.opacity = '0'), 4200);
+    setTimeout(() => t.remove(), 5400);
+  }, secs * 1000);
+}
+const cachePrompt = document.createElement('div');
+cachePrompt.style.cssText =
+  'position:fixed;left:50%;top:58%;transform:translateX(-50%);padding:6px 14px;border-radius:5px;background:rgba(0,0,0,.55);color:#fff;font:600 15px system-ui;z-index:15;pointer-events:none;display:none';
+document.body.appendChild(cachePrompt);
+
 function vitalsToast(text: string) {
   const t = document.createElement('div');
   t.style.cssText =
@@ -437,6 +516,8 @@ addEventListener('keydown', (e) => {
     buildMode = !buildMode;
     renderHotbar();
   }
+  if (!buildMode && (e.code === 'Digit1' || e.code === 'Digit2'))
+    viewmodel.equip(e.code === 'Digit1' ? 'hand' : 'shovel');
   if (buildMode && e.code === 'KeyR') {
     if (buildTab === 'machines') machineRot++;
     else if (placement?.snapped) variant++;
@@ -446,6 +527,8 @@ addEventListener('keydown', (e) => {
   if (document.pointerLockElement === canvas && !e.repeat) {
     const m = currentAim().machine;
     const door = doorAtRay(world.doors, aimOrigin, aimDir);
+    const cache = !m && !door ? caches.aim(camera.position, fwd, world.collected) : null;
+    if (e.code === 'KeyE' && cache) openCache(cache);
     if (e.code === 'KeyE' && door && !m) {
       applyCommand(world, { type: 'toggleDoor', id: door.id });
       audio.play('hatch', { pos: [door.x, door.y + 1.2, door.z], volume: 0.7 });
@@ -719,6 +802,28 @@ if (camOverride) {
   player.teleport(x, y, z);
 }
 if (params.get('hud') === '0') document.getElementById('hud')!.style.display = 'none';
+// the restoration and time-of-day sliders are debug tools now (?debug=1)
+if (!params.has('debug')) document.getElementById('panel')!.style.display = 'none';
+
+// Landmark solids exist only near the player (big trimeshes), and the Vault airlock door blocks until it is open
+const vaultDoorBox = (() => {
+  const [x, y, z] = landmarks.vaultPoint(0, 1.3, 4.75);
+  return { cx: x, cy: y, cz: z, hx: 1.2, hy: 1.4, hz: 0.14 };
+})();
+function syncLandmarks(dt: number, t: number) {
+  landmarks.update(dt, player.pos.x, player.pos.z, t, env.night);
+  physics.setBlock('door:vault', landmarks.airlockBlocked, vaultDoorBox);
+  let built = 0;
+  for (const l of landmarks.items.values()) {
+    if (!l.loaded) continue;
+    const key = `lm:${l.def.id}`;
+    const d = Math.hypot(l.def.x - player.pos.x, l.def.z - player.pos.z);
+    if (d < l.radius + 90 && !physics.hasSolids(key) && built < 1) {
+      physics.setSolids(key, l.solids);
+      built++;
+    } else if (d > l.radius + 260 && physics.hasSolids(key) && l.def.id !== 'vault') physics.clearSolids(key);
+  }
+}
 
 const gameAudio = new GameAudio();
 const surfaceAt = (x: number, z: number): Surface => {
@@ -770,6 +875,13 @@ let gameClock = 0;
 const hourText = (h: number) =>
   `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
 const lampSort: { d: number; i: number }[] = [];
+// interior lamps of the Vault hall and airlock (model-local x, y, z); they only reach the player when he is inside
+const VAULT_LAMPS = [
+  [0, 2.5, -2.2],
+  [0.6, 2.5, 1.6],
+  [0, 2.4, 6],
+];
+const vaultLampPos: [number, number, number][] = [];
 
 function frame(now: number) {
   requestAnimationFrame(frame);
@@ -786,12 +898,14 @@ function frame(now: number) {
     const px = player.pos.x;
     const pz = player.pos.z;
     stepVitals(world.player, step, {
-      indoors: !!structureAt(world.structures, px, player.pos.y, pz),
+      indoors:
+        !!structureAt(world.structures, px, player.pos.y, pz) || inVaultAir(...landmarks.vaultLocal(px, pz)),
       terraform: world.terraform,
     });
     if (world.player.dead) {
       respawnPlayer(world.player);
-      player.teleport(0, heightAt(0, spawnZ, world.seed) + 1.5, spawnZ);
+      player.teleport(spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
+      yaw = SPAWN.yawRad;
       vitalsToast('You blacked out and woke up back at the start');
     }
   });
@@ -799,6 +913,22 @@ function frame(now: number) {
   terrain.update(player.pos.x, player.pos.z, 1);
   hud.update(world.player.vitals);
   syncStructures();
+  syncLandmarks(dt, now / 1000);
+  caches.update(dt, player.pos.x, player.pos.z, world.collected);
+  viewmodel.update(
+    dt,
+    now / 1000,
+    Math.hypot(player.pos.x - player.prev.x, player.pos.z - player.prev.z) * 60,
+    env,
+    innerWidth / innerHeight,
+  );
+  {
+    camera.updateMatrixWorld();
+    fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    const c = isMenuOpen() ? null : caches.aim(camera.position, fwd, world.collected);
+    cachePrompt.style.display = c ? 'block' : 'none';
+    if (c) cachePrompt.textContent = c.kind === 'dust_mound' ? 'E  Dig up the mound' : 'E  Open';
+  }
   buildings.animate(dt);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
   crops.update(world.machines, machines.all, camera, gameClock);
@@ -844,11 +974,21 @@ function frame(now: number) {
   world.structures.forEach((s, i) =>
     lampSort.push({ d: Math.hypot(s.x - camera.position.x, s.z - camera.position.z), i }),
   );
+  VAULT_LAMPS.forEach((p, k) => {
+    const [x, y, z] = landmarks.vaultPoint(p[0], p[1], p[2]);
+    vaultLampPos[k] = [x, y, z];
+    lampSort.push({ d: Math.hypot(x - camera.position.x, z - camera.position.z), i: -1 - k });
+  });
   lampSort.sort((a, b) => a.d - b.d);
   lamps.forEach((l, k) => {
-    const s = k < activeLamps && lampSort[k] && world.structures[lampSort[k].i];
+    const e = k < activeLamps ? lampSort[k] : undefined;
     l.visible = k < activeLamps;
-    if (s) {
+    if (e && e.i < 0) {
+      const p = vaultLampPos[-1 - e.i];
+      l.position.set(p[0], p[1], p[2]);
+      l.intensity = 45;
+    } else if (e) {
+      const s = world.structures[e.i];
       l.position.set(s.x, s.y + PIECES[s.type].h - 0.5, s.z);
       l.intensity = 1.2 + env.night * 5;
     } else l.intensity = 0;
@@ -901,6 +1041,12 @@ function frame(now: number) {
   renderer.info.reset(); // autoReset is off so draw/triangle counts cover every pass, not just the last
   const r0 = performance.now();
   post.composer.render();
+  if (viewmodel.ready && viewmodel.visible && !isMenuOpen()) {
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    renderer.render(viewmodel.scene, viewmodel.camera);
+    renderer.autoClear = true;
+  }
   profiler.cpuRenderMs += (performance.now() - r0 - profiler.cpuRenderMs) * 0.1;
   profiler.tick(now);
   const benchStatus = bench.tick(now);
@@ -921,13 +1067,15 @@ requestAnimationFrame(frame);
   audio,
   gameAudio,
   world,
+  landmarks,
+  caches,
+  physics,
   applyCommand,
   syncStructures,
   player,
   camera,
   renderer,
   structureAt,
-  physics,
   post,
   env,
   terrain,

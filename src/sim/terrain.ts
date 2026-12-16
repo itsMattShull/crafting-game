@@ -1,4 +1,5 @@
 import { fbm } from './noise';
+import { LANDMARKS, LANDMARK_BY_ID, type LandmarkDef } from './landmark-data';
 
 export const CHUNK_SIZE = 64;
 export const CHUNK_RES = 64; // quads per side
@@ -7,8 +8,8 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/** Pure heightfield. Deterministic from the seed; shared by renderer, physics and (later) the server. */
-export function heightAt(x: number, z: number, seed: number): number {
+/** Natural heightfield before any landmark is placed. */
+export function rawHeight(x: number, z: number, seed: number): number {
   const broad = fbm(x * 0.006, z * 0.006, seed, 4) * 38;
   const hills = fbm(x * 0.02, z * 0.02, seed + 7, 4) * 9;
   const ridge = 1 - Math.abs(fbm(x * 0.011, z * 0.011, seed + 19, 3));
@@ -16,6 +17,98 @@ export function heightAt(x: number, z: number, seed: number): number {
   // Gentle plateau around the landing site at the origin.
   const r = Math.hypot(x, z);
   return 1.2 + (raw - 1.2) * smoothstep(18, 70, r);
+}
+
+interface LandmarkPad {
+  def: LandmarkDef;
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  y: number;
+  fall: number;
+}
+const landmarkPadCache = new Map<number, LandmarkPad[]>();
+
+/** Levelled ground under each landmark: a world-space rectangle at the natural height of the site centre. */
+export function landmarkPads(seed: number): LandmarkPad[] {
+  let pads = landmarkPadCache.get(seed);
+  if (pads) return pads;
+  const heights = new Map<string, number>();
+  pads = LANDMARKS.map((def) => {
+    const base = def.sameAs ? LANDMARK_BY_ID[def.sameAs] : def;
+    let y = heights.get(base.id);
+    if (y === undefined) {
+      const f = base.foot;
+      let sum = 0;
+      let n = 0;
+      for (const [fx, fz] of [
+        [(f.x0 + f.x1) / 2, (f.z0 + f.z1) / 2],
+        [f.x0, f.z0],
+        [f.x1, f.z0],
+        [f.x0, f.z1],
+        [f.x1, f.z1],
+      ]) {
+        const [wx, wz] = localToWorld(base, fx, fz);
+        sum += rawHeight(wx, wz, seed);
+        n++;
+      }
+      y = sum / n;
+      // The vault sits on the flat landing plateau; everything else is just the average of its site
+      heights.set(base.id, y);
+    }
+    const f = def.foot;
+    const c = [
+      localToWorld(def, f.x0, f.z0),
+      localToWorld(def, f.x1, f.z0),
+      localToWorld(def, f.x0, f.z1),
+      localToWorld(def, f.x1, f.z1),
+    ];
+    return {
+      def,
+      x0: Math.min(...c.map((p) => p[0])),
+      x1: Math.max(...c.map((p) => p[0])),
+      z0: Math.min(...c.map((p) => p[1])),
+      z1: Math.max(...c.map((p) => p[1])),
+      y,
+      fall: def.fall,
+    };
+  });
+  landmarkPadCache.set(seed, pads);
+  return pads;
+}
+
+/** Model-local (x, z) of a landmark to world (x, z). */
+export function localToWorld(def: LandmarkDef, lx: number, lz: number): [number, number] {
+  const c = Math.cos(def.rot);
+  const s = Math.sin(def.rot);
+  return [def.x + lx * c + lz * s, def.z - lx * s + lz * c];
+}
+
+/** World (x, z) to a landmark's model-local (x, z). */
+export function worldToLocal(def: LandmarkDef, wx: number, wz: number): [number, number] {
+  const c = Math.cos(def.rot);
+  const s = Math.sin(def.rot);
+  const dx = wx - def.x;
+  const dz = wz - def.z;
+  return [dx * c - dz * s, dx * s + dz * c];
+}
+
+/** Floor height of a landmark in the world (its levelled pad). */
+export function landmarkFloor(id: LandmarkDef['id'], seed: number): number {
+  return landmarkPads(seed).find((p) => p.def.id === id)!.y;
+}
+
+/** Pure heightfield. Deterministic from the seed; shared by renderer, physics and (later) the server. */
+export function heightAt(x: number, z: number, seed: number): number {
+  let h = rawHeight(x, z, seed);
+  for (const p of landmarkPads(seed)) {
+    if (x < p.x0 - p.fall || x > p.x1 + p.fall || z < p.z0 - p.fall || z > p.z1 + p.fall) continue;
+    const d = Math.hypot(Math.max(p.x0 - x, 0, x - p.x1), Math.max(p.z0 - z, 0, z - p.z1));
+    if (d >= p.fall) continue;
+    h += (p.y - h) * (1 - smoothstep(0, p.fall, d));
+  }
+  return h;
 }
 
 /**
