@@ -277,8 +277,8 @@ def solve_thumb(hp, shape, target, contact_sd=True, init=(35, 45, 40, 25, 25), a
         if best is None or c < best[1]: best = (x, c)
     return [round(v, 2) for v in best[0]], best[1]
 
-RELAXED = {"index": [18, 0, 24, 12], "middle": [22, 0, 30, 15], "ring": [26, 0, 34, 17], "pinky": [30, 0, 38, 19],
-           "thumb": [34, 30, 25, 12, 14]}
+RELAXED = {"index": [24, 2, 36, 20], "middle": [32, 0, 44, 25], "ring": [40, -1, 52, 28], "pinky": [48, -3, 58, 30],
+           "thumb": [22, 14, 12, 14, 16]}   # natural cascade, thumb resting alongside the index
 OPEN = {"index": [4, 2, 6, 4], "middle": [5, 0, 7, 4], "ring": [6, -1, 8, 5], "pinky": [8, -3, 10, 6], "thumb": [45, 25, 15, 4, 6]}
 BIND = {"index": [12, 0, 16, 8], "middle": [14, 0, 18, 9], "ring": [16, 0, 20, 10], "pinky": [18, 0, 22, 11], "thumb": [36, 26, 20, 8, 10]}
 
@@ -316,8 +316,9 @@ def solve_power(diam_mm, tilt=GRIP_TILT):
     return hp
 
 # Standard pistol grip (Warden tools): rounded-rectangle section 42 mm across the palm x 34 mm front-back, corner radius 12 mm.
-PISTOL_SECTION = (0.021, 0.017, 0.012)
-PISTOL_TRIGGER = (-0.010, 0.042, 0.050)    # index pad target in the grip frame (X dorsal, Y forward, Z up the handle)
+PISTOL_SECTION = (0.023, 0.027, 0.016)   # Warden pistol grip pill: 46 mm across the palm x 54 mm front-back
+PISTOL_AIM_YAW = 10.0   # Warden pistol tools' aim yaw about the handle (TOOLS[...]['aim'][1]); the index target follows it
+PISTOL_TRIGGER = (-0.008, 0.064, 0.050)    # index pad target in the grip frame (X dorsal, Y forward, Z up the handle)
 def solve_pistol(tilt=GRIP_TILT):
     hx, hy, rc = PISTOL_SECTION; best = None
     for yc in [0.046 + 0.003 * i for i in range(12)]:
@@ -328,7 +329,7 @@ def solve_pistol(tilt=GRIP_TILT):
         for nm in ("middle", "ring", "pinky"):
             x, c_ = solve_finger(nm, hp, shape, init=(60, 0, 85, 50), others=done); hp[nm] = x; tot += c_
             done += [f"{PFX}{nm}_{i}" for i in (1, 2, 3)]
-        T = c + Rg @ Vector(PISTOL_TRIGGER)
+        T = c + Rg @ (Rz(PISTOL_AIM_YAW) @ Vector(PISTOL_TRIGGER))   # pistol tools sit in the fist with their AIM yaw about the handle
         x, c_ = solve_finger("index", hp, shape, tip_target=T, init=(35, 0, 55, 25), others=done, use_shape=False); hp["index"] = x; tot += c_
         if best is None or tot < best[0]: best = (tot, yc, hp, Rg, c, shape)
     tot, yc, hp, Rg, c, shape = best
@@ -367,10 +368,17 @@ def blend_hand(a, b, t):
 
 # ------------------------------------------------------------------ canonical viewmodel poses (camera space)
 # Chosen once with solve_viewmodel_pose() and frozen here. All one-handed tools use HOLD; the empty hand uses REST.
-# HOLD came from solve_viewmodel_pose("hold", lib["pistol"], ..., dict(grip_ndc=(0.64, -0.56), depth=0.40, aim_ndc=(-0.1, 0), cant=20, pron_fixed=-12))
-# REST came from solve_viewmodel_pose("rest", lib["relaxed"], ..., dict(knuckle_ndc=(0.64, -0.86), depth=0.34, point=(-0.5, 1, 0), pron_fixed=55)), hand raised 8 mm.
-HOLD = dict(wrist=(0.2735, 0.339, -0.1735), pron=-12.0, ext=10.0, uln=15.0)
-REST = dict(wrist=(0.262, 0.292, -0.252), pron=55.0, ext=12.0, uln=8.0)
+# HOLD came from solve_viewmodel_pose("hold", lib["pistol"], HOLD, dict(grip_ndc=(0.62, -0.62), depth=0.40, tool="reclaimer", cant=20, pron_fixed=-12))
+# (meets the AIM rule for the Reclaimer and Grapple to 0.4 deg with their +10 deg yaw tweak about the handle)
+# REST came from solve_viewmodel_pose("rest", lib["relaxed"], REST, dict(knuckle_ndc=(0.62, -0.64), depth=0.34, point=(-0.4, 1, 0.2), pron_fixed=40, wrist_max=-0.92))
+HOLD = dict(wrist=(0.2475, 0.3315, -0.1785), pron=-12.0, ext=10.0, uln=10.0)
+REST = dict(wrist=(0.261, 0.301, -0.2185), pron=40.0, ext=10.0, uln=5.0)
+# HOLD_CARRY: the second canonical hold, for swing tools held hatchet-style (Shovel; future axes, picks). One HOLD cannot serve both:
+# with a natural wrist the HOLD fist that aims a barrel at the crosshair stands a long handle upright in the middle of the view.
+# Picked once by search so the blade sits in the upper-right quarter, below the top edge, not over the centre.
+HOLD_CARRY = dict(wrist=(0.3375, 0.3715, -0.1985), pron=-20.0, ext=10.0, uln=10.0)
+def hold_for(tool):
+    return HOLD_CARRY if TOOLS[tool].get("hold") == "carry" else HOLD
 
 def _ndc_cost(p, target, aspect=SAFE_ASPECT):
     ndc, depth = project(p, aspect)
@@ -392,12 +400,11 @@ def solve_viewmodel_pose(kind, hp, init, targets):
         G = grip_frame_of(mats[PFX + "grip_R"])
         if kind == "hold":
             g = G.translation; c += _ndc_cost(g, targets["grip_ndc"]) * 400 + ((g.y - targets["depth"]) * 100) ** 2
-            fwd = G.to_3x3().col[1]; aim = Vector((targets["aim_ndc"][0] * math.tan(D(VM_FOV_V) / 2) * SAFE_ASPECT, 1.0, targets["aim_ndc"][1] * math.tan(D(VM_FOV_V) / 2))).normalized()
-            c += DEG(fwd.angle(aim)) ** 2 * 0.05
-            up = G.to_3x3().col[2]; lean = DEG(math.atan2(-up.x, up.z)); c += (lean - targets["cant"]) ** 2 * 0.02
+            c += best_aim_yaw(targets["tool"], mats[PFX + "grip_R"])[1] ** 2 * targets.get("aim_w", 2.0)
+            up = G.to_3x3().col[2]; lean = DEG(math.atan2(-up.x, up.z)); c += (lean - targets.get("cant", 20)) ** 2 * 0.01
         else:
             k = mats[PFX + "middle_1"].translation; c += _ndc_cost(k, targets["knuckle_ndc"]) * 400
-            ndcw, _ = project(info["W"], SAFE_ASPECT); c += max(0.0, (ndcw[1] if ndcw else -2) + 1.08) ** 2 * 200
+            ndcw, _ = project(info["W"], SAFE_ASPECT); c += max(0.0, (ndcw[1] if ndcw else -2) - targets.get("wrist_max", -1.08)) ** 2 * 200
             c += ((k.y - targets["depth"]) * 100) ** 2
             hand_y = info["Rh"].col[1]; c += DEG(hand_y.angle(Vector(targets["point"]).normalized())) ** 2 * 0.03
         c += ((x[3] - targets.get("pron", 25.0)) * 0.05) ** 2 + ((x[4] - 15) * 0.05) ** 2 + ((x[5] - 10) * 0.05) ** 2
@@ -436,15 +443,48 @@ def shovel_canonical():
 def _recl_axis(gy, gz):
     return Vector((0, 0.044, 0.128)), Vector((0, gy, gz))
 
+_RAKE = (0.0, -math.sin(D(20)), math.cos(D(20)))     # Warden pistol grips: raked 20 deg, bottom forward (so the barrel meets the AIM rule)
 TOOLS = {
-    # blade end beyond the thumb (hatchet-style), concave face toward the player: grip Z = canonical -Z, grip Y = canonical -Y
-    "shovel": dict(file="gear_shovel.glb", pose="power_cyl_36", grip_type="power_cyl", grip_diameter_mm=38,
-                   grip=lambda: shovel_canonical() @ _tool_grip((0, 0, -0.06), (0, 0, -1), (0, -1, 0)), aim=(0.0, 0.0, 0.0)),
+    # hatchet-style (Matt's choice, 2026-12-16): fist on the canvas wrap, blade beyond the thumb, concave face toward the player.
+    # grip Z = canonical -Z (toward the blade), grip Y = canonical -Y. Origin = wrap centre.
+    "shovel": dict(file="gear_shovel.glb", pose="power_cyl_36", grip_type="power_cyl", grip_diameter_mm=38, hold="carry",
+                   grip=lambda: shovel_canonical() @ _tool_grip((0, 0, -0.01), (0, 0, -1), (0, -1, 0)), aim=(-10.0, 0.0, 0.0)),
+    # pointing tools: `muzzle` = (point, forward) in tool space; written into the glb as node `aim`
     "reclaimer": dict(file="gear_fp_reclaimer.glb", pose="pistol", grip_type="pistol", grip_diameter_mm=38,
-                      grip=lambda: _tool_grip((0, -0.030, -0.035), (0, 0.044, 0.128), (0, 1, 0)), trigger=(0.006, 0.0165, -0.017), aim=(-10.0, 0.0, 0.0)),
+                      grip=lambda: _tool_grip((0, 0.0033, -0.0531), _RAKE, (0, 1, 0)), trigger=(0.0, 0.037, -0.0305),
+                      muzzle=((0.0, 0.238, 0.056), (0.0, 1.0, 0.0)), aim=(0.0, 10.0, 0.0)),
     "grapple": dict(file="gear_fp_grapple.glb", pose="pistol", grip_type="pistol", grip_diameter_mm=38,
-                    grip=lambda: _tool_grip((0, -0.050, -0.040), (0, 0.044, 0.128), (0, 1, 0)), trigger=(0.006, 0.0085, -0.012), aim=(-10.0, 0.0, 0.0)),
+                    grip=lambda: _tool_grip((0, -0.0049, -0.0531), _RAKE, (0, 1, 0)), trigger=(0.0, 0.027, -0.024),
+                    muzzle=((0.0, 0.225, 0.056), (0.0, 1.0, 0.0)), aim=(0.0, 10.0, 0.0)),
 }
+
+# AIM rule (pointing tools): in HOLD the barrel ray passes through the screen's horizontal centre, AIM_UP of the screen height above
+# the vertical centre, at AIM_DIST metres. With the fixed viewmodel vertical FOV this is the same point at every aspect >= 16:9.
+AIM_DIST = 15.0
+AIM_UP = 0.05
+AIM_TOL_DEG = 0.75
+def aim_target():
+    return Vector((0.0, AIM_DIST, AIM_DIST * (2 * AIM_UP) * math.tan(D(VM_FOV_V) / 2)))
+
+def muzzle_world(tool, grip_R_world):
+    T = TOOLS[tool]; R = tool_root_world(tool, grip_R_world); p, f = T["muzzle"]
+    return R @ Vector(p), (R.to_3x3() @ Vector(f)).normalized()
+
+def aim_error_deg(tool, grip_R_world):
+    p, f = muzzle_world(tool, grip_R_world); return DEG(f.angle(aim_target() - p))
+
+def best_aim_yaw(tool, grip_R_world):
+    """Aim tweak about the handle axis (does not tilt the handle in the fist) that best meets the AIM rule: (yaw, error)."""
+    T = TOOLS[tool]; keep = T.get("aim", (0, 0, 0)); best = None
+    lo, hi = -10.0, 10.0
+    for _ in range(40):
+        m1, m2 = lo + (hi - lo) / 3, hi - (hi - lo) / 3
+        T["aim"] = (keep[0], m1, keep[2]); e1 = aim_error_deg(tool, grip_R_world)
+        T["aim"] = (keep[0], m2, keep[2]); e2 = aim_error_deg(tool, grip_R_world)
+        if e1 < e2: hi = m2
+        else: lo = m1
+    y = round((lo + hi) / 2, 2); T["aim"] = (keep[0], y, keep[2]); e = aim_error_deg(tool, grip_R_world); T["aim"] = keep
+    return y, e
 
 def aim_matrix(aim):
     """Small aim tweak around the grip (deg: pitch about grip X, yaw about grip Z, roll about grip Y), each within +-10."""

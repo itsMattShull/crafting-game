@@ -36,10 +36,11 @@ def build_arm_glb(lib, out="gear_fp_arm.glb"):
     arm["vm_fov_deg"] = V.VM_FOV_V; arm["vm_near"] = V.VM_NEAR
     arm["shoulder_gltf"] = [round(V.SHOULDER.x, 3), round(V.SHOULDER.z, 3), round(-V.SHOULDER.y, 3)]
     arm["segments_m"] = dict(upper_arm=V.L_UP, forearm=V.L_FORE)
-    arm["hold_pose"] = json.dumps(g(V.HOLD)); arm["rest_pose"] = json.dumps(g(V.REST))
+    arm["hold_pose"] = json.dumps(g(V.HOLD)); arm["hold_carry_pose"] = json.dumps(g(V.HOLD_CARRY)); arm["rest_pose"] = json.dumps(g(V.REST))
     arm["grip_socket"] = "ar_grip_R: +Y up the handle (thumb end), -Z forward out of the fist, +X back of the hand. Attach tool so its node `grip` matches ar_grip_R."
     arm["clips"] = json.dumps({k: round((len(v) - 1) / A.FPS, 3) for k, v in clips.items()})
     arm["attach_seconds"] = A.ATTACH_T + 0.12
+    arm["aim_rule"] = f"pointing tools in HOLD: barrel through screen centre x, {V.AIM_UP:.0%} of screen height above centre, at {V.AIM_DIST:.0f} m"
     arm["old_clip_names"] = json.dumps(A.CLIP_MAP)
     vl = bpy.context.view_layer; vl.update()
     for o in vl.objects:
@@ -76,6 +77,12 @@ def patch_tool(tool, backup_dir):
         nodes.append(node); gi = len(nodes) - 1; nodes[root].setdefault("children", []).append(gi)
     else:
         nodes[gi] = node
+    if "muzzle" in T:    # pointing tools: `aim` node at the muzzle, -Z (glTF) = barrel direction
+        mp, mf = T["muzzle"]; A_ = V._tool_grip(mp, (0, 0, 1), mf); A_ = V.M4(V.frame(*(A_.to_3x3().col[i] for i in range(3))), mp)
+        at, aq = to_gltf(A_); ai = next((i for i, nd in enumerate(nodes) if nd.get("name") == "aim"), None)
+        an = dict(name="aim", translation=at, rotation=aq, extras=dict(rule=f"HOLD: barrel ray through screen centre, {V.AIM_UP:.0%} of the screen height above it, at {V.AIM_DIST:.0f} m"))
+        if ai is None: nodes.append(an); nodes[root].setdefault("children", []).append(len(nodes) - 1)
+        else: nodes[ai] = an
     ext = nodes[root].setdefault("extras", {}); ext["grip_node"] = "grip"; ext["arm_hold"] = f"arm_hold_{tool}"
     ext["arm_equip"] = "arm_equip_shovel" if tool == "shovel" else "arm_equip_pistol"
     if tool == "shovel": ext["arm_dig"] = "arm_dig_shovel"; ext["note"] = "shovel_dig / fp_draw_holster are retired: the arm clips move the tool through the grip"

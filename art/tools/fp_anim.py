@@ -51,9 +51,9 @@ def equip(rest_vp, rest_hp, hold_vp, grip_hp, open_hp, secs=0.95):
 DIG_KEYS = [  # t, dW, dpron, dext, duln   (a chop-and-scoop stroke; the wrist uses the dynamic range only while moving)
     (0.00, (0.000, 0.000, 0.000), 0.0, 0.0, 0.0),
     (0.45, (0.015, -0.040, 0.050), 8.0, 10.0, -15.0),    # wind-up: hand rises and draws back, wrist cocks (radial), blade tips back
-    (0.85, (-0.010, 0.110, -0.170), -6.0, -25.0, 15.0),  # plunge: drive forward and down, wrist snaps ulnar, blade bites into the ground
-    (1.15, (-0.012, 0.120, -0.190), -8.0, -25.0, 15.0),  # bite
-    (1.75, (0.000, 0.040, -0.110), -26.0, -10.0, 8.0),   # lever + scoop: pull back, roll the blade face up
+    (0.85, (-0.010, 0.060, -0.170), 0.0, -25.0, 15.0),  # plunge: drive forward and down, wrist snaps ulnar, blade bites into the ground
+    (1.15, (-0.012, 0.065, -0.190), -2.0, -25.0, 15.0),  # bite
+    (1.75, (0.000, 0.020, -0.110), -16.0, -10.0, 8.0),   # lever + scoop: pull back, roll the blade face up
     (2.25, (0.055, 0.030, -0.030), 14.0, 0.0, 0.0),      # toss: flick out to the right
     (2.65, (0.010, 0.000, 0.004), -2.0, 0.0, 0.0),       # settle
     (3.00, (0.000, 0.000, 0.000), 0.0, 0.0, 0.0)]
@@ -89,11 +89,11 @@ def all_clips(lib):
     clips = {
         "arm_rest": idle(R, lib["relaxed"]),
         "arm_reach": reach(R, lib["open"]),
-        "arm_hold_shovel": idle(H, lib[V.TOOLS["shovel"]["pose"]], amp=0.6),
+        "arm_hold_shovel": idle(V.hold_for("shovel"), lib[V.TOOLS["shovel"]["pose"]], amp=0.6),
         "arm_hold_reclaimer": idle(H, lib[V.TOOLS["reclaimer"]["pose"]], amp=0.6),
         "arm_hold_grapple": idle(H, lib[V.TOOLS["grapple"]["pose"]], amp=0.6),
-        "arm_equip_shovel": equip(R, lib["relaxed"], H, lib[V.TOOLS["shovel"]["pose"]], lib["open"]),
+        "arm_equip_shovel": equip(R, lib["relaxed"], V.hold_for("shovel"), lib[V.TOOLS["shovel"]["pose"]], lib["open"]),
         "arm_equip_pistol": equip(R, lib["relaxed"], H, lib["pistol"], lib["open"]),
-        "arm_dig_shovel": dig(H, lib[V.TOOLS["shovel"]["pose"]]),
+        "arm_dig_shovel": dig(V.hold_for("shovel"), lib[V.TOOLS["shovel"]["pose"]]),
     }
     return clips

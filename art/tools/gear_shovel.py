@@ -20,17 +20,17 @@ k = LC.Kit("shovel"); CC.add_materials(k); sc, col = k.sc, k.col; sc.render.fps 
 k.M["blade"] = LC.make_mat("cm_blade", (0.13, 0.135, 0.14), 0.5, 0.9); k.M["blade"]["cache_style"] = "rust"
 F = ns["shovel_frame"]()
 parts = []
-def P(o): o.matrix_world = F @ o.matrix_world; parts.append(o); return o
+def P(o): o.matrix_world = F @ o.matrix_basis; parts.append(o); return o   # matrix_basis: matrix_world is stale until the depsgraph updates
 S = lambda *a, **kw: slab(k, *a, **kw)
 
 # ---------------- canonical shovel (metres): grip centre at the origin, +Z toward the handle, blade below -------------
-SHAFT_TOP, SHAFT_BOT = 0.185, -0.30
+SHAFT_TOP, SHAFT_BOT = 0.185, -0.25   # short entrenching spade: ~0.69 m overall
 P(cylx(k, "shaft", 0.0158, SHAFT_TOP - SHAFT_BOT, (0, 0, (SHAFT_TOP + SHAFT_BOT) / 2), "ochre", 'Z', 12))
 # canvas-wrapped grip with lashing rings (bone canvas)
-P(cylx(k, "wrap", 0.0192, 0.15, (0, 0, 0.0), "canvas", 'Z', 14))
+P(cylx(k, "wrap", 0.0192, 0.17, (0, 0, -0.01), "canvas", 'Z', 14))   # long enough for the whole fist (viewmodel standard)
 for i in range(6):
     P(cylx(k, "wrap_band", 0.0205, 0.0075, (0, 0, -0.066 + i * 0.0265), "canvas", 'Z', 14))
-for zz in (0.078, -0.078):
+for zz in (0.078, -0.098):
     P(torus_arc(k, "lash", 0.0198, 0.0027, (0, 0, zz), "rope", a0=0, a1=2 * math.pi, seg=12, sides=4, plane='XY'))
 P(cylx(k, "wrap_end", 0.0172, 0.01, (0, 0, 0.088), "rope", 'Z', 10))
 # D-handle (flat bar + half-ellipse loop in the blade plane), ochre steel tube, with a bone wrap on the bar
@@ -47,17 +47,17 @@ P(S("dcollar", (0.052, 0.036, 0.03), (0, 0, SHAFT_TOP - 0.006), "charcoal", r=0.
 # socket / ferrule (charcoal steel) from shaft into the blade
 P(cylx(k, "ferrule", 0.0205, 0.092, (0, 0, -0.214), "charcoal", 'Z', 14, r2=0.0125, rot=(0, 0, 0))) if False else None
 bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, segments=14, radius1=0.0125, radius2=0.0225, depth=0.1)
-me = bpy.data.meshes.new("ferrule"); bm.to_mesh(me); bm.free(); o = bpy.data.objects.new("ferrule", me); o.location = (0, 0, -0.205)
+me = bpy.data.meshes.new("ferrule"); bm.to_mesh(me); bm.free(); o = bpy.data.objects.new("ferrule", me); o.location = (0, 0, -0.155)
 me.materials.append(k.M["charcoal"]); col.objects.link(o)
 for p_ in me.polygons: p_.use_smooth = True
 P(o)
 for sy in (-1, 1):
-    P(cylx(k, "rivet", 0.0055, 0.008, (0, sy * 0.0225, -0.19), "steel_worn", 'Y', 6))
+    P(cylx(k, "rivet", 0.0055, 0.008, (0, sy * 0.0225, -0.14), "steel_worn", 'Y', 6))
 # blade: dished plate (concave toward +Y), width widens then rounds to a worn tip. v: 0 at the socket, 1 at the tip
-BL0, BL1 = -0.255, -0.515
+BL0, BL1 = -0.205, -0.420   # entrenching-spade blade: ~16.5 cm wide, ~21.5 cm long
 def hw(v):
-    if v < 0.62: return 0.034 + 0.064 * min(1.0, v / 0.3) ** 0.8
-    return 0.098 * math.sqrt(max(0.0, 1 - ((v - 0.62) / 0.4) ** 2.0))
+    if v < 0.62: return 0.030 + 0.0525 * min(1.0, v / 0.3) ** 0.8
+    return 0.0825 * math.sqrt(max(0.0, 1 - ((v - 0.62) / 0.4) ** 2.0))
 NX, NV = 9, 11
 bm = bmesh.new(); grid = []
 for iv in range(NV):
@@ -65,7 +65,7 @@ for iv in range(NV):
     row = []
     for ix in range(NX):
         u = -1 + 2 * ix / (NX - 1); x = u * w
-        dish = 0.018 * (u * w / 0.098) ** 2
+        dish = 0.018 * (u * w / 0.0825) ** 2
         ridge = 0.0
         row.append(bm.verts.new((x, dish + 0.004 * math.sin(v * 3), z)))
     grid.append(row)
@@ -86,17 +86,17 @@ for iv in range(5, NV):
     edge_pts.append((w, 0.016 * 1 + 0.002, z))
 left = [(-x, y, z) for x, y, z in edge_pts]
 P(LC.tube(k, "edge", left[::-1][:-1] + edge_pts, 0.0036, "steel_worn", 5)) if False else None
-rim = [(-hw(iv / (NV - 1)), 0.018 * (max(hw(iv / (NV - 1)), 0.006) / 0.098) ** 2 + 0.0004, BL0 + (BL1 - BL0) * iv / (NV - 1)) for iv in range(5, NV)]
-rim_r = [(hw(iv / (NV - 1)), 0.018 * (max(hw(iv / (NV - 1)), 0.006) / 0.098) ** 2 + 0.0004, BL0 + (BL1 - BL0) * iv / (NV - 1)) for iv in range(5, NV)]
+rim = [(-hw(iv / (NV - 1)), 0.018 * (max(hw(iv / (NV - 1)), 0.006) / 0.0825) ** 2 + 0.0004, BL0 + (BL1 - BL0) * iv / (NV - 1)) for iv in range(5, NV)]
+rim_r = [(hw(iv / (NV - 1)), 0.018 * (max(hw(iv / (NV - 1)), 0.006) / 0.0825) ** 2 + 0.0004, BL0 + (BL1 - BL0) * iv / (NV - 1)) for iv in range(5, NV)]
 P(LC.tube(k, "edge", rim + [(0.0, 0.0004, BL1 - 0.001)] + rim_r[::-1], 0.0033, "steel_worn", 5))
 # stamped centre rib on the convex back + treads on the shoulders
 P(LC.tube(k, "rib", [(0, -0.009, BL0 + 0.015), (0, -0.0075, BL0 - 0.08), (0, -0.0045, BL0 - 0.16)], 0.0065, "charcoal", 6))
 for sx in (-1, 1):
-    P(S("tread", (0.034, 0.012, 0.012), (sx * 0.068, 0.017, BL0 - 0.04), "steel_worn", r=0.003, rot=(0, 0, 0)))
+    P(S("tread", (0.034, 0.012, 0.012), (sx * 0.058, 0.017, BL0 - 0.04), "steel_worn", r=0.003, rot=(0, 0, 0)))
 for sx in (-1, 1):
     P(S("collar_flare", (0.028, 0.02, 0.02), (sx * 0.026, 0.0, BL0 + 0.012), "charcoal", r=0.006))
 # scooped hanging loop on the shaft top? no: keep clean. Warden mark: small ochre stripe at the ferrule
-P(cylx(k, "stripe", 0.0238, 0.012, (0, 0, -0.158), "ochre", 'Z', 14))
+P(cylx(k, "stripe", 0.0238, 0.012, (0, 0, -0.108), "ochre", "Z", 14))
 
 # ---------------- join, bake, hierarchy -------------
 bpy.ops.object.select_all(action='DESELECT')
@@ -143,6 +143,7 @@ if "nobake" not in ARGS:
         export_animation_mode='ACTIONS', export_image_format='JPEG', export_jpeg_quality=86, export_meshopt_compression_enable=True,
         export_optimize_animation_size=True)
     print("SHOVEL_EXPORT", out, os.path.getsize(out), "tris", n_tris)
+if os.environ.get("EXPORT_ONLY"): sys.exit(0)   # viewmodel previews now come from fp_render.py
 
 # ---------------- rig + first-person previews -------------
 hold.animation_data.action = None; swing.animation_data.action = None; hold.location = (0, 0, 0); hold.rotation_euler = (0, 0, 0)
@@ -177,10 +178,11 @@ def fp_setup(off=(0.25, 0.46, -0.13), tool_rot=(-6.0, -14.0, 8.0), res=(1600, 90
     w = sc.world; w.node_tree.nodes["Background"].inputs["Color"].default_value = (0.62, 0.50, 0.38, 1); w.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.8
     sc.eevee.taa_render_samples = 16 if FASTM else 40
     return cam, Minv, go
-cam, Minv, gnd = fp_setup(res=((800, 450) if FASTM else (1600, 900)))
+cam, Minv, gnd = fp_setup(off=tuple(float(x) for x in os.environ.get("SHOVEL_OFF", "0.25,0.46,-0.13").split(",")), res=((800, 450) if FASTM else (1600, 900)))
 def render(name):
     sc.render.filepath = os.path.join(PREVD, name + ".png"); bpy.ops.render.render(write_still=True); return sc.render.filepath
-outs = [render("shovel_fp_hold")]
+outs = [render(os.environ.get("HOLD_NAME", "shovel_fp_hold"))]
+if os.environ.get("ONLY_HOLD"): sys.exit(0)
 # alternative views of the grip (tool space cameras)
 def tool_view(name, loc, tgt, lens=40):
     sc.camera = None

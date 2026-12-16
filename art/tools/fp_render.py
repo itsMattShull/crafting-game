@@ -58,9 +58,9 @@ def main():
         for o in meshes: o.hide_render = False
         show_tool(tool)
 
-    dig = A.dig(V.HOLD, lib[V.TOOLS["shovel"]["pose"]])
+    dig = A.dig(V.hold_for("shovel"), lib[V.TOOLS["shovel"]["pose"]])
     def dig_at(t): return dig[int(round(t * A.FPS))]
-    cases = [("rest", V.REST, lib["relaxed"], None), ("hold_shovel", V.HOLD, lib[V.TOOLS["shovel"]["pose"]], "shovel"),
+    cases = [("rest", V.REST, lib["relaxed"], None), ("hold_shovel", V.hold_for("shovel"), lib[V.TOOLS["shovel"]["pose"]], "shovel"),
              ("hold_reclaimer", V.HOLD, lib["pistol"], "reclaimer"), ("hold_grapple", V.HOLD, lib["pistol"], "grapple")]
     for nm, t in (("dig1_windup", 0.45), ("dig2_plunge", 0.95), ("dig3_scoop", 1.8), ("dig4_toss", 2.3)):
         vp, hp = dig_at(t); cases.append((nm, vp, hp, "shovel"))
@@ -87,10 +87,10 @@ def main():
         print("RENDERED", nm, flush=True)
     if "novideo" not in ARGS and not ONLY:
         frames = [(vp, hp, None) for vp, hp in A.idle(V.REST, lib["relaxed"], secs=1.0)]
-        eq = A.equip(V.REST, lib["relaxed"], V.HOLD, lib[V.TOOLS["shovel"]["pose"]], lib["open"])
+        eq = A.equip(V.REST, lib["relaxed"], V.hold_for("shovel"), lib[V.TOOLS["shovel"]["pose"]], lib["open"])
         frames += [(vp, hp, "shovel" if i / A.FPS >= A.ATTACH_T + 0.12 else None) for i, (vp, hp) in enumerate(eq)]
-        frames += [(vp, hp, "shovel") for vp, hp in A.idle(V.HOLD, lib[V.TOOLS["shovel"]["pose"]], secs=0.4, amp=0.6)]
-        frames += [(vp, hp, "shovel") for vp, hp in A.dig(V.HOLD, lib[V.TOOLS["shovel"]["pose"]], loops=2)]
+        frames += [(vp, hp, "shovel") for vp, hp in A.idle(V.hold_for("shovel"), lib[V.TOOLS["shovel"]["pose"]], secs=0.4, amp=0.6)]
+        frames += [(vp, hp, "shovel") for vp, hp in A.dig(V.hold_for("shovel"), lib[V.TOOLS["shovel"]["pose"]], loops=2)]
         vdir = os.path.join(TMP, "video"); shutil.rmtree(vdir, ignore_errors=True); os.makedirs(vdir)
         res = (1280, 720); world_bg.pop("video", None)
         for i, (vp, hp, tool) in enumerate(frames):
@@ -103,6 +103,14 @@ def main():
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(A.FPS), "-i", os.path.join(vdir, "f%04d.png"), "-c:v", "libx264",
                         "-pix_fmt", "yuv420p", "-crf", "22", mp4], check=True)
         made.append(mp4); print("VIDEO", mp4, len(frames), "frames")
+    names = ["rest", "hold_shovel", "hold_reclaimer", "hold_grapple", "dig2_plunge", "dig3_scoop"]
+    srcs = [os.path.join(OUT, f"{n}_fp_1080p.jpg") for n in names]
+    if all(os.path.exists(x) for x in srcs):     # review sheet: the FP 1080p views side by side
+        args = ["ffmpeg", "-y", "-loglevel", "error"]
+        for x in srcs: args += ["-i", x]
+        args += ["-filter_complex", "".join(f"[{i}]scale=960:540,drawtext=text='{n}':x=12:y=10:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.5[v{i}];" for i, n in enumerate(names))
+                 + "[v0][v1][v2]hstack=3[a];[v3][v4][v5]hstack=3[b];[a][b]vstack", "-q:v", "3", os.path.join(OUT, "review_sheet.jpg")]
+        subprocess.run(args, check=True); made.append(os.path.join(OUT, "review_sheet.jpg"))
     print("MADE", len(made))
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ Prints a pass/fail table and exits non-zero if anything fails. Checks (limits li
   near    nothing visible closer than the 0.1 m near plane
   pen     glove penetration into the tool <= 2 mm
   gap     contact fingers within 4 mm of the tool surface
+  frame   HOLD: >= HAND_VIS_MIN of the hand's pixels visible in front of the tool, tool covers TOOL_COVER of the screen (ID masks)
+  aim     HOLD, pointing tools: barrel ray within AIM_TOL_DEG of the aim target (screen centre, 5 % above, 15 m), any aspect
 """
 import sys, os, math
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -67,6 +69,37 @@ def tool_bvh(meshes):
         ev.to_mesh_clear()
     return out
 
+HAND_VIS_MIN = 0.35          # fraction of the hand's own pixels that must stay visible in front of the tool (HOLD)
+TOOL_COVER = (0.03, 0.25)    # share of the screen the held tool may cover (HOLD, 16:9 and 3440x1440)
+MASK_RES = {"16:9": (480, 270), "3440x1440": (573, 240)}
+
+def mask_stats(sc, col, hand_objs, tool_objs, other_objs, aspect_key):
+    """ID-mask renders (Workbench, flat object colours): hand white, tool red, rest black. Returns (hand visible fraction, tool cover)."""
+    import numpy as np, tempfile
+    res = MASK_RES[aspect_key]; aspect = res[0] / res[1]
+    cam = bpy.data.objects.get("mask_cam_" + aspect_key) or FS.fp_camera(col, aspect, V.fit_fov(aspect), name="mask_cam_" + aspect_key)
+    eng = sc.render.engine; sc.render.engine = 'BLENDER_WORKBENCH'; sh = sc.display.shading
+    sh.light = 'FLAT'; sh.color_type = 'OBJECT'; sh.background_type = 'VIEWPORT'; sh.background_color = (0, 0, 0)
+    sc.view_settings.view_transform = 'Standard'; sc.render.film_transparent = False
+    saved = {o.name: (tuple(o.color), o.hide_render) for o in hand_objs + tool_objs + other_objs}
+    for o in hand_objs: o.color = (1, 1, 1, 1)
+    for o in tool_objs: o.color = (1, 0, 0, 1)
+    for o in other_objs: o.color = (0, 0, 0, 1)
+    def shot(tool_on):
+        for o in tool_objs: o.hide_render = not tool_on
+        path = os.path.join(tempfile.gettempdir(), f"fpmask_{aspect_key.replace(':', '')}.png")
+        sc.camera = cam; sc.render.resolution_x, sc.render.resolution_y = res; sc.render.image_settings.file_format = 'PNG'
+        sc.render.image_settings.color_mode = 'RGB'; sc.render.filepath = path; bpy.ops.render.render(write_still=True)
+        im = bpy.data.images.load(path); px = np.empty(res[0] * res[1] * 4, dtype=np.float32); im.pixels.foreach_get(px); bpy.data.images.remove(im)
+        px = px.reshape(-1, 4); return px
+    alone = shot(False); both = shot(True)
+    hand_alone = np.sum((alone[:, 0] > 0.5) & (alone[:, 1] > 0.5)); hand_vis = np.sum((both[:, 0] > 0.5) & (both[:, 1] > 0.5))
+    tool_px = np.sum((both[:, 0] > 0.5) & (both[:, 1] < 0.3))
+    for o in hand_objs + tool_objs + other_objs:
+        c, h = saved[o.name]; o.color = c; o.hide_render = h
+    sc.render.engine = eng; sc.view_settings.view_transform = 'AgX'
+    return (hand_vis / hand_alone if hand_alone else 0.0), tool_px / float(res[0] * res[1])
+
 def run(only=None):
     sc, col = FS.reset(); lib = V.hand_library(); arm, meshes = RG.build_arm(col, lib=lib)
     glove = meshes[0]; vg = vertex_groups(glove)
@@ -77,7 +110,7 @@ def run(only=None):
     clips = A.all_clips(lib)
     cases = [("REST", V.REST, lib["relaxed"], None, "rest"), ("REACH",) + A.reach(V.REST, lib["open"])[0] + (None, "rest")]
     for t in V.TOOLS:
-        cases.append((f"HOLD {t}", V.HOLD, lib[V.TOOLS[t]["pose"]], t, "hold"))
+        cases.append((f"HOLD {t}", V.hold_for(t), lib[V.TOOLS[t]["pose"]], t, "hold"))
     for i, (vp, hp) in enumerate(clips["arm_dig_shovel"]):
         if i % 9 == 0: cases.append((f"dig f{i:02d}", vp, hp, "shovel", "anim"))
     for nm, tool in (("arm_equip_shovel", "shovel"), ("arm_equip_pistol", "reclaimer")):
@@ -161,8 +194,19 @@ def run(only=None):
             res["gap"] = (ok, msg)
         else:
             res["pen"] = (True, "n/a"); res["gap"] = (True, "n/a")
+        if kind == "hold" and tool:
+            hand_objs = [glove] + [o for o in meshes if o.name.startswith((V.PFX + "knuckle", V.PFX + "rivet"))]
+            others = [o for o in meshes if o not in hand_objs]
+            vis = [mask_stats(sc, col, hand_objs, FS.tool_meshes(tools[tool]), others, k) for k in MASK_RES]
+            hv = min(v[0] for v in vis); tc = [v[1] for v in vis]
+            res["frame"] = (hv >= HAND_VIS_MIN and all(TOOL_COVER[0] <= c <= TOOL_COVER[1] for c in tc), f"hand {hv:.2f} tool {max(tc):.2f}")
+            if "muzzle" in V.TOOLS[tool]:
+                err = V.aim_error_deg(tool, mats[V.PFX + "grip_R"]); res["aim"] = (err <= V.AIM_TOL_DEG, f"{err:.2f} deg")
+            else: res["aim"] = (True, "n/a")
+        else:
+            res["frame"] = (True, "n/a"); res["aim"] = (True, "n/a")
         rows.append((name, res)); fails += sum(1 for k, (ok, _) in res.items() if not ok)
-    cols = ["wrist", "twist", "fingers", "length", "offscr", "onscr", "near", "pen", "gap"]
+    cols = ["wrist", "twist", "fingers", "length", "offscr", "onscr", "near", "pen", "gap", "frame", "aim"]
     print("\nFP_CHECK  (limits: wrist ext %s uln %s, pronation %s, pen <= %.0f mm, gap <= %.0f mm, near %.2f m, vFOV %.0f)" % (
         V.WRIST_EXT, V.WRIST_ULN, V.PRONATION, V.PEN_MAX * 1000, V.GAP_MAX * 1000, V.VM_NEAR, V.VM_FOV_V))
     print("%-22s " % "case" + " ".join("%-26s" % c for c in cols))

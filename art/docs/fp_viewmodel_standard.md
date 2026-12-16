@@ -33,21 +33,47 @@ Hand-local frame (finger maths only): origin at the wrist joint centre, +Y dista
   The forearm bone keeps the neutral twist and `ar_forearm_twist` carries all of it, with the sleeve weights blended along the
   forearm, so the twist spreads over the forearm and the wrist never candy-wraps.
 
-## 3. Hand placement: HOLD and REST (camera space)
+## 3. Hand placement: HOLD, HOLD_CARRY and REST (camera space)
 
 The hand orientation always follows the forearm that the IK produced, plus a small natural wrist offset. A viewmodel pose is
-`(wrist point, pronation, wrist extension, ulnar deviation)`.
+`(wrist point, pronation, wrist extension, ulnar deviation)`. There are exactly three canonical poses; tools pick one by type
+(`TOOLS[...]["hold"]`), never by tuning numbers.
 
-| Pose                         | Wrist (Blender)          | Pronation | Ext | Ulnar | Result                                                                                  |
-| ---------------------------- | ------------------------ | --------- | --- | ----- | --------------------------------------------------------------------------------------- |
-| HOLD (every one-handed tool) | (0.2735, 0.339, -0.1735) | -12       | 10  | 15    | grip at NDC (0.57, -0.63) at 16:9, depth 0.41 m, elbow flexed 83 deg                    |
-| REST (empty hand)            | (0.262, 0.292, -0.252)   | 55        | 12  | 8     | knuckles at the bottom-right edge, back of the hand toward the eye, elbow flexed 99 deg |
+| Pose       | Used by                                                     | Wrist (Blender)           | Pronation | Ext | Ulnar | Result                                                                                                        |
+| ---------- | ----------------------------------------------------------- | ------------------------- | --------- | --- | ----- | ------------------------------------------------------------------------------------------------------------- |
+| HOLD       | pointing tools (Reclaimer, Grapple, future guns / scanners) | (0.2475, 0.3315, -0.1785) | -12       | 10  | 10    | grip at NDC (0.51, -0.68) at 16:9, depth 0.39 m, elbow flexed 87 deg; meets the AIM rule                      |
+| HOLD_CARRY | swing tools held hatchet-style (Shovel; future axes, picks) | (0.3375, 0.3715, -0.1985) | -20       | 10  | 10    | grip at NDC (0.69, -0.68), depth 0.45 m; blade in the upper-right quarter, below the top edge, off the centre |
+| REST       | empty hand                                                  | (0.261, 0.301, -0.2185)   | 40        | 10  | 5     | relaxed hand low in the bottom-right, knuckles at NDC y -0.86, back of the hand and strap toward the eye      |
 
-HOLD `ar_grip_R` in glTF camera space: position (0.239, -0.148, -0.409), rotation xyzw (0.159, -0.097, 0.238, 0.953) for the
-pistol pose (the power poses differ by a few mm because the fist channel depends on the handle diameter).
+Why two holds: with a natural wrist, the fist that aims a barrel at the crosshair stands a long handle upright in the middle of
+the view (checked numerically), so swing tools get their own carry pose. Both are camera-space constants, shared by every tool of
+that type.
 
-Both were picked once with `solve_viewmodel_pose()` from screen-space targets and frozen in `fp_viewmodel.py`. Do not edit them
-per tool. If the framing ever changes, change HOLD for all tools, rerun `fp_check.py` and the review renders.
+`ar_grip_R` in glTF camera space: HOLD position (0.203, -0.152, -0.389), rotation xyzw (0.219, -0.045, 0.231, 0.947) (pistol
+pose); HOLD_CARRY position (0.317, -0.176, -0.446), rotation (0.081, -0.138, 0.167, 0.973) (power_cyl_36).
+
+All three were picked once with `solve_viewmodel_pose()` (HOLD, REST) or a small search (HOLD_CARRY) and frozen in
+`fp_viewmodel.py`. If the framing ever changes, change the pose for all tools of that type, rerun `fp_check.py` and the review
+renders.
+
+### Framing rules (checked by `fp_check.py` "frame")
+
+- The hand reads clearly in every hold: at least 35 % of the hand's own pixels stay visible in front of the tool (ID-mask
+  renders at 16:9 and 3440x1440). Knuckles, strap and some fingers show; the cuff and sleeve leave the bottom-right edge.
+- The held tool covers 3-25 % of the screen and sits in the bottom-right quarter (pointing tools) or the upper-right quarter
+  (swing tools), never over the screen centre.
+- REST is low and unobtrusive: a relaxed hand (natural cascade, pinky curled most, thumb resting alongside the index) at the
+  bottom-right.
+
+### AIM rule (pointing tools, checked by `fp_check.py` "aim")
+
+In HOLD the barrel ray passes through the screen's horizontal centre and 5 % of the screen height above the vertical centre, at
+15 m (camera-space point (0, 15, 0.866) in Blender axes; with the fixed viewmodel FOV it is the same point at 16:9 and
+3440x1440). Tolerance 0.75 deg. Every pointing tool glb has an `aim` node at the muzzle whose -Z (glTF) is the barrel direction.
+The rule is met through the shared HOLD fist and the tool's grip geometry (handle rake, trigger and grip placement), plus at most
+a +-10 deg yaw tweak about the handle axis, which does not tilt the handle in the fist. Never bend the wrist past its limits to
+aim. The Warden pistol grips are raked 20 deg (bottom forward) for this; Reclaimer and Grapple meet the rule to 0.4 deg with a
++10 deg yaw tweak.
 
 ## 4. Grip socket and the tool `grip` node
 
@@ -61,12 +87,13 @@ per tool. If the framing ever changes, change HOLD for all tools, rerun `fp_chec
 | Out of the back of the hand                                        | +X   | +X                                  |
 
 - Extras on `grip`: `grip_type` (`power_cyl` or `pistol`), `grip_diameter_mm`, `hand_pose` (library name), `aim_deg`,
-  `standard`, `axes`.
+  `standard`, `axes`. Pointing tools also get an `aim` node (muzzle, -Z = barrel).
 - Runtime rule (three.js): `toolRoot.matrixWorld = gripR.matrixWorld * inverse(grip.matrix)`, where `grip.matrix` is the node's
   local matrix relative to the tool root. With the root parented to the arm: put the tool root under `ar_grip_R` and set its
   local matrix to `inverse(grip.matrix)`. Verified numerically on the exported files (0.005 mm, 0.0 deg).
 - Aim tweak: a tool may rotate up to +-10 deg about the grip origin (`aim` in `TOOLS`, baked into the `grip` node on export).
-  Tilting a round handle inside the fist makes the fingers clip, so power-grip tools keep it at 0.
+  Prefer yaw about the handle axis (no clipping); pitch or roll tilts the handle in the fist (the Shovel uses -10 pitch to lean
+  the blade forward and still passes the penetration check).
 
 ## 5. Hand pose library (generated once)
 
@@ -134,11 +161,13 @@ every HOLD, sampled dig, equip and idle frames, and exits non-zero on any failur
 
 1. Model the tool in its own root (`fp_hold`). Add a `grip` frame at the centre of the handle where the fist sits, with the
    axes in section 4. Add an entry to `TOOLS` in `fp_viewmodel.py`: file, `grip` (a function returning the frame in tool space),
-   `pose`, `grip_type`, `grip_diameter_mm`, `aim` (keep 0 unless a pistol needs a few degrees), and `trigger` for pistol tools.
-2. Handles: round handles at least 90 mm long where the hand sits (the four-finger span), pistol grips at least 75 mm below the
-   frame. Put a pistol trigger at the standard trigger point.
+   `pose`, `grip_type`, `grip_diameter_mm`, `hold` (`"carry"` for swing tools, omit for pointing tools), `aim`, and for
+   pointing tools `trigger` and `muzzle` (point, forward). Use `best_aim_yaw()` to get the yaw tweak that meets the AIM rule.
+2. Handles: round handles at least 90 mm of wrap where the hand sits (the four-finger span), pistol grips 160 mm long with the
+   Warden 20 deg rake and the trigger about 44 mm in front of the grip axis. Keep bulky parts out of the line between the eye and
+   the hand (the framing check fails otherwise).
 3. Run `fp_build.py` (writes the `grip` node and extras into the tool glb, re-exports the arm with a hold clip if you add one in
-   `fp_anim.all_clips`), then `fp_check.py`, then `fp_render.py -- only=<name>` and look at the FP, side, 3/4 and close-up images.
+   `fp_anim.all_clips`), then `fp_check.py`, then `fp_render.py` and look at `art/previews/fp/review_sheet.jpg` and the side, 3/4 and close-up images.
 4. Never hand-tune arm numbers for the tool. If it does not fit, fix the tool (handle length, diameter, trigger position) or pick
    another library pose.
 
@@ -152,17 +181,12 @@ every HOLD, sampled dig, equip and idle frames, and exits non-zero on any failur
 - Never key the fingers by hand for a hold: use or extend the library (`solve_library`).
 - Never place the hand so the elbow or the upper arm shows on screen.
 
-## 11. Known issues (December 2026)
+## 11. Decisions and known issues (December 2026)
 
-- Reclaimer and Grapple grips are short for an adult hand (about 50 mm of usable grip under the frame, the four-finger span
-  is about 80 mm), so the pinky and the thumb root clip into the tool by 12-15 mm and `fp_check.py` fails `pen` for them. Fix
-  in the tool models: lengthen the grips by about 30 mm (or shrink the body above the grip). They were built around the old,
-  smaller hand.
-- The Shovel's canvas wrap is only about 60 mm long, so the index finger sits on the bare 32 mm shaft beyond it (passes, 3.6 mm
-  gap). Lengthening the wrap toward the blade would look tidier.
-- A one-handed hatchet-style hold cannot point the Shovel blade at the ground with a natural wrist (checked numerically: the
-  blade never drops below about 30 deg above horizontal with the static wrist band, about 10 deg with the dynamic range). The dig
-  is therefore a chop-and-scoop stroke. A D-handle spear-style hold (shaft along the forearm) would dig properly; that is a look
-  decision for Matt.
-- Reclaimer and Grapple glbs still embed the legacy arm (`fp_arm` and the old `arm_*` clips). Ignore them in the game; use
-  `gear_fp_arm.glb`.
+- Matt chose the hatchet-style Shovel hold (2026-12-16): fist on the canvas wrap, blade beyond the thumb, carried upright in
+  HOLD_CARRY; the dig is a chop-and-scoop stroke.
+- Matt asked for barrels to point slightly above the screen centre: that is the AIM rule above.
+- The Reclaimer's large rear cell sits between the eye and the hand, so the hand shows below and beside it rather than fully
+  (58 % visible, passes the check). Moving the cell forward on the model would show more glove; that is a look change for Matt.
+- REST can show only a sliver of cuff: with a natural wrist the forearm rises steeply, so a hand that is low in the frame puts
+  the wrist below the bottom edge.
