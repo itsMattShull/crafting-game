@@ -15,6 +15,8 @@ import {
   type MachineType,
 } from './machines';
 import { starterItems, type Items } from './items';
+import { applyConsumable, createPlayerState, isConsumable, type PlayerState } from './survival';
+import { GEAR } from '../data/gear';
 import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
 export const SIM_DT = 1 / 60;
@@ -29,6 +31,8 @@ export interface WorldState {
   machines: Machine[];
   /** Carried resources by item id (see items.ts). Building spends these. */
   items: Items;
+  /** Survival meters and equipped gear. */
+  player: PlayerState;
   /** Debug/creative: building costs nothing and nothing is refunded. */
   free?: boolean;
   /** Harvested food by crop. */
@@ -55,7 +59,10 @@ export type Command =
   | { type: 'toggleMachine'; id: number }
   | { type: 'plantCrop'; id: number; crop: CropKind }
   | { type: 'harvest'; id: number }
-  | { type: 'setTime'; hour: number };
+  | { type: 'setTime'; hour: number }
+  | { type: 'equipGear'; id: string }
+  | { type: 'unequipGear'; slot: number }
+  | { type: 'useItem'; id: string };
 
 export function createWorld(seed = 1337): WorldState {
   return {
@@ -65,7 +72,8 @@ export function createWorld(seed = 1337): WorldState {
     terraform: 0,
     structures: [],
     machines: [],
-    items: starterItems(),
+    items: { ...starterItems(), water_flask: 3, oxygen_canister: 1, filter_mk1: 1 },
+    player: createPlayerState(),
     inventory: { berry: 0, potato: 0, gourd: 0 },
     growRate: 1,
     nextId: 1,
@@ -88,6 +96,35 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
         spend(state.items, cost);
       }
       state.structures.push({ id: state.nextId++, type: p.type, x: p.x, y: p.y, z: p.z, rot: p.rot });
+      return true;
+    }
+    case 'equipGear': {
+      if (!GEAR[cmd.id]) return false;
+      const gear = state.player.gear;
+      const from = state.items[cmd.id] ?? 0;
+      const slot = gear.indexOf(null);
+      if (from < 1) return false;
+      if (slot < 0) return false;
+      // one of each kind: replace an equipped item of the same id is pointless, so refuse duplicates of non-stacking gear
+      if (gear.includes(cmd.id)) return false;
+      state.items[cmd.id] = from - 1;
+      if (state.items[cmd.id] <= 0) delete state.items[cmd.id];
+      gear[slot] = cmd.id;
+      return true;
+    }
+    case 'unequipGear': {
+      const id = state.player.gear[cmd.slot];
+      if (!id) return false;
+      state.player.gear[cmd.slot] = null;
+      state.items[id] = (state.items[id] ?? 0) + 1;
+      return true;
+    }
+    case 'useItem': {
+      const have = state.items[cmd.id] ?? (state.inventory as Record<string, number>)[cmd.id] ?? 0;
+      if (have < 1 || !isConsumable(cmd.id)) return false;
+      applyConsumable(state.player, cmd.id);
+      if (cmd.id in state.inventory) (state.inventory as Record<string, number>)[cmd.id]--;
+      else if (--state.items[cmd.id] <= 0) delete state.items[cmd.id];
       return true;
     }
     case 'setTime':

@@ -1,0 +1,109 @@
+/** Player survival meters: air, health, water and hazard exposure. Pure simulation, no DOM or three.js. */
+import { BASE_INVENTORY_SLOTS, GEAR, GEAR_SLOTS } from '../data/gear';
+
+export interface Vitals {
+  /** 0..100. Runs down outside, refills in sealed habitats. */
+  air: number;
+  /** 0..100. Falls when air, water or hazard is at the limit; regenerates otherwise. */
+  health: number;
+  /** 0..100. Runs down slowly everywhere; restored by drinking and eating. */
+  water: number;
+  /** 0..100 exposure to spores, dust and radiation. Builds outside, bleeds off indoors. */
+  hazard: number;
+}
+
+export interface PlayerState {
+  vitals: Vitals;
+  /** Equipped passive gear, one id (or null) per slot. */
+  gear: (string | null)[];
+  /** Set when health hit zero; the game respawns the player and clears it. */
+  dead: boolean;
+}
+
+export interface SurvivalContext {
+  /** Inside a sealed structure. */
+  indoors: boolean;
+  /** World restoration 0..1: a healed world is less hazardous. */
+  terraform: number;
+}
+
+export const AIR_DRAIN = 100 / 300; // per second outside, no gear: 5 minutes
+export const AIR_REFILL = 12;
+export const WATER_DRAIN = 100 / 900; // 15 minutes empty-to-dry
+export const HAZARD_BUILD = 100 / 240; // at full ruin, no filter: 4 minutes to the limit
+export const HAZARD_CLEAR = 4;
+export const HEALTH_REGEN = 1.5;
+
+export function createPlayerState(): PlayerState {
+  return {
+    vitals: { air: 100, health: 100, water: 100, hazard: 0 },
+    gear: Array.from({ length: GEAR_SLOTS }, (_, i) => (i === 0 ? 'breather' : null)),
+    dead: false,
+  };
+}
+
+const clamp = (v: number) => Math.min(100, Math.max(0, v));
+
+/** Product of one multiplier over the equipped gear. */
+function mult(p: PlayerState, key: 'airMult' | 'hazardMult' | 'waterMult'): number {
+  let m = 1;
+  for (const id of p.gear) if (id && GEAR[id]?.[key]) m *= GEAR[id][key]!;
+  return m;
+}
+
+export function inventorySlots(p: PlayerState): number {
+  let n = BASE_INVENTORY_SLOTS;
+  for (const id of p.gear) if (id && GEAR[id]?.slots) n += GEAR[id].slots!;
+  return n;
+}
+
+export function stepVitals(p: PlayerState, dt: number, ctx: SurvivalContext): void {
+  if (p.dead) return;
+  const v = p.vitals;
+  if (ctx.indoors) {
+    v.air += AIR_REFILL * dt;
+    v.hazard -= HAZARD_CLEAR * dt;
+    v.water -= WATER_DRAIN * 0.5 * mult(p, 'waterMult') * dt;
+  } else {
+    v.air -= AIR_DRAIN * mult(p, 'airMult') * dt;
+    v.hazard += HAZARD_BUILD * (0.25 + 0.75 * (1 - ctx.terraform)) * mult(p, 'hazardMult') * dt;
+    v.water -= WATER_DRAIN * mult(p, 'waterMult') * dt;
+  }
+  v.air = clamp(v.air);
+  v.hazard = clamp(v.hazard);
+  v.water = clamp(v.water);
+
+  let hurt = 0;
+  if (v.air <= 0) hurt += 4;
+  if (v.water <= 0) hurt += 1;
+  if (v.hazard >= 100) hurt += 2;
+  if (hurt > 0) v.health -= hurt * dt;
+  else if (v.air > 20 && v.water > 10 && v.hazard < 60) v.health += HEALTH_REGEN * dt;
+  v.health = clamp(v.health);
+  if (v.health <= 0) p.dead = true;
+}
+
+export function respawnPlayer(p: PlayerState): void {
+  const gear = p.gear;
+  Object.assign(p, createPlayerState());
+  p.gear = gear;
+}
+
+/** Consumables: what they restore. Ids match world.items keys. */
+export const CONSUMABLES: Record<string, Partial<Vitals>> = {
+  water_flask: { water: 40 },
+  berry: { water: 8, health: 4 },
+  potato: { water: 4, health: 12 },
+  gourd: { water: 18, health: 6 },
+  oxygen_canister: { air: 60 },
+  medkit: { health: 50, hazard: -30 },
+};
+export const isConsumable = (id: string): boolean => id in CONSUMABLES;
+
+export function applyConsumable(p: PlayerState, id: string): boolean {
+  const e = CONSUMABLES[id];
+  if (!e) return false;
+  const v = p.vitals;
+  for (const k of Object.keys(e) as (keyof Vitals)[]) v[k] = clamp(v[k] + (e[k] ?? 0));
+  return true;
+}

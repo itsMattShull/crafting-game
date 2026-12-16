@@ -43,6 +43,11 @@ import {
   type Placement,
 } from './sim/build';
 import { heightAt } from './sim/terrain';
+import { stepVitals, respawnPlayer } from './sim/survival';
+import { createHud } from './ui/hud';
+import { createBackpack } from './ui/backpack';
+import { isMenuOpen, isPaused } from './ui/uistate';
+import './ui/ui.css';
 import { FixedStepper, SIM_DT, addStarterBase, applyCommand, createWorld, stepWorld } from './sim/world';
 
 const params = new URLSearchParams(location.search);
@@ -269,6 +274,7 @@ const player = new PlayerBody(physics, 0, heightAt(0, spawnZ, world.seed) + 1.5,
 let yaw = 0;
 let pitch = 0;
 const keys = new Set<string>();
+const noInput = (): PlayerInput => ({ moveX: 0, moveZ: 0, jump: false, sprint: false, yaw: 0 });
 const input = (): PlayerInput => ({
   moveX: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
   moveZ: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
@@ -313,14 +319,14 @@ function renderHotbar() {
             `<div class="slot${start + i === famIdx ? ' on' : ''}"><b>${start + i + 1}</b>${x.label}</div>`,
         )
         .join('') +
-      `<div class="hint">${f.label}${f.types.length > 1 ? ` · level ${Math.min(levelIdx, f.types.length - 1) + 1}/${f.types.length} (- / = to change)` : ''} · [ ] or wheel: choose · Click place · Right-click remove · R rotate · Tab: buildings</div>`;
+      `<div class="hint">${f.label}${f.types.length > 1 ? ` · level ${Math.min(levelIdx, f.types.length - 1) + 1}/${f.types.length} (- / = to change)` : ''} · [ ] or wheel: choose · Click place · Right-click remove · R rotate · G: buildings</div>`;
     return;
   }
   hotbar.innerHTML =
     PIECE_ORDER.map(
       (t, i) => `<div class="slot${t === selected ? ' on' : ''}"><b>${i + 1}</b>${PIECES[t].label}</div>`,
     ).join('') +
-    `<div class="hint">Click place · Right-click remove · R rotate/cycle port · Tab: machines · B exit</div>`;
+    `<div class="hint">Click place · Right-click remove · R rotate/cycle port · G: machines · B exit</div>`;
 }
 renderHotbar();
 function pickFamily(delta: number) {
@@ -338,13 +344,54 @@ const machinePrompt = document.createElement('div');
 machinePrompt.id = 'machine-prompt';
 document.getElementById('hud')!.appendChild(machinePrompt);
 
+// ---- survival HUD and backpack ----------------------------------------------------------------
+const hud = createHud(document.getElementById('hud')!);
+const foodIds = ['berry', 'potato', 'gourd'] as const;
+const backpack = createBackpack(document.body, {
+  items: () => {
+    const all: Record<string, number> = { ...world.items };
+    for (const f of foodIds) if (world.inventory[f] > 0) all[f] = (all[f] ?? 0) + world.inventory[f];
+    return all;
+  },
+  player: () => world.player,
+  equip: (id) => void applyCommand(world, { type: 'equipGear', id }),
+  unequip: (slot) => void applyCommand(world, { type: 'unequipGear', slot }),
+  use: (id) => void applyCommand(world, { type: 'useItem', id }),
+  onOpen: () => {
+    keys.clear();
+    document.exitPointerLock();
+  },
+  onClose: () => canvas.requestPointerLock(),
+});
+function vitalsToast(text: string) {
+  const t = document.createElement('div');
+  t.style.cssText =
+    'position:fixed;top:22%;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:6px;background:rgba(40,12,10,.8);color:#ffd9d4;font:600 16px system-ui;z-index:20;pointer-events:none;transition:opacity 1s';
+  t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => (t.style.opacity = '0'), 3500);
+  setTimeout(() => t.remove(), 4600);
+}
+
 addEventListener('keydown', (e) => {
+  if (e.code === 'Tab') {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (backpack.isOpen) backpack.close();
+    else if (!isMenuOpen() && !isPaused() && document.pointerLockElement === canvas) backpack.open();
+    return;
+  }
+  if (e.code === 'Escape' && backpack.isOpen) {
+    backpack.close();
+    return;
+  }
+  if (isMenuOpen()) return;
   keys.add(e.code);
   if (e.code === 'KeyB') {
     buildMode = !buildMode;
     renderHotbar();
   }
-  if (buildMode && e.code === 'Tab') {
+  if (buildMode && e.code === 'KeyG') {
     e.preventDefault();
     buildTab = buildTab === 'structures' ? 'machines' : 'structures';
     renderHotbar();
@@ -588,10 +635,23 @@ function frame(now: number) {
 
   const alpha = stepper.advance(dt, (step) => {
     stepWorld(world, !freezeTime);
-    player.step(step, input());
+    if (isPaused()) return;
+    player.step(step, isMenuOpen() ? noInput() : input());
+    const px = player.pos.x;
+    const pz = player.pos.z;
+    stepVitals(world.player, step, {
+      indoors: !!structureAt(world.structures, px, player.pos.y, pz),
+      terraform: world.terraform,
+    });
+    if (world.player.dead) {
+      respawnPlayer(world.player);
+      player.teleport(0, heightAt(0, spawnZ, world.seed) + 1.5, spawnZ);
+      vitalsToast('You blacked out and woke up back at the start');
+    }
   });
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
+  hud.update(world.player.vitals);
   syncStructures();
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
   crops.update(world.machines, machines.all, camera, now / 1000);

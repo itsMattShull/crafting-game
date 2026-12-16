@@ -1,0 +1,74 @@
+/** Display info (name, description, colour, kind) for anything that can sit in the backpack. */
+import { GEAR } from '../data/gear';
+import { ITEMS, type ItemId } from '../sim/items';
+import { CONSUMABLES } from '../sim/survival';
+
+export type ItemKind = 'gear' | 'consumable' | 'resource';
+export interface ItemMeta {
+  id: string;
+  label: string;
+  desc: string;
+  color: string;
+  kind: ItemKind;
+}
+
+const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
+  water_flask: {
+    label: 'Water Flask',
+    desc: 'Clean water from the vault tanks. Use it to restore 40 water.',
+    color: '#5fb7e5',
+  },
+  berry: {
+    label: 'Berries',
+    desc: 'Sweet, tart and hardy. Restores a little water and health.',
+    color: '#b0396b',
+  },
+  potato: { label: 'Potatoes', desc: 'Dense and filling. Restores health.', color: '#c9a35e' },
+  gourd: { label: 'Gourds', desc: 'Juicy flesh. Restores water and a little health.', color: '#d98f2b' },
+  oxygen_canister: {
+    label: 'Oxygen Canister',
+    desc: 'A sealed canister of breathable air. Use it to restore 60 air.',
+    color: '#8cd3f0',
+  },
+  medkit: {
+    label: 'Med Kit',
+    desc: 'Restores 50 health and flushes some contamination.',
+    color: '#d9534f',
+  },
+};
+
+const prettify = (id: string) =>
+  id
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+
+function hashColor(id: string): string {
+  let h = 0;
+  for (const c of id) h = (Math.imul(h, 31) + c.charCodeAt(0)) | 0;
+  return `hsl(${Math.abs(h) % 360} 38% 58%)`;
+}
+
+export function itemMeta(id: string): ItemMeta {
+  const g = GEAR[id];
+  if (g) return { id, label: g.label, desc: g.desc, color: g.color, kind: 'gear' };
+  const it = ITEMS[id as ItemId];
+  if (it)
+    return {
+      id,
+      label: it.label,
+      desc: 'A raw material. Used for building and crafting.',
+      color: it.color,
+      kind: 'resource',
+    };
+  const k = KNOWN[id];
+  const kind: ItemKind = id in CONSUMABLES ? 'consumable' : 'resource';
+  if (k) return { id, ...k, kind };
+  return {
+    id,
+    label: prettify(id),
+    desc: 'A raw material. Used for building and crafting.',
+    color: hashColor(id),
+    kind,
+  };
+}
