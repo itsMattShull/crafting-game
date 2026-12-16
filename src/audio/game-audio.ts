@@ -34,6 +34,7 @@ export class GameAudio {
   private pz = NaN;
   private stride = 0;
   private lastTake = -1;
+  private ambKey = '';
   private warmed = new Set<string>();
   /** seconds on the ground since the last landing: no steps in the air or on the frame of a hop */
   private groundT = 0;
@@ -102,20 +103,46 @@ export class GameAudio {
     audio.play(id, { volume: (f.sprint ? 0.8 : 0.6) * (this.alt ? 0.92 : 1), jitter: 0.05 });
   }
 
+  // wind comes and goes: a quiet bed most of the time, an occasional swell every minute or two
+  private windT = 0;
+  private nextGust = 40 + Math.random() * 50;
+  private gust = 0; // 0..1 envelope
+  private gustLen = 0;
+  private windLevel(dt: number): number {
+    this.windT += dt;
+    if (this.gustLen <= 0 && this.windT >= this.nextGust) {
+      this.gustLen = 10 + Math.random() * 8;
+      this.windT = 0;
+    }
+    if (this.gustLen > 0) {
+      this.gustLen -= dt;
+      this.gust = Math.min(1, this.gust + dt / 4);
+      if (this.gustLen <= 0) this.nextGust = 60 + Math.random() * 70;
+    } else this.gust = Math.max(0, this.gust - dt / 6);
+    const s = this.gust * this.gust * (3 - 2 * this.gust);
+    return 0.3 + 0.45 * s;
+  }
+
   private ambience(f: AudioFrame) {
+    const wind = this.windLevel(f.dt);
     const night = f.hour < 5.5 || f.hour >= 20;
     const dusk = f.hour >= 17.5 && f.hour < 20;
     let bed: string;
     if (f.terraform < 0.2) bed = night ? 'amb-ruined-night' : 'amb-ruined-day';
     else if (f.terraform < 0.5) bed = night ? 'amb-ruined-night' : 'amb-recovering-day';
     else bed = night ? 'amb-restored-night' : dusk ? 'amb-restored-dusk' : 'amb-restored-day';
+    // only push a new mix when the level has moved noticeably (each call schedules gain ramps)
+    const level = Math.round((f.indoors ? 0.25 : wind) * 50) / 50;
+    const key = `${bed}|${f.indoors ? 1 : 0}|${level}`;
+    if (key === this.ambKey) return;
+    this.ambKey = key;
     audio.setAmbience(
       f.indoors
         ? [
-            { id: bed, level: 0.3 },
+            { id: bed, level: 0.25 },
             { id: 'amb-habitat', level: 0.9 },
           ]
-        : [{ id: bed, level: 1 }],
+        : [{ id: bed, level }],
     );
   }
 }

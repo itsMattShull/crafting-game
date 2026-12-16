@@ -8,10 +8,15 @@ export interface Settings {
   master: number;
   music: number;
   sfx: number;
+  /**
+   * Play in full screen with the keyboard locked. Browsers always take the mouse back on Esc in a window; in
+   * full screen with the keyboard lock, Esc reaches the game, so closing a menu keeps the mouse captured.
+   */
+  fullscreen: boolean;
 }
 
 const KEY = 'regrowth.settings.v1';
-const DEFAULTS: Settings = { master: 0.8, music: 0.7, sfx: 0.9 };
+const DEFAULTS: Settings = { master: 0.8, music: 0.7, sfx: 0.9, fullscreen: true };
 const listeners = new Set<(s: Settings) => void>();
 
 function load(): Settings {
@@ -22,6 +27,7 @@ function load(): Settings {
       master: num(raw.master, DEFAULTS.master),
       music: num(raw.music, DEFAULTS.music),
       sfx: num(raw.sfx, DEFAULTS.sfx),
+      fullscreen: typeof raw.fullscreen === 'boolean' ? raw.fullscreen : DEFAULTS.fullscreen,
     };
   } catch {
     return { ...DEFAULTS };

@@ -14,7 +14,7 @@ import {
   type Machine,
   type MachineType,
 } from './machines';
-import { GEAR_RECIPES, TOOL_RECIPES, type Items, type ToolId } from './items';
+import { GEAR_RECIPES, TOOL_RECIPES, WORKBENCH_RECIPES, type Items, type ToolId } from './items';
 import { addTo, roomFor, takeFrom } from './inventory';
 import { findResource } from './resources';
 import { inventorySlots } from './survival';
@@ -98,6 +98,8 @@ export type Command =
   | { type: 'craftTool'; tool: ToolId }
   /** Craft passive gear in the backpack: equipped at once when a gear slot is free, else put in the pack. */
   | { type: 'craftGear'; id: string }
+  /** Make one item at a Workbench (machine `machine`): the cost leaves the pack, the item goes in. */
+  | { type: 'craftItem'; machine: number; id: string }
   /** Reclaim a ground resource into the pack. */
   | { type: 'gather'; key: string }
   | { type: 'pickupDrop'; id: number };
@@ -282,6 +284,23 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
         // no room at all: hand the materials back rather than lose them
         if (!state.free)
           for (const [k, n] of Object.entries(cost)) state.items[k] = (state.items[k] ?? 0) + n;
+        return false;
+      }
+      return true;
+    }
+    case 'craftItem': {
+      const bench = state.machines.find((x) => x.id === cmd.machine);
+      if (!bench || MACHINE_DATA[bench.type]?.family !== 'workbench') return false;
+      const r = WORKBENCH_RECIPES.find((x) => x.id === cmd.id);
+      if (!r) return false;
+      if (!state.free) {
+        if (!canAfford(state.items, r.cost)) return false;
+        spend(state.items, r.cost);
+        for (const k of Object.keys(r.cost)) if ((state.items[k] ?? 0) <= 0) delete state.items[k];
+      }
+      if (giveToPack(state, r.id, 1) < 1) {
+        if (!state.free)
+          for (const [k, n] of Object.entries(r.cost)) state.items[k] = (state.items[k] ?? 0) + n;
         return false;
       }
       return true;

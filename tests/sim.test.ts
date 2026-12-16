@@ -309,3 +309,21 @@ describe('breather crafting', () => {
     expect(w.items).toEqual({});
   });
 });
+
+describe('workbench crafting', () => {
+  it('makes one item at a workbench from the pack', () => {
+    const w = createWorld();
+    w.free = true;
+    expect(applyCommand(w, { type: 'placeMachine', machine: 'workbench', aimX: 3, aimZ: 18, rot: 0 })).toBe(
+      true,
+    );
+    w.free = false;
+    const bench = w.machines.find((m) => m.type === 'workbench')!;
+    expect(bench.working).toBe(true);
+    w.items = { scrap: 1, silica: 1, alloy: 1 };
+    expect(applyCommand(w, { type: 'craftItem', machine: bench.id, id: 'circuit' })).toBe(true);
+    expect(w.items).toEqual({ circuit: 1 });
+    expect(applyCommand(w, { type: 'craftItem', machine: bench.id, id: 'circuit' })).toBe(false);
+    expect(applyCommand(w, { type: 'craftItem', machine: 999, id: 'polymer' })).toBe(false);
+  });
+});

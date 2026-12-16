@@ -264,3 +264,9 @@ body.paused #hotbar {
   letter-spacing: 0.04em;
   opacity: 0.85;
 }
+.rg-row input.rg-check {
+  width: 20px;
+  height: 20px;
+  accent-color: #8bd06a;
+  justify-self: end;
+}

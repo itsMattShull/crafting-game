@@ -54,6 +54,19 @@ export const GEAR_RECIPES: Record<string, Items> = {
   breather: { scrap: 2, silica: 2, alloy: 1 },
 };
 
+/**
+ * What the Workbench makes (left click it). One of the output per craft, from the basic ground resources, so a
+ * player can turn what the Reclaimer gathers into parts. Costs are already sized for 1 item per slot.
+ */
+export const WORKBENCH_RECIPES: { id: string; cost: Items }[] = [
+  { id: 'circuit', cost: { scrap: 1, silica: 1, alloy: 1 } },
+  { id: 'cell', cost: { alloy: 1, clay: 1, silica: 1 } },
+  { id: 'polymer', cost: { clay: 2 } },
+  { id: 'filter_mk1', cost: { scrap: 1, silica: 2 } },
+  { id: 'oxygen_canister', cost: { alloy: 1, cell: 1 } },
+  { id: 'breather', cost: { scrap: 2, silica: 2, alloy: 1 } },
+];
+
 /** A generous kit (debug ?rich=1 and tests); a real new world starts with an empty pack. */
 export function starterItems(): Items {
   return { scrap: 90, alloy: 24, silica: 40, clay: 24, fiber: 24, cell: 8, circuit: 8, polymer: 12, seed: 6 };
