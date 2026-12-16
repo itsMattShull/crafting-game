@@ -32,7 +32,7 @@ Each writes `art/export/cache_<id>.glb` and stills / mp4 into `art/previews/cach
 - `art/export/gear_shovel.glb` (2.3k tris, one 1024 atlas). Nodes `fp_hold` > `shovel_swing` > `shovel_tool`. Clips: `fp_draw_holster` (same frames as the other tools) and `shovel_dig` (3.0 s loop at 24 fps: tilt back, plunge, scoop, lift and toss, return; animates `shovel_swing`).
   Root extras: `tool: "shovel"`, `grip_point`, `blade_tip`, `dig_clip`, `arm_pose`, `arm_dig`.
 - Tool space is the other tools' (Blender +Y forward / glTF -Z, origin near the palm); the shaft is raked 35 deg, blade forward and up, concave side toward the player. Use the same first-person placement as the Reclaimer/Grapple (`rig_fp_view` off = (0.25, 0.46, -0.13), tool_rot (-6, -14, 8)).
-- `art/export/gear_fp_arm.glb` gained `arm_grip_shovel` (static grip on the canvas-wrapped shaft) and `arm_dig_shovel` (the same 3 s loop, 73 frames; hand and fingers ride the shovel, forearm / upper arm re-solved with a 2-bone IK so the shoulder stays put). Play `arm_dig_shovel` and `shovel_dig` together from the same start time. Existing clips untouched (mesh data identical, 5290-vertex glove).
+- Superseded: `art/export/gear_fp_arm.glb` is now built by the first-person viewmodel standard (`art/docs/fp_viewmodel_standard.md`). The Shovel is held with `arm_hold_shovel` and dug with `arm_dig_shovel` (3 s loop, 30 fps); the tool follows the hand through its `grip` node, so `shovel_dig` is no longer played.
 - Source: `art/tools/gear_shovel.py` (model + previews), `art/tools/char_rig.py` (`shovel_pose`, `dig_matrix`, `arm_follow`, `export_arm`), `art/tools/char_arm_export.py` (headless arm export).
 
 ## Sounds (src/audio/library.ts, category Interaction)
