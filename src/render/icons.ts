@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { buildPiece } from './buildings';
+import { buildDoor, buildPiece } from './buildings';
 import { loadMachineTemplate } from './machines';
 import { MACHINE_DATA } from '../sim/machine-data.gen';
-import type { PieceType } from '../sim/build';
+import type { StructureType } from '../sim/build';
 
 /**
  * Renders small icon pictures of pieces and machines for the build menu, from the real models, on a private
@@ -64,7 +64,7 @@ export async function recipeIcon(kind: 'piece' | 'machine', type: string): Promi
   if (hit) return hit;
   let url: string;
   if (kind === 'piece') {
-    url = snap(buildPiece(type as PieceType));
+    url = snap(type === 'door' ? buildDoor().group : buildPiece(type as StructureType));
   } else {
     const t = await loadMachineTemplate(MACHINE_DATA[type].glb);
     url = snap(t.root.clone(true));

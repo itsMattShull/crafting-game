@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
-import { MAX_CUT_FILL, PIECES, footprint, padsOf, terrainHeight, worldPorts } from '../src/sim/build';
+import {
+  MAX_CUT_FILL,
+  PIECES,
+  footprint,
+  padsOf,
+  terrainHeight,
+  worldPorts,
+  worldBoxes,
+  cutsFor,
+} from '../src/sim/build';
 import { starterItems } from '../src/sim/items';
 import { addStarterBase, applyCommand, createWorld, FixedStepper, stepWorld } from '../src/sim/world';
 import { buildChunkMesh, heightAt } from '../src/sim/terrain';
@@ -21,12 +30,12 @@ describe('terrain', () => {
 });
 
 describe('building', () => {
-  it('snaps pieces port to port into a chain', () => {
+  it('snaps pieces flush into a chain', () => {
     const w = createWorld();
     w.free = true;
     addStarterBase(w, 0, -14);
     expect(w.structures.map((s) => s.type)).toEqual(['dome', 'corridor', 'room', 'airlock', 'greenhouse']);
-    // every neighbour pair shares exactly one matching hatch
+    // every neighbour pair shares exactly one matching socket
     const ports = w.structures.flatMap(worldPorts);
     const matched = ports.filter((p) =>
       ports.some(
@@ -34,6 +43,74 @@ describe('building', () => {
       ),
     );
     expect(matched.length).toBe(8);
+  });
+  it('every piece type fits flush against every other type, on every side', () => {
+    const types = (Object.keys(PIECES) as (keyof typeof PIECES)[]).filter((t) => t !== 'door');
+    for (const a of types)
+      for (const b of types)
+        for (let v = 0; v < 4; v++) {
+          const w = createWorld();
+          applyCommand(w, { type: 'place', piece: a, aimX: 0, aimZ: 0, variant: 0, rot: 0 });
+          const first = w.structures[0];
+          const ok = applyCommand(w, {
+            type: 'place',
+            piece: b,
+            aimX: PIECES[a].w / 2 + 1,
+            aimZ: 0,
+            variant: v,
+            rot: 0,
+          });
+          expect(ok).toBe(true);
+          const [p, q] = w.structures;
+          const f = footprint(p);
+          const g = footprint(q);
+          // touching with no gap and no overlap along the joining axis
+          const gapX = Math.max(g.x0 - f.x1, f.x0 - g.x1);
+          const gapZ = Math.max(g.z0 - f.z1, f.z0 - g.z1);
+          expect(Math.max(gapX, gapZ)).toBeCloseTo(0, 5);
+          // all pieces share one height, so roofs and walls line up
+          expect(PIECES[a].h).toBe(PIECES[b].h);
+          expect(q.y).toBe(first.y);
+          // the shared wall is open on both sides
+          const ctx = { structures: w.structures, doors: w.doors };
+          const full = (s: typeof p) =>
+            Object.values(cutsFor(s, ctx))
+              .flat()
+              .filter((c) => c?.full).length;
+          expect(full(p)).toBe(1);
+          expect(full(q)).toBe(1);
+        }
+  });
+  it('walls have no doorways until a door is added', () => {
+    const w = createWorld();
+    applyCommand(w, { type: 'place', piece: 'room', aimX: 0, aimZ: 0, variant: 0, rot: 0 });
+    const s = w.structures[0];
+    const solid = worldBoxes(s, { structures: w.structures, doors: w.doors }).filter(
+      (b) => b.kind === 'lintel',
+    );
+    expect(solid.length).toBe(0);
+    expect(applyCommand(w, { type: 'place', piece: 'door', aimX: 4, aimZ: 0, variant: 0, rot: 0 })).toBe(
+      true,
+    );
+    expect(w.doors.length).toBe(1);
+    const cut = worldBoxes(s, { structures: w.structures, doors: w.doors }).filter(
+      (b) => b.kind === 'lintel',
+    );
+    expect(cut.length).toBe(1);
+    // a second door in the same spot is refused; toggling and removal work
+    expect(applyCommand(w, { type: 'place', piece: 'door', aimX: 4, aimZ: 0, variant: 0, rot: 0 })).toBe(
+      false,
+    );
+    expect(applyCommand(w, { type: 'toggleDoor', id: w.doors[0].id })).toBe(true);
+    expect(w.doors[0].open).toBe(true);
+    expect(applyCommand(w, { type: 'removeDoor', id: w.doors[0].id })).toBe(true);
+  });
+  it('drops a door when a room is built against its wall', () => {
+    const w = createWorld();
+    applyCommand(w, { type: 'place', piece: 'room', aimX: 0, aimZ: 0, variant: 0, rot: 0 });
+    applyCommand(w, { type: 'place', piece: 'door', aimX: 4, aimZ: 0, variant: 0, rot: 0 });
+    applyCommand(w, { type: 'place', piece: 'corridor', aimX: 6, aimZ: 0, variant: 0, rot: 0 });
+    expect(w.doors.length).toBe(0);
   });
   it('rejects overlapping placement and supports removal', () => {
     const w = createWorld();
@@ -65,6 +142,7 @@ describe('world', () => {
       tick: 1,
       terraform: 1,
       structures: [],
+      doors: [],
       machines: [],
       items: starterItems(),
       inventory: { berry: 0, potato: 0, gourd: 0 },
