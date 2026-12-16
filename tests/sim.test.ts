@@ -10,6 +10,7 @@ import {
   worldBoxes,
   cutsFor,
 } from '../src/sim/build';
+import { starterItems } from '../src/sim/items';
 import { addStarterBase, applyCommand, createWorld, FixedStepper, stepWorld } from '../src/sim/world';
 import { buildChunkMesh, heightAt } from '../src/sim/terrain';
 
@@ -31,6 +32,7 @@ describe('terrain', () => {
 describe('building', () => {
   it('snaps pieces flush into a chain', () => {
     const w = createWorld();
+    w.free = true;
     addStarterBase(w, 0, -14);
     expect(w.structures.map((s) => s.type)).toEqual(['dome', 'corridor', 'room', 'airlock', 'greenhouse']);
     // every neighbour pair shares exactly one matching socket
@@ -112,6 +114,7 @@ describe('building', () => {
   });
   it('rejects overlapping placement and supports removal', () => {
     const w = createWorld();
+    w.free = true;
     expect(applyCommand(w, { type: 'place', piece: 'room', aimX: 0, aimZ: 0, variant: 0, rot: 0 })).toBe(
       true,
     );
@@ -141,6 +144,7 @@ describe('world', () => {
       structures: [],
       doors: [],
       machines: [],
+      items: starterItems(),
       inventory: { berry: 0, potato: 0, gourd: 0 },
       growRate: 1,
       nextId: 1,
@@ -174,6 +178,7 @@ describe('building on slopes', () => {
 
   it('levels the ground under a piece placed on a slope', () => {
     const w = createWorld(seed);
+    w.free = true;
     expect(
       applyCommand(w, { type: 'place', piece: 'room', aimX: steep[0], aimZ: steep[1], variant: 0, rot: 0 }),
     ).toBe(true);
@@ -193,6 +198,7 @@ describe('building on slopes', () => {
 
   it('keeps ground continuous at the edge of the pad', () => {
     const w = createWorld(seed);
+    w.free = true;
     applyCommand(w, { type: 'place', piece: 'room', aimX: steep[0], aimZ: steep[1], variant: 0, rot: 0 });
     const hf = terrainHeight(w);
     for (let x = steep[0] - 30; x < steep[0] + 30; x += 0.5)
@@ -201,6 +207,7 @@ describe('building on slopes', () => {
 
   it('restores natural ground when the piece is removed', () => {
     const w = createWorld(seed);
+    w.free = true;
     applyCommand(w, { type: 'place', piece: 'room', aimX: steep[0], aimZ: steep[1], variant: 0, rot: 0 });
     applyCommand(w, { type: 'remove', id: w.structures[0].id });
     expect(terrainHeight(w)(steep[0] + 3, steep[1])).toBeCloseTo(heightAt(steep[0] + 3, steep[1], seed), 5);
@@ -208,6 +215,7 @@ describe('building on slopes', () => {
 
   it('refuses sites that would need more than the cut/fill limit', () => {
     const w = createWorld(seed);
+    w.free = true;
     let refused = false;
     for (let x = 60; x < 600 && !refused; x += 9)
       for (let z = 60; z < 600 && !refused; z += 9) {

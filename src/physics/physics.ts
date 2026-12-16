@@ -4,6 +4,8 @@ import { cutsKey, doorLeafBox, worldBoxes, type Door, type Structure } from '../
 import { MACHINE_DATA, machineBox, type Machine } from '../sim/machines';
 
 export { RAPIER };
+export type { PropSolid } from '../render/rocks';
+import type { PropSolid } from '../render/rocks';
 
 /** Rapier world with streamed terrain trimesh colliders around the player. */
 export class Physics {
@@ -11,6 +13,7 @@ export class Physics {
   private colliders = new Map<string, RAPIER.Collider>();
   private structureColliders = new Map<number, { key: string; list: RAPIER.Collider[] }>();
   private doorColliders = new Map<number, { x: number; z: number; collider: RAPIER.Collider }>();
+  private propColliders = new Map<string, RAPIER.Collider[]>();
   private machineColliders = new Map<number, { type: string; collider: RAPIER.Collider }>();
 
   /** Terrain height including levelled building pads; set by the game when structures change. */
@@ -115,6 +118,21 @@ export class Physics {
         ),
       });
     }
+  }
+
+  /** Trees, rocks and pillars of one chunk become cylinder colliders (null removes them). */
+  setProps(key: string, solids: PropSolid[] | null) {
+    this.propColliders.get(key)?.forEach((c) => this.world.removeCollider(c, false));
+    this.propColliders.delete(key);
+    if (!solids?.length) return;
+    this.propColliders.set(
+      key,
+      solids.map((s) =>
+        this.world.createCollider(
+          RAPIER.ColliderDesc.cylinder(s.h / 2, s.r).setTranslation(s.x, s.y + s.h / 2, s.z),
+        ),
+      ),
+    );
   }
 
   /** One footprint-sized box per machine, so the player cannot walk through them. */

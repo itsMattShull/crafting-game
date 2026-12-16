@@ -1,0 +1,298 @@
+/**
+ * Build recipes: resource costs, unlock gates and descriptions for every structure piece and machine.
+ * Pure data. Machine costs are derived from a per-family base cost scaled by level.
+ */
+import { MACHINE_DATA } from './machine-data.gen';
+import { PIECE_ORDER, PIECES, type PieceType } from './build';
+import type { Items } from './items';
+
+export type Cost = Items;
+export type BuildKey = { kind: 'piece'; type: PieceType } | { kind: 'machine'; type: string };
+
+export interface Recipe {
+  /** unique key: `piece:room` or `machine:grass_2` */
+  key: string;
+  kind: 'piece' | 'machine';
+  type: string;
+  label: string;
+  /** menu row */
+  group: string;
+  description: string;
+  cost: Cost;
+  /** world restoration (0..1) needed before this can be built */
+  unlock: number;
+  /** level within a leveled family (1 when not leveled) and the number of levels */
+  level: number;
+  levels: number;
+}
+
+export const GROUPS = [
+  'Base Building',
+  'Power',
+  'Water',
+  'Industry',
+  'Life',
+  'Terraforming',
+  'Logistics',
+] as const;
+const CATEGORY_GROUP: Record<string, string> = {
+  power: 'Power',
+  water: 'Water',
+  industry: 'Industry',
+  life: 'Life',
+  terraform: 'Terraforming',
+  logistics: 'Logistics',
+};
+
+const PIECE_INFO: Record<PieceType, { cost: Cost; text: string }> = {
+  dome: {
+    cost: { scrap: 10, silica: 6 },
+    text: 'A pressurised dome. The hub of any habitat.',
+  },
+  room: {
+    cost: { scrap: 14, alloy: 4 },
+    text: 'A large module with room for benches, lockers and machines.',
+  },
+  corridor: { cost: { scrap: 6 }, text: 'A short sealed passage that joins two modules.' },
+  junction: { cost: { scrap: 5 }, text: 'A four-way connector for branching your base.' },
+  greenhouse: {
+    cost: { scrap: 12, silica: 14, fiber: 4 },
+    text: 'A glazed hall for sheltering soil and seedlings from the dust.',
+  },
+  airlock: {
+    cost: { scrap: 10, alloy: 4, circuit: 1 },
+    text: 'A sealed chamber that keeps the dust out of your base.',
+  },
+  door: {
+    cost: { scrap: 3, alloy: 1 },
+    text: 'A sliding door. Add it to an outside wall; rooms that touch open into each other on their own.',
+  },
+};
+
+interface FamilyInfo {
+  cost: Cost;
+  unlock: number;
+  text: string;
+}
+/** Level 1 cost; higher levels scale it up (see `scaleCost`). */
+const FAMILIES: Record<string, FamilyInfo> = {
+  grass: {
+    cost: { scrap: 4, silica: 2, cell: 1 },
+    unlock: 0,
+    text: 'Sprays a radius of ground with hardy grass. Higher levels reach further.',
+  },
+  flower: {
+    cost: { scrap: 5, circuit: 1, seed: 2 },
+    unlock: 0.08,
+    text: 'Scatters flowers over its radius. Needs seeds; higher levels take rarer ones.',
+  },
+  storage: {
+    cost: { scrap: 6, alloy: 1 },
+    unlock: 0,
+    text: 'A locker for spare resources. Crafting draws from nearby storage.',
+  },
+  solar_panel: {
+    cost: { scrap: 5, silica: 6, circuit: 1 },
+    unlock: 0,
+    text: 'Turns daylight into a trickle of power.',
+  },
+  solar_cell_array: {
+    cost: { alloy: 6, silica: 14, circuit: 3 },
+    unlock: 0.2,
+    text: 'A bank of high-yield cells for a base that never sleeps.',
+  },
+  wind_turbine: {
+    cost: { scrap: 12, alloy: 3, circuit: 2 },
+    unlock: 0.08,
+    text: 'Generates power from the steady wind, day and night.',
+  },
+  hydro_wheel: {
+    cost: { scrap: 16, alloy: 4 },
+    unlock: 0.2,
+    text: 'Turns flowing water into power. Place it beside a stream.',
+  },
+  geothermal_plant: {
+    cost: { alloy: 12, scrap: 20, circuit: 5 },
+    unlock: 0.4,
+    text: 'Taps heat from deep rock for a large, constant supply.',
+  },
+  biomass_burner: {
+    cost: { scrap: 10, clay: 6, alloy: 2 },
+    unlock: 0.2,
+    text: 'Burns plant waste for power on demand.',
+  },
+  fuel_cell_stack: {
+    cost: { alloy: 8, polymer: 4, circuit: 3 },
+    unlock: 0.4,
+    text: 'Stores chemical fuel and releases it as clean power.',
+  },
+  battery: {
+    cost: { scrap: 6, alloy: 2, cell: 2 },
+    unlock: 0.08,
+    text: 'Stores surplus power for the night.',
+  },
+  lithium_battery: {
+    cost: { alloy: 6, cell: 5, polymer: 3 },
+    unlock: 0.4,
+    text: 'A dense battery that holds far more charge.',
+  },
+  pylon: {
+    cost: { scrap: 3, alloy: 1 },
+    unlock: 0,
+    text: 'Carries power between machines across open ground.',
+  },
+  well_pump: {
+    cost: { scrap: 12, alloy: 2, circuit: 1 },
+    unlock: 0.08,
+    text: 'Draws water up from deep beneath the basin.',
+  },
+  water_condenser: {
+    cost: { scrap: 10, silica: 4, circuit: 1 },
+    unlock: 0,
+    text: 'Wrings drinking water out of the morning air.',
+  },
+  extractor: {
+    cost: { scrap: 12, alloy: 2, circuit: 1 },
+    unlock: 0,
+    text: 'Mines a resource vein for a steady supply of raw material.',
+  },
+  assembler: {
+    cost: { scrap: 14, alloy: 4, circuit: 3 },
+    unlock: 0.2,
+    text: 'Builds components on its own from raw resources.',
+  },
+  workbench: {
+    cost: { scrap: 8, silica: 2 },
+    unlock: 0,
+    text: 'Craft tools and parts from what you carry and what is stored nearby.',
+  },
+  menders_bench: {
+    cost: { scrap: 10, alloy: 3, circuit: 2 },
+    unlock: 0.2,
+    text: 'Repairs and upgrades your gear.',
+  },
+  compost_bin: {
+    cost: { scrap: 5, clay: 3 },
+    unlock: 0,
+    text: 'Turns plant waste into rich soil and fibre.',
+  },
+  grow_cell: {
+    cost: { scrap: 8, silica: 6, fiber: 2 },
+    unlock: 0,
+    text: 'A sheltered bed that grows berries, potatoes and gourds.',
+  },
+  algae_tower: {
+    cost: { scrap: 8, silica: 10, polymer: 2 },
+    unlock: 0.08,
+    text: 'Grows algae that clean the air and raise the oxygen meter.',
+  },
+  fungal_bed: {
+    cost: { clay: 8, fiber: 6, scrap: 3 },
+    unlock: 0.2,
+    text: 'Cultivates fungi that break dust into living soil.',
+  },
+  sapling_nursery: {
+    cost: { scrap: 8, fiber: 8, seed: 3 },
+    unlock: 0.2,
+    text: 'Raises saplings ready to be planted out.',
+  },
+  pollinator_hive: {
+    cost: { scrap: 8, fiber: 10, polymer: 3 },
+    unlock: 0.4,
+    text: 'Bees that carry life from flower to flower.',
+  },
+  animal_habitat: {
+    cost: { scrap: 14, silica: 10, fiber: 12 },
+    unlock: 0.4,
+    text: 'A shelter for the first creatures to return.',
+  },
+  breather: {
+    cost: { scrap: 8, silica: 4, circuit: 2 },
+    unlock: 0.08,
+    text: 'Pumps breathable air into the surrounding area.',
+  },
+  mineral_spreader: {
+    cost: { scrap: 10, clay: 6, circuit: 2 },
+    unlock: 0.2,
+    text: 'Spreads minerals that wake the soil.',
+  },
+  cloud_seeder: {
+    cost: { alloy: 8, polymer: 5, circuit: 4 },
+    unlock: 0.4,
+    text: 'Seeds clouds so that rain can return.',
+  },
+  weather_engine: {
+    cost: { alloy: 20, polymer: 12, circuit: 10 },
+    unlock: 0.6,
+    text: 'Drives a whole weather system. Greatly speeds restoration.',
+  },
+  terra_scanner: {
+    cost: { alloy: 10, circuit: 8, cell: 4 },
+    unlock: 0.6,
+    text: 'Scans the ground for buried caches and the hidden shape of the land.',
+  },
+};
+
+/** Cost grows with level: x1, x1.9, x2.8, ... rounded up. */
+export function scaleCost(base: Cost, level: number): Cost {
+  const m = 1 + (level - 1) * 0.9;
+  const out: Cost = {};
+  for (const [k, v] of Object.entries(base)) out[k] = Math.max(1, Math.ceil(v * m));
+  return out;
+}
+
+export const RECIPES: Recipe[] = [];
+export const RECIPE_BY_KEY = new Map<string, Recipe>();
+function add(r: Recipe) {
+  RECIPES.push(r);
+  RECIPE_BY_KEY.set(r.key, r);
+}
+for (const t of PIECE_ORDER) {
+  const info = PIECE_INFO[t];
+  add({
+    key: `piece:${t}`,
+    kind: 'piece',
+    type: t,
+    label: PIECES[t].label,
+    group: 'Base Building',
+    description: info.text,
+    cost: info.cost,
+    unlock: 0,
+    level: 1,
+    levels: 1,
+  });
+}
+const levelCount: Record<string, number> = {};
+for (const d of Object.values(MACHINE_DATA))
+  levelCount[d.family] = Math.max(levelCount[d.family] ?? 0, d.level || 1);
+for (const [id, d] of Object.entries(MACHINE_DATA)) {
+  const fam = FAMILIES[d.family];
+  const level = d.level || 1;
+  add({
+    key: `machine:${id}`,
+    kind: 'machine',
+    type: id,
+    label: d.label,
+    group: CATEGORY_GROUP[d.category] ?? 'Logistics',
+    description: fam?.text ?? d.label,
+    cost: scaleCost(fam?.cost ?? { scrap: 10 }, level),
+    unlock: (fam?.unlock ?? 0) + (level - 1) * 0.12,
+    level,
+    levels: levelCount[d.family],
+  });
+}
+
+export const pieceCost = (t: PieceType): Cost => RECIPE_BY_KEY.get(`piece:${t}`)!.cost;
+export const machineCost = (t: string): Cost => RECIPE_BY_KEY.get(`machine:${t}`)?.cost ?? {};
+
+export function canAfford(items: Items, cost: Cost): boolean {
+  return Object.entries(cost).every(([k, v]) => (items[k] ?? 0) >= v);
+}
+export function spend(items: Items, cost: Cost): void {
+  for (const [k, v] of Object.entries(cost)) items[k] = (items[k] ?? 0) - v;
+}
+export function refund(items: Items, cost: Cost): void {
+  for (const [k, v] of Object.entries(cost)) items[k] = (items[k] ?? 0) + v;
+}
+export const isUnlocked = (r: Recipe, restoration: number, all = false) =>
+  all || restoration + 1e-9 >= r.unlock;

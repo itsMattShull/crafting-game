@@ -1,0 +1,74 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { buildDoor, buildPiece } from './buildings';
+import { loadMachineTemplate } from './machines';
+import { MACHINE_DATA } from '../sim/machine-data.gen';
+import type { StructureType } from '../sim/build';
+
+/**
+ * Renders small icon pictures of pieces and machines for the build menu, from the real models, on a private
+ * little canvas. Icons are made on demand and cached as data URLs.
+ */
+const SIZE = 128;
+let gl: THREE.WebGLRenderer | null = null;
+let scene: THREE.Scene;
+let cam: THREE.PerspectiveCamera;
+const cache = new Map<string, string>();
+
+function setup() {
+  if (gl) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = SIZE;
+  gl = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+  gl.setPixelRatio(1);
+  gl.setSize(SIZE, SIZE, false);
+  gl.setClearColor(0x000000, 0);
+  gl.toneMapping = THREE.ACESFilmicToneMapping;
+  gl.toneMappingExposure = 1.1;
+  scene = new THREE.Scene();
+  scene.environment = new THREE.PMREMGenerator(gl).fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.add(new THREE.HemisphereLight(0xdfeeff, 0x6a5a48, 0.8));
+  const sun = new THREE.DirectionalLight(0xfff0dc, 3);
+  sun.position.set(-3, 5, 4);
+  scene.add(sun);
+  const rim = new THREE.DirectionalLight(0x9fd8ff, 1.2);
+  rim.position.set(4, 2, -4);
+  scene.add(rim);
+  cam = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
+}
+
+function snap(obj: THREE.Object3D): string {
+  setup();
+  const holder = new THREE.Group();
+  holder.add(obj);
+  scene.add(holder);
+  const box = new THREE.Box3().setFromObject(holder);
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const dist = (sphere.radius / Math.sin(THREE.MathUtils.degToRad(15))) * 1.02;
+  const dir = new THREE.Vector3(0.75, 0.55, 1).normalize();
+  cam.position.copy(sphere.center).addScaledVector(dir, dist);
+  cam.near = dist * 0.05;
+  cam.far = dist * 4;
+  cam.updateProjectionMatrix();
+  cam.lookAt(sphere.center);
+  gl!.render(scene, cam);
+  const url = gl!.domElement.toDataURL('image/png');
+  scene.remove(holder);
+  return url;
+}
+
+/** Icon for a recipe, as a data URL. */
+export async function recipeIcon(kind: 'piece' | 'machine', type: string): Promise<string> {
+  const key = `${kind}:${type}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  let url: string;
+  if (kind === 'piece') {
+    url = snap(type === 'door' ? buildDoor().group : buildPiece(type as StructureType));
+  } else {
+    const t = await loadMachineTemplate(MACHINE_DATA[type].glb);
+    url = snap(t.root.clone(true));
+  }
+  cache.set(key, url);
+  return url;
+}
