@@ -375,6 +375,34 @@ def shovel_pose():
     """Grip pose for the shovel's canvas-wrapped round shaft (index finger wraps like the other three, no trigger)."""
     return make_grip_pose(shovel_G(), None, index_z=SHOVEL_G0.z + 0.012, **SHOVEL_GRIP)
 
+def pov_rest_pose(mS):
+    """Natural resting right arm in the player's POV (no tool): hand low and near, palm facing left, thumb up, fingers relaxed; shoulder anchored where the grip pose has it."""
+    rel = make_relaxed_pose(curl=(14, 26, 18), thumb_curl=(8, 12, 10))
+    M0 = Matrix.Translation((-0.02, 0.04, -0.07)) @ (Matrix.Rotation(_m.radians(15), 4, 'X') @ Matrix.Rotation(_m.radians(-90), 4, 'Y') @ Matrix.Rotation(_m.radians(8), 4, 'Z'))
+    placed = {n: M0 @ m for n, m in rel.items()}
+    return arm_follow(placed, Matrix.Identity(4), S=mS[PFX + "upperarm"].translation)
+
+def _blend(a, b, t):
+    out = {}
+    for n in a:
+        la, qa, _ = a[n].decompose(); lb, qb, _ = b[n].decompose()
+        m = qa.slerp(qb, t).to_matrix().to_4x4(); m.translation = la.lerp(lb, t); out[n] = m
+    return out
+
+def take_frames(mS, secs=2.4, fps=24):
+    """Arm idle at rest, reaches up and closes the hand on the shovel (t 0.7-1.5 s), then holds. Play with fp_draw_holster on the shovel starting at 0.7 s."""
+    rest = pov_rest_pose(mS); fr = []
+    for i in range(int(secs * fps) + 1):
+        t = i / fps; u = min(1.0, max(0.0, (t - 0.7) / 0.8)); e = u * u * (3 - 2 * u)
+        a = _blend(rest, mS, e)
+        # fingers close late in the reach: ease them separately so the hand arrives open and then wraps
+        c = min(1.0, max(0.0, (u - 0.45) / 0.55)); c = c * c * (3 - 2 * c)
+        fin = _blend(rest, mS, c)
+        for n in a:
+            if "_" in n[len(PFX):] and not n.endswith(("upperarm", "forearm", "hand")): a[n] = fin[n]
+        fr.append(a)
+    return fr
+
 def key_clip(arm_o, name, frames_mats, start=1):
     """One glTF animation: location + rotation keys per frame (scale is never animated, so the file stays small)."""
     ad = arm_o.animation_data or arm_o.animation_data_create()
@@ -432,6 +460,8 @@ def export_arm(out="gear_fp_arm.glb", tag="v1"):
     # dig swing: hand + fingers ride the shovel (rigid), forearm/upperarm re-solved with the shoulder anchored. 3 s loop @24 fps.
     frames = [arm_follow(mS, dig_matrix(i / 24.0)) for i in range(0, 73)]
     key_clip(arm, "arm_dig_shovel", frames)
+    apply_pose(arm, pov_rest_pose(mS)); key_pose(arm, "arm_rest_pov")
+    key_clip(arm, "arm_take_shovel", take_frames(mS))
     apply_pose(arm, mS)
     for pb in arm.pose.bones: pb.matrix_basis = Matrix.Identity(4)
     GLOVE_DECIMATE = None

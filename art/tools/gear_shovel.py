@@ -231,4 +231,26 @@ for f in range(0, NF + 1, step):
 mp4 = os.path.join(PREVD, "shovel_dig.mp4")
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS // step), "-stream_loop", "1", "-i", os.path.join(fdir, "dig_%04d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", mp4], check=False)
 outs.append(mp4)
+# ---- POV: natural arm first, then it takes the shovel
+for o in col.objects:
+    if o.type == 'ARMATURE' or o.name.startswith("ar_"): o.hide_render = False
+sc.camera = cam; gnd.matrix_world = Minv @ Matrix.Translation((0, 0, -1.65)); gnd.hide_render = False
+tf = R["take_frames"](mats_grip)
+swing.location = (0, 0, 0); swing.rotation_quaternion = (1, 0, 0, 0)
+def take_at(i):
+    t = i / FPS; d = min(1.0, max(0.0, (t - 0.7) / 0.42)); d = d * d * (3 - 2 * d)
+    hold.location = (0, 0, -0.28 * (1 - d)); hold.rotation_euler = (D(40 * (1 - d)), 0, 0)
+    R["apply_pose"](arm, tf[i]); hold.hide_render = (t < 0.65); tool.hide_render = hold.hide_render; bpy.context.view_layer.update()
+sc.render.resolution_x, sc.render.resolution_y = ((800, 450) if FASTM else (1600, 900)); sc.eevee.taa_render_samples = 16 if FASTM else 40
+for nm, i in (("pov_rest", 0), ("pov_reach", 28), ("pov_grip", len(tf) - 1)):
+    take_at(i); outs.append(render("shovel_" + nm))
+tdir = os.path.join(PREVD, "frames_take"); os.makedirs(tdir, exist_ok=True)
+for f_ in os.listdir(tdir): os.remove(os.path.join(tdir, f_))
+sc.render.resolution_x, sc.render.resolution_y = ((640, 360) if FASTM else (1280, 720)); sc.eevee.taa_render_samples = 12 if FASTM else 24
+st = 3 if FASTM else 1
+for i in range(0, len(tf), st):
+    take_at(i); sc.render.filepath = os.path.join(tdir, f"t_{i // st:04d}.png"); bpy.ops.render.render(write_still=True)
+mp = os.path.join(PREVD, "shovel_take.mp4")
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS // st), "-i", os.path.join(tdir, "t_%04d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", mp], check=False)
+outs.append(mp)
 print("SHOVEL_PREVIEWS", outs)
