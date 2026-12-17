@@ -1087,7 +1087,6 @@ async function saveGame(): Promise<void> {
 }
 
 let entered = false;
-let hinted = false;
 let quitting = false;
 const pauseMenu = createPauseMenu({
   resume: () => {
@@ -1131,19 +1130,6 @@ document.addEventListener('pointerlockchange', () => {
       startEl.innerHTML = '<div class="resume-pill">Click to resume</div>';
     }
     entered = true;
-    if (!loadedSave && !debugBoot && !hinted) {
-      hinted = true;
-      const h = document.createElement('div');
-      h.style.cssText =
-        'position:fixed;left:50%;bottom:16%;transform:translateX(-50%);max-width:560px;padding:14px 22px;border-radius:8px;background:rgba(10,18,20,.78);color:#e9f1ee;font:500 16px/1.5 system-ui;z-index:20;pointer-events:none;text-align:center;transition:opacity 1.2s';
-      h.innerHTML =
-        '<b>Vault Nine, bay 7.</b> Outside, your air lasts about 75 seconds: scavenge and come back to breathe.<br>' +
-        'Your to-do list is at the top left.<br>' +
-        '<b>Tab</b> backpack · <b>E</b> open · <b>Q</b> build (<b>F</b> takes things apart while building) · <b>1</b>/<b>2</b> tools · <b>Esc</b> pause';
-      document.body.appendChild(h);
-      setTimeout(() => (h.style.opacity = '0'), 22000);
-      setTimeout(() => h.remove(), 23500);
-    }
     if (isMenuOpen('pause')) {
       setPaused(false);
       closeMenu('pause');
