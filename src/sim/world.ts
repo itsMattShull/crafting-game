@@ -25,6 +25,7 @@ import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
 import { CACHE_SLOTS, cacheSites } from './caches';
 import { MACHINE_DATA } from './machine-data.gen';
+import { TERRAFORM_PER_PUSH, machinePush } from './vitality';
 
 export const SIM_DT = 1 / 60;
 
@@ -61,6 +62,8 @@ export interface WorldState {
   nextId: number;
   /** Hour of day, 0..24. */
   time: number;
+  /** Landmarks the player has reached (the opening to-do list). Optional: older saves lack it. */
+  visited?: string[];
 }
 
 export interface Drop {
@@ -103,7 +106,9 @@ export type Command =
   | { type: 'craftItem'; machine: number; id: string }
   /** Reclaim a ground resource into the pack. */
   | { type: 'gather'; key: string }
-  | { type: 'pickupDrop'; id: number };
+  | { type: 'pickupDrop'; id: number }
+  /** The player reached a landmark. */
+  | { type: 'visit'; id: string };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
 /** Slots of a storage machine by level. */
@@ -175,6 +180,7 @@ export function createWorld(seed = 1337): WorldState {
     growRate: 1,
     nextId: 1,
     time: 10.5,
+    visited: [],
   };
 }
 
@@ -322,6 +328,12 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'setTime':
       state.time = ((cmd.hour % 24) + 24) % 24;
       return true;
+    case 'visit': {
+      state.visited ??= [];
+      if (state.visited.includes(cmd.id)) return false;
+      state.visited.push(cmd.id);
+      return true;
+    }
     case 'placeMachine': {
       const p = findMachinePlacement(state, cmd.machine, cmd.aimX, cmd.aimZ, cmd.rot);
       if (!p.valid) return false;
@@ -466,13 +478,8 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   state.tick++;
   stepMachines(state.machines, SIM_DT, state.growRate);
   // Restoration grows from real play: every working machine nudges the world, terraformers most of all
-  let push = 0;
-  for (const m of state.machines) {
-    if (!m.working) continue;
-    const d = MACHINE_DATA[m.type];
-    push += d.category === 'terraform' || d.category === 'life' ? Math.max(1, d.level) : 0.25;
-  }
-  if (push > 0) state.terraform = Math.min(1, state.terraform + SIM_DT * 0.0003 * push);
+  const push = machinePush(state.machines);
+  if (push > 0) state.terraform = Math.min(1, state.terraform + SIM_DT * TERRAFORM_PER_PUSH * push);
   if (advanceTime) state.time = (state.time + (SIM_DT * 24) / DAY_SECONDS) % 24;
 }
 

@@ -18,11 +18,12 @@ export interface ResourceNode {
   v: number;
 }
 
+// scrap is the most common find (Matt, 2026-12-17: the basin needed more scrap metal lying around)
 const WEIGHTS: [string, number][] = [
-  ['scrap', 0.33],
-  ['silica', 0.26],
-  ['clay', 0.17],
-  ['alloy', 0.11],
+  ['scrap', 0.42],
+  ['silica', 0.22],
+  ['clay', 0.14],
+  ['alloy', 0.09],
   // frost-bound water crystals: the player's drinking water comes from these (Workbench makes Water Flasks)
   ['water_crystal', 0.13],
 ];
@@ -35,9 +36,11 @@ function pick(t: number): string {
   return 'scrap';
 }
 
-const PER_CHUNK = 6;
+const PER_CHUNK = 8;
 /** Outside the Vault airlock (model +z) the ground opens onto the basin. */
-const FIELD = { x: 1, z: 22, r0: 6, r1: 34, count: 20 };
+const FIELD = { x: 1, z: 22, r0: 6, r1: 34, count: 26 };
+/** Chance that a chunk holds a little pile of wreckage: 3 to 5 pieces of scrap lying together. */
+const SCRAP_PILE_CHANCE = 0.55;
 
 function clear(x: number, z: number, seed: number): boolean {
   for (const l of LANDMARKS) {
@@ -70,6 +73,28 @@ export function resourceNodes(cx: number, cz: number, seed: number): ResourceNod
       rot: t * 40,
       v: hash2(i, cx * cz, seed + 504),
     });
+  }
+  // a pile of wreckage: several scrap pieces close together, as if something broke apart here
+  if (hash2(cx * 13 + 5, cz * 17 - 3, seed + 505) < SCRAP_PILE_CHANCE) {
+    const px = x0 + 8 + hash2(cx, cz, seed + 506) * (CHUNK_SIZE - 16);
+    const pz = z0 + 8 + hash2(cz, cx, seed + 507) * (CHUNK_SIZE - 16);
+    const n = 3 + Math.floor(hash2(cx - 9, cz + 9, seed + 508) * 3);
+    if (Math.hypot(px - FIELD.x, pz - FIELD.z) > FIELD.r1 + 4)
+      for (let i = 0; i < n; i++) {
+        const a = hash2(cx + i * 5, cz - i, seed + 509) * Math.PI * 2;
+        const r = 0.8 + hash2(cx - i, cz + i * 3, seed + 510) * 3.2;
+        const x = px + Math.sin(a) * r;
+        const z = pz + Math.cos(a) * r;
+        if (!clear(x, z, seed) || out.some((o) => Math.hypot(o.x - x, o.z - z) < 0.9)) continue;
+        out.push({
+          key: `s${cx}_${cz}_${i}`,
+          item: 'scrap',
+          x,
+          z,
+          rot: a * 7,
+          v: hash2(i, cx + cz, seed + 511),
+        });
+      }
   }
   for (const n of fieldNodes(seed))
     if (Math.floor(n.x / CHUNK_SIZE) === cx && Math.floor(n.z / CHUNK_SIZE) === cz) out.push(n);
@@ -110,7 +135,7 @@ function fieldNodes(seed: number): ResourceNode[] {
 
 export function findResource(key: string, seed: number): ResourceNode | null {
   if (key.startsWith('f')) return fieldNodes(seed).find((n) => n.key === key) ?? null;
-  const m = /^r(-?\d+)_(-?\d+)_\d+$/.exec(key);
+  const m = /^[rs](-?\d+)_(-?\d+)_\d+$/.exec(key);
   if (!m) return null;
   return resourceNodes(Number(m[1]), Number(m[2]), seed).find((n) => n.key === key) ?? null;
 }

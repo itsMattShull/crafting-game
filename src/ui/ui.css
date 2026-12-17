@@ -620,3 +620,181 @@ body.ui-modal #pack-meter {
   font-size: 13px;
   color: #ffb4a8;
 }
+
+/* ---- top-left: Vitality Index and the opening to-do list ---------------------------------------- */
+#guide {
+  position: fixed;
+  top: 14px;
+  left: 16px;
+  width: 330px;
+  pointer-events: none;
+  font-family: system-ui, sans-serif;
+  color: #e9f1ee;
+  z-index: 12;
+}
+body.ui-modal #guide {
+  display: none;
+}
+#guide .vi {
+  display: inline-block;
+  padding: 8px 14px 9px;
+  border-radius: 8px;
+  background: rgba(10, 18, 20, 0.62);
+  border: 1px solid rgba(150, 230, 170, 0.22);
+}
+#guide .vi-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #9fe3b0;
+  font: 700 11px system-ui;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+#guide .vi-val {
+  margin-top: 2px;
+  font:
+    700 24px ui-monospace,
+    monospace;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 6px #0009;
+}
+#guide .vi-rate {
+  font:
+    600 13px ui-monospace,
+    monospace;
+  color: #9fe3b0;
+}
+#guide .vi-rate.idle {
+  color: #9aa7a3;
+}
+#guide .todo {
+  margin-top: 10px;
+  padding: 8px 12px 6px;
+  border-radius: 8px;
+  background: rgba(10, 18, 20, 0.55);
+}
+#guide .todo.empty {
+  display: none;
+}
+#guide .todo-head {
+  font: 700 11px system-ui;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #ffd27a;
+  margin-bottom: 4px;
+}
+#guide ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+#guide li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  font: 500 14px/1.3 system-ui;
+  max-height: 60px;
+  overflow: hidden;
+  transition:
+    opacity 0.7s,
+    max-height 0.7s,
+    padding 0.7s;
+}
+#guide li .box {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  margin-top: 3px;
+  border: 1.5px solid #ffd27a;
+  border-radius: 3px;
+}
+#guide li .t {
+  flex: 1;
+}
+#guide li .arrow {
+  flex: none;
+  color: #ffd27a;
+  display: inline-flex;
+  margin-top: 2px;
+}
+#guide li .x {
+  flex: none;
+  font:
+    600 12px ui-monospace,
+    monospace;
+  color: #ffd27a;
+  margin-top: 2px;
+}
+#guide li.done .box {
+  background: #9fe3b0;
+  border-color: #9fe3b0;
+}
+#guide li.done .t {
+  color: #9fe3b0;
+  text-decoration: line-through;
+}
+#guide li.gone {
+  opacity: 0;
+  max-height: 0;
+  padding: 0;
+}
+
+/* the frame-rate badge and stats moved to the top right, under the food line, to make room for the Vi */
+#fps {
+  left: auto;
+  right: 16px;
+  top: 46px;
+}
+#hud #stats {
+  left: auto;
+  right: 18px;
+  top: 74px;
+  text-align: right;
+}
+
+/* ---- low-vitals warning: centre of the screen, fades in and out ------------------------------------ */
+#vital-alert {
+  position: fixed;
+  left: 50%;
+  top: 40%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  border-radius: 8px;
+  background: rgba(30, 10, 10, 0.72);
+  border: 1px solid rgba(255, 140, 120, 0.35);
+  color: #fff;
+  font: 600 16px system-ui;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+  z-index: 45;
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+#vital-alert.on {
+  opacity: 1;
+}
+#vital-alert .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  animation: vital-blink 0.5s ease-in-out infinite alternate;
+}
+#vital-alert .pct {
+  font:
+    700 15px ui-monospace,
+    monospace;
+  opacity: 0.85;
+}
+@keyframes vital-blink {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.25;
+  }
+}

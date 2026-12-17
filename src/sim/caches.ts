@@ -156,6 +156,91 @@ export function cacheSites(seed: number): CacheSite[] {
       if (out.length > before) break;
     }
   }
+  // 5. a few boxes along the way out to the landmarks, so a walk to the Lantern or round the ridge to the Pumphouse
+  //    turns up something (Matt, 2026-12-17). Appended last so earlier cache ids (in saves) keep their meaning.
+  ROUTES.forEach((route, ri) => {
+    const kinds = ROUTE_KINDS[ri % ROUTE_KINDS.length];
+    route.stops.forEach((f, k) => {
+      const [bx, bz, dx, dz] = alongRoute(route.path, f);
+      // off to one side of the straight line, alternating, so they are found by looking around, not on rails
+      const side = k % 2 === 0 ? 1 : -1;
+      for (let i = 0; i < 40; i++) {
+        const off = side * (7 + hash2(ri * 31 + k, i, seed + 77) * 14);
+        const slide = (hash2(ri * 17 + k, i, seed + 78) - 0.5) * 24;
+        const x = bx - dz * off + dx * slide;
+        const z = bz + dx * off + dz * slide;
+        const before = out.length;
+        tryPlace(kinds[k % kinds.length], x, z, 20);
+        if (out.length > before) break;
+      }
+    });
+  });
   cache.set(seed, out);
   return out;
+}
+
+/**
+ * Walking routes from the Vault airlock to the landmarks, as polylines (the Pumphouse route goes round the north
+ * end of the ridge that hides it), with the fractions along each where a box waits.
+ */
+export const ROUTES: { to: string; path: [number, number][]; stops: number[] }[] = [
+  {
+    to: 'lantern',
+    path: [
+      [0, 14],
+      [-366, 822],
+    ],
+    stops: [0.2, 0.42, 0.63, 0.84],
+  },
+  {
+    to: 'pumphouse',
+    path: [
+      [0, 14],
+      [-150, 360],
+      [-235, 400],
+      [-330, 190],
+    ],
+    stops: [0.32, 0.58, 0.85],
+  },
+  {
+    to: 'bone_orchard',
+    path: [
+      [0, 14],
+      [360, 300],
+    ],
+    stops: [0.35, 0.7],
+  },
+  {
+    to: 'launch_platform',
+    path: [
+      [0, -10],
+      [-120, -520],
+    ],
+    stops: [0.4, 0.75],
+  },
+];
+const ROUTE_KINDS: CacheKind[][] = [
+  ['salvage_crate_a', 'salvage_crate_b', 'field_locker', 'salvage_crate_c'],
+  ['salvage_crate_b', 'seed_box', 'salvage_crate_a'],
+  ['salvage_crate_c', 'salvage_crate_a'],
+  ['salvage_crate_a', 'field_locker'],
+];
+
+/** Point and unit direction at fraction f (0..1) of a polyline's length. */
+function alongRoute(path: [number, number][], f: number): [number, number, number, number] {
+  let total = 0;
+  for (let i = 1; i < path.length; i++)
+    total += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
+  let want = f * total;
+  for (let i = 1; i < path.length; i++) {
+    const [ax, az] = path[i - 1];
+    const [bx, bz] = path[i];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (want <= len || i === path.length - 1) {
+      const t = Math.min(1, want / len);
+      return [ax + (bx - ax) * t, az + (bz - az) * t, (bx - ax) / len, (bz - az) / len];
+    }
+    want -= len;
+  }
+  return [path[0][0], path[0][1], 0, 1];
 }
