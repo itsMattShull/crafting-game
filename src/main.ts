@@ -26,7 +26,8 @@ import { createEnvironment } from './render/environment';
 import { createPost } from './render/post';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from './render/quality';
 import { Benchmark, Profiler } from './render/perf';
-import { TerrainRenderer, waterLevel } from './render/terrain';
+import { FarTerrain, TerrainRenderer, waterLevel } from './render/terrain';
+import { installHeightFog } from './render/heightfog';
 import { createWater } from './render/water';
 import {
   PIECES,
@@ -41,7 +42,7 @@ import {
   type PieceType,
   type Placement,
 } from './sim/build';
-import { heightAt, landmarkFloor } from './sim/terrain';
+import { BASIN_CENTRE, heightAt, landmarkFloor } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
 import { Viewmodel } from './render/viewmodel';
@@ -61,6 +62,10 @@ import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
 import { stepVitals, respawnPlayer } from './sim/survival';
 import { createHud } from './ui/hud';
+import { createGuide } from './ui/guide';
+import { createVitalAlerts } from './ui/alerts';
+import { reachedLandmarks } from './sim/objectives';
+import { viPerSecond } from './sim/vitality';
 import { createBackpack } from './ui/backpack';
 import './ui/ui.css';
 import {
@@ -128,14 +133,18 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.setSize(innerWidth, innerHeight);
 
+installHeightFog();
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 1500);
+// far enough for the mountain rim on the other side of the basin
+const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 3600);
 const sunNdc = new THREE.Vector3();
 const env = createEnvironment(scene, renderer);
 await loadRockKit();
 await loadVegKit();
 const terrain = new TerrainRenderer(world.seed, 3);
 scene.add(terrain.group);
+const farTerrain = new FarTerrain(world.seed, terrain.terraform, BASIN_CENTRE);
+scene.add(farTerrain.mesh);
 // Machine-grown grass/flowers. Debug: ?spreaders=x,z,kind,level;... (kind g|f) until the machines exist.
 const groundCover = new GroundCover(terrain.terraform, (x, z) => heightAt(x, z, world.seed));
 scene.add(groundCover.group);
@@ -219,7 +228,24 @@ qualitySelect.addEventListener('change', () => {
 });
 applyQuality(quality);
 
+// Keep a clear lane of sight from the airlock to the Lantern: no trees or big rocks in it, so the lighthouse is the
+// first thing the player sees on stepping out (Matt, 2026-12-17)
+const LANE = (() => {
+  const l = LANDMARKS.find((d) => d.id === 'lantern')!;
+  const ox = 0;
+  const oz = 12;
+  const len = Math.hypot(l.x - ox, l.z - oz);
+  return { ox, oz, ux: (l.x - ox) / len, uz: (l.z - oz) / len, reach: 320 };
+})();
+const inLanternLane = (x: number, z: number) => {
+  const dx = x - LANE.ox;
+  const dz = z - LANE.oz;
+  const along = dx * LANE.ux + dz * LANE.uz;
+  if (along < 4 || along > LANE.reach) return false;
+  return Math.abs(dx * LANE.uz - dz * LANE.ux) < 5 + along * 0.035;
+};
 terrain.blocked = (x, z) =>
+  inLanternLane(x, z) ||
   nearStructure(world.structures, x, z, 2.5) ||
   nearMachine(world.machines, x, z, 1.2) ||
   LANDMARKS.some((l) => {
@@ -482,6 +508,17 @@ document.getElementById('hud')!.appendChild(machinePrompt);
 
 // ---- survival HUD, backpack, containers -------------------------------------------------------------
 const hud = createHud(document.getElementById('hud')!);
+// top left: Vitality Index and the opening to-do list; centre: low water/air/health warnings
+const guide = createGuide(document.getElementById('hud')!);
+guide.onDone = () => audio.play('ui-notify', { volume: 0.55 });
+const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }));
+let guideAcc = 1;
+const LANDMARK_NAMES: Record<string, string> = {
+  lantern: 'the Lantern',
+  pumphouse: 'the Pumphouse',
+  bone_orchard: 'the Bone Orchard',
+  launch_platform: 'the Launch Platform',
+};
 const foodIds = ['berry', 'potato', 'gourd'] as const;
 const packItems = () => {
   const all: Record<string, number> = {};
@@ -1101,8 +1138,8 @@ document.addEventListener('pointerlockchange', () => {
         'position:fixed;left:50%;bottom:16%;transform:translateX(-50%);max-width:560px;padding:14px 22px;border-radius:8px;background:rgba(10,18,20,.78);color:#e9f1ee;font:500 16px/1.5 system-ui;z-index:20;pointer-events:none;text-align:center;transition:opacity 1.2s';
       h.innerHTML =
         '<b>Vault Nine, bay 7.</b> Outside, your air lasts about 75 seconds: scavenge and come back to breathe.<br>' +
-        'Open the marked supply locker outside the airlock (<b>E</b>), craft a Reclaimer in your backpack (<b>Tab</b>), then hold the left mouse button on loose resources to collect them. A Breather (scrap, silica, alloy) lets you stay out much longer.<br>' +
-        '<b>Q</b> build (<b>F</b> takes things apart while building) · <b>1</b>/<b>2</b> tools · <b>Esc</b> pause';
+        'Your to-do list is at the top left.<br>' +
+        '<b>Tab</b> backpack · <b>E</b> open · <b>Q</b> build (<b>F</b> takes things apart while building) · <b>1</b>/<b>2</b> tools · <b>Esc</b> pause';
       document.body.appendChild(h);
       setTimeout(() => (h.style.opacity = '0'), 22000);
       setTimeout(() => h.remove(), 23500);
@@ -1295,12 +1332,23 @@ function frame(now: number) {
       respawnPlayer(world.player);
       player.teleport(spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
       yaw = SPAWN.yawRad;
+      vitalAlerts.reset();
       vitalsToast('You blacked out and woke up back at the start');
     }
   });
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
+  farTerrain.update(...terrain.completeSquare(player.pos.x, player.pos.z));
   hud.update(world.player.vitals);
+  if (!isPaused()) vitalAlerts.update(world.player.vitals);
+  guideAcc += dt;
+  if (guideAcc >= 0.1) {
+    guideAcc = 0;
+    for (const id of reachedLandmarks(world, player.pos.x, player.pos.z))
+      if (applyCommand(world, { type: 'visit', id }))
+        toast(`You reached ${LANDMARK_NAMES[id] ?? id}`, 'good');
+    guide.update(world, viPerSecond(world.machines, world.terraform), player.pos.x, player.pos.z, yaw);
+  }
   if (!isPaused()) updateDoors();
   syncStructures();
   syncLandmarks(dt, now / 1000);
@@ -1512,6 +1560,7 @@ requestAnimationFrame(frame);
   post,
   env,
   terrain,
+  farTerrain,
   profiler,
   heightAt: (x: number, z: number) => heightAt(x, z, world.seed),
   containerUI,

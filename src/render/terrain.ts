@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, type HeightFn } from '../sim/terrain';
 import { makeDetailTexture, loadDustBasinTextures } from './textures';
+import { HAZE_MIN, HAZE_TOP_HIGH, HAZE_TOP_LOW } from './heightfog';
 import { Vegetation } from './vegetation';
 import type { PropSolid } from './rocks';
 
@@ -12,11 +13,24 @@ export const waterLevel: TerraformUniform = { value: -100 };
 /** Seconds, for shoreline foam and lake-bed caustics (set by the water each frame). */
 export const waterTime: TerraformUniform = { value: 0 };
 
-function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMaterial {
-  const detail = makeDetailTexture();
-  const pbr = loadDustBasinTextures();
+let shared: { detail: THREE.Texture; pbr: ReturnType<typeof loadDustBasinTextures> } | null = null;
+/**
+ * The ground material. `nearRect` (x0, z0, x1, z1) makes the far-terrain variant: it skips the square where the
+ * detailed chunks are loaded.
+ */
+function makeTerrainMaterial(
+  terraform: TerraformUniform,
+  nearRect?: THREE.Vector4,
+): THREE.MeshStandardMaterial {
+  shared ??= { detail: makeDetailTexture(), pbr: loadDustBasinTextures() };
+  const { detail, pbr } = shared;
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
+  if (nearRect) {
+    mat.defines = { FAR_TERRAIN: '' };
+    mat.customProgramCacheKey = () => 'far-terrain';
+  }
   mat.onBeforeCompile = (shader) => {
+    if (nearRect) shader.uniforms.uNear = { value: nearRect };
     shader.uniforms.uTerraform = terraform;
     shader.uniforms.tDetail = { value: detail };
     shader.uniforms.tAlb = { value: pbr.albedo };
@@ -36,11 +50,30 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
         `#include <common>
         uniform float uTerraform; uniform sampler2D tDetail; uniform float uWaterY; uniform float uTime;
         uniform highp sampler2DArray tAlb; uniform highp sampler2DArray tNrm; uniform highp sampler2DArray tOrm;
-        varying vec3 vWPos; varying vec3 vWNrm;`,
+        varying vec3 vWPos; varying vec3 vWNrm;
+        #ifdef FAR_TERRAIN
+        uniform vec4 uNear;
+        #endif`,
       )
       .replace(
         '#include <color_fragment>',
         /* glsl */ `
+        #ifdef FAR_TERRAIN
+        if (vWPos.x > uNear.x && vWPos.x < uNear.z && vWPos.z > uNear.y && vWPos.z < uNear.w) discard;
+        #endif
+        vec3 pNrm = vec3(0.0); vec2 pRH = vec2(0.92, 0.0);
+        // ground lost in the haze (same height-aware fog as heightfog.ts) skips the texture work: it shows as fog
+        bool hazed = false;
+        #if defined(USE_FOG) && defined(FOG_EXP2)
+        {
+          float hzD = fogDensity * mix(1.0, ${HAZE_MIN.toFixed(3)}, smoothstep(${HAZE_TOP_LOW.toFixed(1)}, ${HAZE_TOP_HIGH.toFixed(1)}, vWPos.y));
+          float hzZ = distance(vWPos, cameraPosition);
+          hazed = hzD * hzD * hzZ * hzZ > 5.3; // fog above 99.5%
+        }
+        #endif
+        if (hazed) {
+          diffuseColor.rgb *= vec3(0.45, 0.33, 0.22);
+        } else {
         vec3 wn = normalize(vWNrm);
         float slope = 1.0 - wn.y;
         float big  = texture2D(tDetail, vWPos.xz * 0.0045).r;
@@ -84,7 +117,7 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
         float wsum = wDust + wClay + wGrass + wSoil + wRock + 1e-4;
         wDust /= wsum; wClay /= wsum; wGrass /= wsum; wSoil /= wsum; wRock /= wsum;
 
-        vec3 pAlb = vec3(0.0); vec3 pNrm = vec3(0.0); vec2 pRH = vec2(0.0);
+        vec3 pAlb = vec3(0.0); pNrm = vec3(0.0); pRH = vec2(0.0);
         vec2 uvT = vWPos.xz;
         // planar layers (top-down projection)
         #define PLANAR(W, L, SC) if (W > 0.004) { vec3 uvw = vec3(uvT * SC, float(L)); \
@@ -118,6 +151,9 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
         ground *= 0.6 + 0.8 * patchV;
         ground = mix(ground, ground * vec3(1.45, 1.2, 0.92), smoothstep(0.5, 0.8, streak) * (1.0 - heal) * flatW);
         ground = mix(ground, vec3(0.085, 0.07, 0.06) + fine * 0.07, peb * 0.75);
+        // brighter, warmer sand on the dead basin floor (Matt, 2026-12-17): same pattern, golden-orange instead of
+        // dull red-brown; the rock on slopes and the healed ground keep their colours
+        ground *= mix(vec3(1.0), vec3(1.58, 1.6, 0.72), (wDust + wClay) * (1.0 - heal));
         albedo = mix(albedo, ground, 0.9);
         // wet sand / mud shoreline and a pale sandy lake bed
         float shore = smoothstep(uWaterY + 1.4, uWaterY + 0.1, vWPos.y);
@@ -144,11 +180,13 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
           albedo = mix(albedo, vec3(0.92, 0.95, 0.96), foam * 0.85);
         }
         diffuseColor.rgb *= albedo;
+        }
         `,
       )
       .replace(
         '#include <normal_fragment_maps>',
         /* glsl */ `#include <normal_fragment_maps>
+        #ifndef FAR_TERRAIN
         {
           // procedural micro-relief: sand ripples when dead, soil clumps when healed
           float e = 0.06;
@@ -158,7 +196,8 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
           float k = mix(0.9, 0.45, uTerraform);
           vec3 pn = normalize(vWNrm + vec3(-(hx - h0), 0.0, -(hz - h0)) * (k / e) * 0.04 + pNrm * 0.9);
           normal = normalize(normal + (mat3(viewMatrix) * (pn - normalize(vWNrm))) * 1.0);
-        }`,
+        }
+        #endif`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -166,6 +205,84 @@ function makeTerrainMaterial(terraform: TerraformUniform): THREE.MeshStandardMat
       );
   };
   return mat;
+}
+
+/**
+ * Low-detail terrain over the whole basin and its mountain rim, drawn beyond the streamed chunks so the ranges
+ * stand on the skyline from anywhere in the basin. One mesh, no shadows, no AO; it skips the loaded square.
+ */
+export class FarTerrain {
+  readonly mesh: THREE.Mesh;
+  private readonly nearRect = new THREE.Vector4(1e9, 1e9, -1e9, -1e9);
+
+  constructor(
+    seed: number,
+    terraform: TerraformUniform,
+    centre: { x: number; z: number },
+    half = 2700,
+    cells = 168,
+  ) {
+    const n = cells + 1;
+    const step = (half * 2) / cells;
+    const hs = new Float32Array(n * n);
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++)
+        // sit a touch low so the detailed ground and the landmarks always win where the two overlap
+        hs[j * n + i] = heightAt(centre.x - half + i * step, centre.z - half + j * step, seed) - 1.5;
+    const pos = new Float32Array(n * n * 3);
+    const nrm = new Float32Array(n * n * 3);
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i;
+        pos[k * 3] = centre.x - half + i * step;
+        pos[k * 3 + 1] = hs[k];
+        pos[k * 3 + 2] = centre.z - half + j * step;
+        const hl = hs[j * n + Math.max(0, i - 1)];
+        const hr = hs[j * n + Math.min(n - 1, i + 1)];
+        const hd = hs[Math.max(0, j - 1) * n + i];
+        const hu = hs[Math.min(n - 1, j + 1) * n + i];
+        const v = new THREE.Vector3(hl - hr, 2 * step, hd - hu).normalize();
+        nrm[k * 3] = v.x;
+        nrm[k * 3 + 1] = v.y;
+        nrm[k * 3 + 2] = v.z;
+      }
+    const idx = new Uint32Array(cells * cells * 6);
+    let p = 0;
+    for (let j = 0; j < cells; j++)
+      for (let i = 0; i < cells; i++) {
+        const a = j * n + i;
+        idx[p++] = a;
+        idx[p++] = a + n;
+        idx[p++] = a + 1;
+        idx[p++] = a + 1;
+        idx[p++] = a + n;
+        idx[p++] = a + n + 1;
+      }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.computeBoundingSphere();
+    this.mesh = new THREE.Mesh(g, makeTerrainMaterial(terraform, this.nearRect));
+    this.mesh.name = 'far-terrain';
+    this.mesh.userData.noAO = true;
+    this.mesh.castShadow = false;
+    this.mesh.receiveShadow = false;
+  }
+
+  /** Hide the far mesh over the square of loaded detailed chunks round chunk (pcx, pcz), `r` chunks each way. */
+  update(pcx: number, pcz: number, r: number) {
+    if (r < 0) {
+      this.nearRect.set(1e9, 1e9, -1e9, -1e9);
+      return;
+    }
+    this.nearRect.set(
+      (pcx - r) * CHUNK_SIZE + 0.5,
+      (pcz - r) * CHUNK_SIZE + 0.5,
+      (pcx + r + 1) * CHUNK_SIZE - 0.5,
+      (pcz + r + 1) * CHUNK_SIZE - 0.5,
+    );
+  }
 }
 
 interface Chunk {
@@ -302,6 +419,25 @@ export class TerrainRenderer {
           wanted.push([dx * dx + dz * dz, pcx + dx, pcz + dz]);
     wanted.sort((a, b) => a[0] - b[0]);
     for (let i = 0; i < Math.min(budget, wanted.length); i++) this.load(wanted[i][1], wanted[i][2]);
+  }
+
+  /** The player's chunk and how many chunks each way around it are all loaded (-1: not even its own). */
+  completeSquare(x: number, z: number): [number, number, number] {
+    const pcx = Math.floor(x / CHUNK_SIZE);
+    const pcz = Math.floor(z / CHUNK_SIZE);
+    let k = -1;
+    for (let r = 0; r <= this.radius; r++) {
+      let all = true;
+      for (let dz = -r; dz <= r && all; dz++)
+        for (let dx = -r; dx <= r; dx++)
+          if ((Math.abs(dx) === r || Math.abs(dz) === r) && !this.chunks.has(this.key(pcx + dx, pcz + dz))) {
+            all = false;
+            break;
+          }
+      if (!all) break;
+      k = r;
+    }
+    return [pcx, pcz, k];
   }
 
   get loadedChunks() {

@@ -16,7 +16,80 @@ export function rawHeight(x: number, z: number, seed: number): number {
   const raw = broad + hills + ridge * ridge * 10 - 6;
   // Gentle plateau around the landing site at the origin.
   const r = Math.hypot(x, z);
-  return 1.2 + (raw - 1.2) * smoothstep(18, 70, r);
+  return 1.2 + (raw - 1.2) * smoothstep(18, 70, r) + mountains(x, z, seed);
+}
+
+// ---- mountains (Matt, 2026-12-17) ----------------------------------------------------------------
+/** Centre of the Dust Basin: the mountain rim rings it. */
+export const BASIN_CENTRE = { x: -20, z: 150 };
+/** Rough inner radius of the rim, from BASIN_CENTRE. */
+export const RIM_RADIUS = 1090;
+/** Bearing (from the basin centre) of the Lantern: the rim dips into a low saddle behind it so it stays on the skyline. */
+const LANTERN_BEARING = Math.atan2(-366 - BASIN_CENTRE.x, 822 - BASIN_CENTRE.z);
+/**
+ * A long rocky ridge west of the Vault that hides the Pumphouse: the way there runs round its north end. Its
+ * north tip stays clear of the airlock's sightline to the Lantern.
+ */
+export const RIDGE = { ax: -226, az: 300, bx: -160, bz: -110, h: 60, w: 50 };
+
+const angDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+
+/** Extra height from the rim ranges and the ridge. 0 over most of the basin floor. */
+export function mountains(x: number, z: number, seed: number): number {
+  return rim(x, z, seed) + ridge(x, z, seed);
+}
+
+function rim(x: number, z: number, seed: number): number {
+  const dx = x - BASIN_CENTRE.x;
+  const dz = z - BASIN_CENTRE.z;
+  const r = Math.hypot(dx, dz);
+  if (r < RIM_RADIUS - 330) return 0;
+  const a = Math.atan2(dx, dz);
+  // the inner edge wobbles with bearing (noise sampled on a circle so it wraps cleanly)
+  const ca = Math.cos(a);
+  const sa = Math.sin(a);
+  const g = Math.exp(-Math.pow(angDiff(a, LANTERN_BEARING) / 0.26, 2));
+  const edge = RIM_RADIUS + fbm(ca * 1.6 + 9.1, sa * 1.6 + 3.7, seed + 41, 3) * 300 + 140 * g;
+  const rise = smoothstep(edge - 40, edge + 320, r);
+  if (rise <= 0) return 0;
+  // a band of ranges, falling away again on the far side
+  const band = rise * (1 - smoothstep(edge + 760, edge + 1150, r));
+  // ridged peaks and spurs
+  const n1 = 1 - Math.abs(fbm(x * 0.0029, z * 0.0029, seed + 43, 4));
+  const n2 = 1 - Math.abs(fbm(x * 0.0085, z * 0.0085, seed + 47, 3));
+  const peak = 120 + 210 * n1 * n1 * n1 + 45 * n2 * n2;
+  return peak * Math.pow(band, 1.35) * (1 - 0.68 * g);
+}
+
+function ridge(x: number, z: number, seed: number): number {
+  const R = RIDGE;
+  const m = R.w * 1.3 + 18;
+  const minX = Math.min(R.ax, R.bx) - m;
+  const maxX = Math.max(R.ax, R.bx) + m;
+  const minZ = Math.min(R.az, R.bz) - m;
+  const maxZ = Math.max(R.az, R.bz) + m;
+  if (x < minX || x > maxX || z < minZ || z > maxZ) return 0;
+  const ex = R.bx - R.ax;
+  const ez = R.bz - R.az;
+  const len = Math.hypot(ex, ez);
+  const ux = ex / len;
+  const uz = ez / len;
+  const along = (x - R.ax) * ux + (z - R.az) * uz;
+  const t = Math.min(1, Math.max(0, along / len));
+  // signed distance from the crest line, which wanders a little side to side so it is not a straight wall
+  const side = (x - R.ax) * uz - (z - R.az) * ux;
+  const wob = fbm(t * 6.0, 1.7, seed + 53, 2) * 16;
+  const over = along < 0 ? -along : along > len ? along - len : 0;
+  const d = Math.hypot(over, side - wob);
+  const w = R.w * (0.8 + 0.4 * (0.5 + fbm(t * 4.0, 7.3, seed + 59, 2)));
+  const c = 1 - Math.min(1, d / w);
+  if (c <= 0) return 0;
+  const taper = smoothstep(0, 0.2, t) * (1 - smoothstep(0.84, 1, t));
+  // separate peaks along the crest, and crags and gullies on the flanks
+  const peaks = 0.62 + 0.62 * Math.pow(1 - Math.abs(fbm(x * 0.022, z * 0.022, seed + 61, 3)), 2);
+  const crag = fbm(x * 0.09, z * 0.09, seed + 67, 3) * 9;
+  const prof = Math.pow(smoothstep(0, 1, c), 1.1);
+  return taper * (R.h * peaks * prof + crag * Math.min(1, prof * 2.5));
 }
 
 interface LandmarkPad {

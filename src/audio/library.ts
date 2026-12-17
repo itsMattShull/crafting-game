@@ -491,100 +491,185 @@ function digStroke(len: number, seed: number): Buf {
   }
   return D.lp(out, 3800);
 }
-/** Rusty latch giving way: low groan with stick-slip chatter, a flaky rasp, then a soft snap. */
-function pryLatch(): Buf {
-  const rng = new Rng(81);
-  const out = D.buf(1.15);
-  const env = (t: number) =>
-    D.smooth(0, 0.25, t) * (1 - D.smooth(0.62, 0.8, t)) * (0.6 + 0.4 * D.smooth(0, 0.6, t));
-  let ph = 0;
-  const groan = D.gen(0.82, (t) => {
-    const f = 118 + 95 * D.smooth(0, 0.75, t) + 6 * Math.sin(TAU * 7 * t);
-    ph += (TAU * f) / D.SR;
-    let s = 0;
-    for (let h = 1; h <= 9; h++) s += Math.sin(ph * h) / Math.sqrt(h);
-    const slip = 0.55 + 0.45 * Math.sin(TAU * (24 + 10 * t) * t + 2 * Math.sin(TAU * 3.1 * t));
-    return s * slip * env(t);
-  });
-  D.mixInto(out, D.lp(groan, 1500, 0.8), 0.02, 0.5);
-  D.mixInto(
-    out,
-    D.lp(
-      D.bp(
-        D.mul(D.white(0.82, rng), (t) => env(t) * (0.4 + 0.6 * Math.abs(Math.sin(TAU * 31 * t)))),
-        620,
-        2.2,
-      ),
-      1400,
-    ),
-    0.02,
-    0.3,
-  );
-  // the snap: soft crack, a dull metal ring and a low knock
-  D.mixInto(
-    out,
-    D.lp(
-      D.mul(D.white(0.06, rng), (t) => Math.exp(-t / 0.008)),
-      2400,
-    ),
-    0.82,
-    0.7,
-  );
-  D.mixInto(out, D.lp(D.bell(430, 0.3, 0.6, [1, 2.45, 4.1], [1, 0.4, 0.2]), 2000), 0.82, 0.4);
-  D.mixInto(out, thump(120, 0.16, 0.05), 0.82, 0.6);
-  // flakes of rust letting go
-  for (const [at, g] of [
-    [0.93, 0.2],
-    [1.0, 0.12],
-  ])
-    D.mixInto(
-      out,
-      D.lp(
-        D.bp(
-          D.mul(D.white(0.04, rng), (t) => Math.exp(-t / 0.01)),
-          1100,
-          2,
-        ),
-        2200,
-      ),
-      at,
-      g,
-    );
+// ---- physical models for the caches (Matt, 2026-12-17: "more realistic"). Metal boxes ring at a few resonant
+// modes; friction (latches, hinges) is stick-slip: a train of tiny irregular impacts exciting those modes.
+type Mode = [freq: number, q: number, gain: number];
+/** Rings an excitation through a bank of resonant band-pass modes. */
+function resonate(x: Buf, modes: Mode[]): Buf {
+  const out = new Float32Array(x.length);
+  for (const [f, q, g] of modes) D.mixInto(out, D.bp(x, f, q), 0, g);
   return out;
 }
-/** Cache lid/door opening: hollow clunk, a short hinge creak, a soft airy puff and the lid settling. */
-function cacheOpen(): Buf {
-  const rng = new Rng(93);
-  const out = D.buf(1.05);
-  D.mixInto(out, thump(96, 0.25, 0.07), 0, 0.7);
-  D.mixInto(out, D.lp(D.bell(168, 0.6, 0.55, [1, 1.9, 2.9, 4.4], [1, 0.6, 0.35, 0.15]), 2200), 0, 0.5);
-  D.mixInto(out, D.lp(click(rng, 1200, 0.003, 0.03), 2200), 0, 0.25);
-  // hinge creak: a few harmonics gliding up with a stick-slip wobble
-  let cph = 0;
-  const creak = D.gen(0.5, (t) => {
-    cph += (TAU * (300 + 180 * D.smooth(0, 0.5, t))) / D.SR;
-    let v = 0;
-    for (let h = 1; h <= 5; h++) v += Math.sin(cph * h) / h;
-    return v * Math.sin((Math.PI * t) / 0.5) ** 1.5 * (0.7 + 0.3 * Math.sin(TAU * 19 * t));
-  });
-  D.mixInto(out, D.lp(creak, 1900), 0.12, 0.5);
-  // air rushing out of the sealed box
+/** A short impact (noise burst of `ms` milliseconds) placed at `at` seconds in a buffer of `len` seconds. */
+function impact(len: number, at: number, ms: number, rng: Rng, amp = 1): Buf {
+  const out = D.buf(len);
   D.mixInto(
     out,
-    D.lp(
-      D.hp(
-        D.mul(D.pink(0.8, rng), (t) => D.smooth(0, 0.12, t) * Math.exp(-t / 0.28)),
-        250,
-      ),
-      1900,
-    ),
-    0.12,
-    2.2,
+    D.mul(D.white(ms / 1000 + 0.004, rng), (t) => Math.exp(-t / (ms / 1000 / 3))),
+    at,
+    amp,
   );
-  // lid comes to rest
-  D.mixInto(out, thump(78, 0.2, 0.06), 0.78, 0.45);
-  D.mixInto(out, D.lp(click(rng, 800, 0.004, 0.03), 1500), 0.78, 0.18);
   return out;
+}
+/**
+ * Stick-slip friction: impulses whose rate follows rate(t) (Hz) with random jitter and strength, shaped by env(t).
+ * Through resonant modes this is what a creaking hinge or a grinding latch really is.
+ */
+function stickSlip(
+  len: number,
+  rate: (t: number) => number,
+  env: (t: number) => number,
+  rng: Rng,
+  jitter = 0.35,
+): Buf {
+  const out = D.buf(len);
+  let next = 0;
+  for (let i = 0; i < out.length; i++) {
+    const t = i / D.SR;
+    if (t >= next) {
+      const e = env(t);
+      if (e > 0.001) out[i] += e * (0.45 + 0.55 * rng.next()) * (rng.next() < 0.5 ? -1 : 1);
+      next = t + (1 / Math.max(1, rate(t))) * (1 + (rng.next() - 0.5) * 2 * jitter);
+    }
+  }
+  return out;
+}
+/** Hollow sheet-metal crate body: low panel modes. */
+const BOX_MODES: Mode[] = [
+  [142, 18, 1],
+  [231, 22, 0.8],
+  [377, 26, 0.6],
+  [598, 30, 0.42],
+  [913, 34, 0.25],
+];
+/** Steel latch / hasp: small, bright, long-ringing modes. */
+const LATCH_MODES: Mode[] = [
+  [1840, 60, 1],
+  [2930, 70, 0.7],
+  [4210, 80, 0.45],
+  [5600, 90, 0.25],
+];
+/** A dry hinge pin in its knuckle. */
+const HINGE_MODES: Mode[] = [
+  [610, 14, 1],
+  [1240, 18, 0.7],
+  [1980, 22, 0.45],
+  [3100, 26, 0.2],
+];
+
+/** Scales a layer so its peak is `p` (layers are balanced by peak level, not by raw filter gain). */
+const lvl = (x: Buf, p: number): Buf => D.normalize([x], p)[0];
+/** Gentle tape-style saturation: tames the sharp peaks so the creaks and grinding between them carry. */
+function glue(x: Buf, drive = 2.6): Buf {
+  const n = D.normalize([x], 1)[0];
+  const k = Math.tanh(drive);
+  return n.map((v) => Math.tanh(v * drive) / k);
+}
+
+/**
+ * Working a stuck latch loose: the bar grinds against rust in short pulls (stick-slip), the crate body groans under
+ * the lever, flakes of rust tick off, and the hasp snaps free with a bright ring and a knock through the box.
+ */
+function pryLatch(): Buf {
+  const rng = new Rng(81);
+  const len = 1.2;
+  const out = D.buf(len);
+  // three pulls on the lever, each a burst of grinding that speeds up as it gives
+  const pulls = [
+    [0.0, 0.26],
+    [0.3, 0.24],
+    [0.58, 0.28],
+  ];
+  const pullEnv = (t: number) => {
+    let e = 0;
+    for (const [s0, d] of pulls)
+      if (t >= s0 && t < s0 + d) e = Math.max(e, Math.sin((Math.PI * (t - s0)) / d) ** 0.7);
+    return e;
+  };
+  const grind = stickSlip(len, (t) => 28 + 70 * D.smooth(0, 0.86, t), pullEnv, rng, 0.5);
+  D.mixInto(out, lvl(resonate(grind, LATCH_MODES), 0.22), 0, 1);
+  D.mixInto(out, lvl(resonate(grind, BOX_MODES), 0.3), 0, 1);
+  // gritty scrape of metal on metal riding on the pulls
+  D.mixInto(out, lvl(D.mul(D.bp(D.white(len, rng), 2400, 1.4), pullEnv), 0.06), 0, 1);
+  // the hasp snaps free
+  const at = 0.9;
+  const snap = impact(len, at, 1.2, rng);
+  D.mixInto(out, lvl(resonate(snap, LATCH_MODES), 0.85), 0, 1);
+  D.mixInto(out, lvl(D.lp(snap, 5000), 0.3), 0, 1);
+  D.mixInto(out, lvl(resonate(impact(len, at + 0.004, 6, rng), BOX_MODES), 0.6), 0, 1);
+  D.mixInto(out, lvl(thump(110, 0.14, 0.04, 0.7), 0.22), at, 1);
+  // rust flakes falling on the lid
+  for (let i = 0; i < 6; i++)
+    D.mixInto(
+      out,
+      lvl(
+        resonate(impact(len, at + 0.05 + rng.range(0, 0.22), 0.6, rng), LATCH_MODES),
+        rng.range(0.04, 0.12),
+      ),
+      0,
+      1,
+    );
+  return glue(D.lp(out, 7500));
+}
+
+/**
+ * The lid opening: two latches clack open, the hinge creaks as the lid swings up (slow stick-slip speeding up), the
+ * lid edge scrapes, the lid bangs against its stop and bounces twice, and a little dust spills off.
+ */
+function cacheOpen(): Buf {
+  const rng = new Rng(93);
+  const len = 1.35;
+  const out = D.buf(len);
+  // latches
+  for (const [at, g] of [
+    [0.0, 1],
+    [0.075, 0.8],
+  ]) {
+    D.mixInto(out, lvl(resonate(impact(len, at, 1, rng), LATCH_MODES), 0.7 * g), 0, 1);
+    D.mixInto(out, lvl(resonate(impact(len, at + 0.002, 4, rng), BOX_MODES), 0.42 * g), 0, 1);
+  }
+  // hinge creak while the lid swings: stick-slip starting slow (separate ticks) and rising to a squeal
+  const swingEnv = (t: number) => D.smooth(0.12, 0.2, t) * (1 - D.smooth(0.58, 0.66, t));
+  const creak = stickSlip(len, (t) => 35 + 190 * D.smooth(0.15, 0.6, t), swingEnv, rng, 0.25);
+  D.mixInto(out, lvl(resonate(creak, HINGE_MODES), 0.42), 0, 1);
+  D.mixInto(out, lvl(resonate(creak, BOX_MODES), 0.14), 0, 1);
+  // lid edge sliding off the rim
+  D.mixInto(out, lvl(D.mul(D.bp(D.pink(len, rng), 1500, 0.9), swingEnv), 0.07), 0, 1);
+  // lid hits its stop, then two small bounces
+  for (const [at, g, ms] of [
+    [0.66, 1, 7],
+    [0.745, 0.35, 4],
+    [0.8, 0.15, 3],
+  ]) {
+    D.mixInto(out, lvl(resonate(impact(len, at, ms, rng), BOX_MODES), 0.85 * g), 0, 1);
+    D.mixInto(out, lvl(resonate(impact(len, at, 1, rng), LATCH_MODES), 0.22 * g), 0, 1);
+    D.mixInto(out, lvl(thump(92, 0.18, 0.05, 0.7), 0.28 * g), at, 1);
+  }
+  // dust and grit sliding off the lid
+  D.mixInto(
+    out,
+    lvl(
+      D.mul(D.lp(D.hp(D.pink(0.6, rng), 700), 3500), (t) => D.smooth(0, 0.05, t) * Math.exp(-t / 0.18)),
+      0.1,
+    ),
+    0.68,
+    1,
+  );
+  for (let i = 0; i < 14; i++)
+    D.mixInto(
+      out,
+      lvl(
+        D.bp(
+          D.mul(D.white(0.01, rng), (t) => Math.exp(-t / 0.002)),
+          rng.range(1800, 4200),
+          2,
+        ),
+        rng.range(0.02, 0.07),
+      ),
+      0.7 + Math.pow(rng.next(), 1.5) * 0.45,
+      1,
+    );
+  return glue(D.lp(out, 8000));
 }
 
 const interaction: SoundDef[] = [
@@ -751,37 +836,49 @@ const interaction: SoundDef[] = [
     id: 'pry',
     category: 'Interaction',
     title: 'Pry a rusty latch',
-    desc: 'Low-passed groan with stick-slip chatter, then a soft snap and a few flakes of rust. Quiet on purpose: it plays while the player holds the action.',
-    make: () => finishShot(pryLatch(), 0.5, 0.12),
+    desc: 'Three pulls on a stuck latch: metal grinding against rust (stick-slip through the latch and the crate body), then the hasp snaps free with a bright ring and a knock, and a few rust flakes tick off.',
+    make: () => finishShot(D.mono(D.reverb(pryLatch(), 0.06, 0.6, 0.5, 0.15)), 0.55, 0.12),
   },
   {
     id: 'cache-open',
     category: 'Interaction',
     title: 'Cache opens',
-    desc: 'Hollow clunk, short hinge creak, a soft airy puff and the lid settling. Plays for crates, lockers, the cold box and the strongbox.',
-    make: () => finishShot(D.mono(D.reverb(cacheOpen(), 0.16, 0.7, 0.5, 0.12)), 0.68, 0.12),
+    desc: 'Two latches clack open, the hinge creaks as the lid swings up, the lid bangs against its stop and bounces, and dust slides off. Plays for crates, lockers, the cold box and the strongbox.',
+    make: () => finishShot(D.mono(D.reverb(cacheOpen(), 0.07, 0.6, 0.5, 0.15)), 0.7, 0.12),
   },
   {
     id: 'reclaim-beam',
     category: 'Interaction',
     title: 'Reclaimer beam',
-    desc: 'A soft electric hum that swells and settles while the Reclaimer pulls something in, with a faint shimmer on top. Repeats every 0.9 s while held.',
+    desc: 'A mid-range electric hum (about 330 to 440 Hz, rising as it pulls) with an airy suction hiss and a light shimmer. Nothing low: it sits above the footsteps and wind. Repeats every 0.9 s while held.',
     make: () => {
       const len = 0.95;
       let ph = 0;
+      const env = (t: number) => D.smooth(0, 0.1, t) * (1 - D.smooth(0.72, len, t));
       const hum = D.gen(len, (t) => {
-        ph += (TAU * (118 + 14 * Math.sin(TAU * 1.1 * t))) / D.SR;
-        const env = D.smooth(0, 0.12, t) * (1 - D.smooth(0.7, len, t));
-        return (Math.sin(ph) * 0.6 + Math.sin(ph * 2) * 0.25 + Math.sin(ph * 3.01) * 0.12) * env;
+        // the pitch climbs a little while the beam pulls, with a slow wobble
+        ph += (TAU * (330 + 90 * D.smooth(0, 0.8, t) + 9 * Math.sin(TAU * 5.5 * t))) / D.SR;
+        return (
+          (Math.sin(ph) * 0.55 +
+            Math.sin(ph * 2) * 0.3 +
+            Math.sin(ph * 3.02) * 0.18 +
+            Math.sin(ph * 4.97) * 0.07) *
+          env(t)
+        );
       });
+      const suction = D.mul(
+        D.bp(D.pink(len, new Rng(76)), (t) => 1100 + 700 * D.smooth(0, 0.8, t), 1.6),
+        (t) => env(t) * (0.6 + 0.4 * Math.sin(TAU * 11 * t)),
+      );
       const shimmer = D.mul(
-        D.bp(D.white(len, new Rng(77)), 3200, 3),
-        (t) => D.smooth(0, 0.2, t) * (1 - D.smooth(0.6, len, t)) * (0.5 + 0.5 * Math.sin(TAU * 9 * t)),
+        D.bp(D.white(len, new Rng(77)), 3000, 4),
+        (t) => env(t) * (0.5 + 0.5 * Math.sin(TAU * 9 * t)),
       );
       const out = D.buf(len);
-      D.mixInto(out, D.lp(hum, 1400), 0, 0.8);
-      D.mixInto(out, shimmer, 0, 0.12);
-      return D.normalize([D.fade(out, 0.01, 0.05)], 0.5);
+      D.mixInto(out, D.hp(D.lp(hum, 2600), 220), 0, 0.8);
+      D.mixInto(out, suction, 0, 0.35);
+      D.mixInto(out, shimmer, 0, 0.1);
+      return D.normalize([D.fade(D.hp(out, 200), 0.01, 0.05)], 0.5);
     },
   },
   {
@@ -942,7 +1039,34 @@ const grapple: SoundDef[] = [
 // ---------------------------------------------------------------------------------------------
 // ui & feedback
 // ---------------------------------------------------------------------------------------------
+/** A clear electronic beep: sine plus a little second and third harmonic, soft edges so it never clicks. */
+const beep = (f: number, d: number) =>
+  D.tone(f, d, [1, 0.18, 0.06], (t) => D.smooth(0, 0.006, t) * (1 - D.smooth(d - 0.02, d, t)));
 const ui: SoundDef[] = [
+  {
+    id: 'alert-low',
+    category: 'UI & feedback',
+    title: 'Vital low (20%)',
+    desc: 'Two short mid beeps: water, air or health has dropped to 20%. Noticeable, not alarming.',
+    make: () => {
+      const out = D.buf(0.5);
+      D.mixInto(out, beep(880, 0.11), 0, 1);
+      D.mixInto(out, beep(880, 0.11), 0.19, 1);
+      return finishShot(out, 0.5, 0.02);
+    },
+  },
+  {
+    id: 'alert-critical',
+    category: 'UI & feedback',
+    title: 'Vital critical (10%)',
+    desc: 'Three quicker, slightly higher beeps: water, air or health is down to 10%. More urgent than the 20% beep.',
+    make: () => {
+      const out = D.buf(0.62);
+      for (let k = 0; k < 3; k++) D.mixInto(out, beep(1046, 0.09), k * 0.15, 1);
+      D.mixInto(out, beep(1318, 0.12), 0.45, 0.8);
+      return finishShot(out, 0.56, 0.02);
+    },
+  },
   {
     id: 'ui-click',
     category: 'UI & feedback',
