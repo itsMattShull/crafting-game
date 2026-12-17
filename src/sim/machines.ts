@@ -5,7 +5,7 @@
  * A machine's footprint is the ground bounding box of its model. `x, z` is where the model origin sits, and the
  * footprint centre is offset from it by the model's own (cx, cz), rotated with the machine.
  */
-import { MACHINE_DATA, type MachineData } from './machine-data.gen';
+import { MACHINE_DATA, type MachineDef as MachineData } from './machine-defs';
 import {
   PIECES,
   cutsFor,
@@ -30,10 +30,18 @@ export interface Machine {
   y: number; // ground height under the machine
   z: number;
   rot: 0 | 1 | 2 | 3;
-  /** Running machines play their work animation. Placeholder until power and inputs exist. */
+  /** Running: set every tick from the zone's energy budget (sim/energy.ts). Working machines animate. */
   working: boolean;
   /** Grow Cell only: the crop in the bed and how many seconds it has grown. */
   crop?: { kind: CropKind; growth: number };
+  /** Extractor / Compost Bin: seconds into the current item (sim/production.ts). */
+  progress?: number;
+  /** Extractor / Compost Bin: items made so far (drives the Extractor's random picks). */
+  made?: number;
+  /** Level 3 Extractor: the basic resource the player chose to dig. */
+  choice?: string;
+  /** Grass Spreader: grass ready to cut with the Shovel (fractional while it regrows). */
+  grass?: number;
 }
 
 export const MACHINE_ORDER = Object.keys(MACHINE_DATA);
@@ -115,7 +123,11 @@ export const INDOOR_FAMILIES: ReadonlySet<string> = new Set([
   'menders_bench',
   'assembler',
   'storage',
+  'vi_screen',
+  'energy_screen',
 ]);
+/** Screens are thin and go flat against an inside wall; everything else keeps clear of the corner posts. */
+const WALL_HUGGERS: ReadonlySet<string> = new Set(['vi_screen', 'energy_screen']);
 export const canGoIndoors = (t: MachineType) => INDOOR_FAMILIES.has(MACHINE_DATA[t]?.family);
 /** Building types with a clear floor for machines (the greenhouse is full of planters, the airlock is a passage). */
 const INDOOR_PIECES: ReadonlySet<StructureType> = new Set(['dome', 'room', 'corridor', 'junction']);
@@ -176,11 +188,12 @@ function fitsIndoors(state: MachineState, type: MachineType, box: MachineBox, ho
   if (!canGoIndoors(type) || !INDOOR_PIECES.has(host.type)) return false;
   if (MACHINE_DATA[type].h > PIECES[host.type].h - 0.2) return false;
   const f = structureFootprint(host);
+  const edge = WALL_HUGGERS.has(MACHINE_DATA[type].family) ? 0.16 : INDOOR_EDGE;
   if (
-    box.cx - box.hx < f.x0 + INDOOR_EDGE ||
-    box.cx + box.hx > f.x1 - INDOOR_EDGE ||
-    box.cz - box.hz < f.z0 + INDOOR_EDGE ||
-    box.cz + box.hz > f.z1 - INDOOR_EDGE
+    box.cx - box.hx < f.x0 + edge ||
+    box.cx + box.hx > f.x1 - edge ||
+    box.cz - box.hz < f.z0 + edge ||
+    box.cz + box.hz > f.z1 - edge
   )
     return false;
   return !doorwayZones(host, state).some(
@@ -275,12 +288,6 @@ export function nearMachine(machines: readonly Machine[], x: number, z: number, 
     if (Math.abs(x - b.cx) < b.hx + margin && Math.abs(z - b.cz) < b.hz + margin) return true;
   }
   return false;
-}
-
-/** Advance machine processes by `dt` seconds of game time. */
-export function stepMachines(machines: Machine[], dt: number, rate: number) {
-  for (const m of machines)
-    if (m.working && m.crop) m.crop.growth = Math.min(CROP_STAGE_SECONDS * 3, m.crop.growth + dt * rate); // ripe crops wait to be harvested
 }
 
 /** First machine along a ray (origin, unit dir), within `maxDist` metres. */

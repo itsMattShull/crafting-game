@@ -35,7 +35,8 @@ const GradeShader = {
         for (int i = 0; i < 20; i++) {
           vec3 s = texture2D(tDiffuse, uv).rgb;
           float sl = dot(s, vec3(0.2126, 0.7152, 0.0722));
-          acc += smoothstep(1.2, 4.0, sl) * w;
+          // only the sky right around the sun casts shafts; bright lamps elsewhere on screen (the Lantern) must not
+          acc += smoothstep(1.2, 4.0, sl) * w * smoothstep(0.32, 0.08, distance(uv, uSun));
           w *= 0.94;
           uv += dl;
         }

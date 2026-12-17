@@ -1,6 +1,16 @@
 /** Resource items the player carries and spends. Pure data. */
 export type ItemId =
-  'scrap' | 'alloy' | 'silica' | 'clay' | 'water_crystal' | 'fiber' | 'cell' | 'circuit' | 'polymer' | 'seed';
+  | 'scrap'
+  | 'alloy'
+  | 'silica'
+  | 'clay'
+  | 'water_crystal'
+  | 'fiber'
+  | 'cell'
+  | 'circuit'
+  | 'polymer'
+  | 'seed'
+  | 'compost';
 
 export interface ItemDef {
   label: string;
@@ -21,6 +31,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   circuit: { label: 'Circuit Board', color: '#3fa56a', glyph: 'Cb' },
   polymer: { label: 'Polymer', color: '#c98bd6', glyph: 'Po' },
   seed: { label: 'Seeds', color: '#e3c35b', glyph: 'Sd' },
+  compost: { label: 'Compost', color: '#7a5634', glyph: 'Cp' },
 };
 export const ITEM_ORDER = Object.keys(ITEMS) as ItemId[];
 
@@ -43,7 +54,10 @@ export const TOOLS: Record<ToolId, { label: string; desc: string }> = {
     label: 'Reclaimer',
     desc: 'Pulls loose resources off the ground and into your pack. Hold the left mouse button on a resource.',
   },
-  shovel: { label: 'Shovel', desc: 'Digs up buried mounds.' },
+  shovel: {
+    label: 'Shovel',
+    desc: 'Digs up buried mounds, and cuts plant fiber from the grass around a Grass Spreader.',
+  },
 };
 /** What crafting a hand tool costs (from the backpack). */
 export const TOOL_RECIPES: Partial<Record<ToolId, Items>> = {

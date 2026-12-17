@@ -2,9 +2,13 @@
  * Build recipes: resource costs, unlock gates and descriptions for every structure piece and machine.
  * Pure data. Machine costs are derived from a per-family base cost scaled by level.
  */
-import { MACHINE_DATA } from './machine-data.gen';
+import { MACHINE_DATA } from './machine-defs';
 import { PIECE_ORDER, PIECES, type PieceType } from './build';
 import type { Items } from './items';
+import { GENERATOR_LEVEL, BASIN_GENERATOR_LEVELS, RETIRED_MACHINES } from './energy';
+
+/** Unlock value for things that cannot be built in the Dust Basin at all. */
+export const LATER_ZONE = Infinity;
 
 export type Cost = Items;
 export type BuildKey = { kind: 'piece'; type: PieceType } | { kind: 'machine'; type: string };
@@ -19,8 +23,12 @@ export interface Recipe {
   group: string;
   description: string;
   cost: Cost;
-  /** world restoration (0..1) needed before this can be built */
+  /** Vi needed before this can be built (Infinity: unlocks in a later zone) */
   unlock: number;
+  /** a machine family that must already stand in the world (the Compost Bin needs a Grass Spreader) */
+  requires?: string;
+  /** retired pieces that stay loadable from older saves but are not offered in the menu */
+  hidden?: boolean;
   /** level within a leveled family (1 when not leveled) and the number of levels */
   level: number;
   levels: number;
@@ -71,79 +79,81 @@ const PIECE_INFO: Record<PieceType, { cost: Cost; text: string }> = {
 
 interface FamilyInfo {
   cost: Cost;
-  unlock: number;
+  /** Vi to unlock; one value per level for leveled families */
+  unlock: number | number[];
   text: string;
+  requires?: string;
 }
 /** Level 1 cost; higher levels scale it up (see `scaleCost`). */
 const FAMILIES: Record<string, FamilyInfo> = {
   grass: {
     cost: { scrap: 4, silica: 2, cell: 1 },
-    unlock: 0,
+    unlock: [0, 2_000, 50_000, 1_200_000],
     text: 'Sprays a radius of ground with hardy grass. Higher levels reach further.',
   },
   flower: {
     cost: { scrap: 5, circuit: 1, seed: 2 },
-    unlock: 0.08,
+    unlock: [2_000, 50_000, 250_000, 4_000_000],
     text: 'Scatters flowers over its radius. Needs seeds; higher levels take rarer ones.',
   },
   storage: {
     cost: { scrap: 6, alloy: 1 },
-    unlock: 0,
+    unlock: [0, 2_000, 250_000],
     text: 'A locker for spare resources. Crafting draws from nearby storage.',
   },
   solar_panel: {
     cost: { scrap: 5, silica: 6, circuit: 1 },
     unlock: 0,
-    text: 'Turns daylight into a trickle of power.',
+    text: "Level 1 generator. Adds 10 kW to this zone's energy budget.",
   },
   solar_cell_array: {
     cost: { alloy: 6, silica: 14, circuit: 3 },
-    unlock: 0.2,
-    text: 'A bank of high-yield cells for a base that never sleeps.',
+    unlock: 10_000,
+    text: "Level 2 generator. A bank of high-yield cells: adds 32 kW to this zone's energy budget.",
   },
   wind_turbine: {
     cost: { scrap: 12, alloy: 3, circuit: 2 },
-    unlock: 0.08,
-    text: 'Generates power from the steady wind, day and night.',
+    unlock: LATER_ZONE,
+    text: 'Level 3 generator (80 kW). Power from the steady wind.',
   },
   hydro_wheel: {
     cost: { scrap: 16, alloy: 4 },
-    unlock: 0.2,
-    text: 'Turns flowing water into power. Place it beside a stream.',
+    unlock: LATER_ZONE,
+    text: 'Level 5 generator (400 kW). Turns flowing water into power.',
   },
   geothermal_plant: {
     cost: { alloy: 12, scrap: 20, circuit: 5 },
-    unlock: 0.4,
-    text: 'Taps heat from deep rock for a large, constant supply.',
+    unlock: LATER_ZONE,
+    text: 'Level 6 generator (850 kW). Taps heat from deep rock.',
   },
   biomass_burner: {
     cost: { scrap: 10, clay: 6, alloy: 2 },
-    unlock: 0.2,
-    text: 'Burns plant waste for power on demand.',
+    unlock: LATER_ZONE,
+    text: 'Level 4 generator (180 kW). Burns plant waste for power.',
   },
   fuel_cell_stack: {
     cost: { alloy: 8, polymer: 4, circuit: 3 },
-    unlock: 0.4,
-    text: 'Stores chemical fuel and releases it as clean power.',
+    unlock: LATER_ZONE,
+    text: 'Level 7 generator (1800 kW). Clean power from chemical fuel.',
   },
   battery: {
     cost: { scrap: 6, alloy: 2, cell: 2 },
-    unlock: 0.08,
+    unlock: LATER_ZONE,
     text: 'Stores surplus power for the night.',
   },
   lithium_battery: {
     cost: { alloy: 6, cell: 5, polymer: 3 },
-    unlock: 0.4,
+    unlock: LATER_ZONE,
     text: 'A dense battery that holds far more charge.',
   },
   pylon: {
     cost: { scrap: 3, alloy: 1 },
-    unlock: 0,
+    unlock: LATER_ZONE,
     text: 'Carries power between machines across open ground.',
   },
   well_pump: {
     cost: { scrap: 12, alloy: 2, circuit: 1 },
-    unlock: 0.08,
+    unlock: 10_000,
     text: 'Draws water up from deep beneath the basin.',
   },
   water_condenser: {
@@ -153,12 +163,12 @@ const FAMILIES: Record<string, FamilyInfo> = {
   },
   extractor: {
     cost: { scrap: 12, alloy: 2, circuit: 1 },
-    unlock: 0,
-    text: 'Mines a resource vein for a steady supply of raw material.',
+    unlock: [0, 2_000, 50_000],
+    text: "Digs basic resources out of the ground into its slots. Level 1 finds random basics, level 2 mostly the basin's commonest (scrap), level 3 lets you choose.",
   },
   assembler: {
     cost: { scrap: 14, alloy: 4, circuit: 3 },
-    unlock: 0.2,
+    unlock: 50_000,
     text: 'Builds components on its own from raw resources.',
   },
   workbench: {
@@ -168,67 +178,78 @@ const FAMILIES: Record<string, FamilyInfo> = {
   },
   menders_bench: {
     cost: { scrap: 10, alloy: 3, circuit: 2 },
-    unlock: 0.2,
+    unlock: 50_000,
     text: 'Repairs and upgrades your gear.',
   },
   compost_bin: {
     cost: { scrap: 5, clay: 3 },
     unlock: 0,
-    text: 'Turns plant waste into rich soil and fibre.',
+    text: 'Rots plant fiber into compost for Grow Cells: 2 fiber makes 1 compost. Cut fiber from Grass Spreader grass with the Shovel.',
+    requires: 'grass',
   },
   grow_cell: {
     cost: { scrap: 8, silica: 6, fiber: 2 },
     unlock: 0,
-    text: 'A sheltered bed that grows berries, potatoes and gourds.',
+    text: 'A sheltered bed that grows berries, potatoes and gourds. Plant 1 seed with 1 compost; harvests can return a seed.',
   },
   algae_tower: {
     cost: { scrap: 8, silica: 10, polymer: 2 },
-    unlock: 0.08,
+    unlock: 10_000,
     text: 'Grows algae that clean the air and raise the oxygen meter.',
   },
   fungal_bed: {
     cost: { clay: 8, fiber: 6, scrap: 3 },
-    unlock: 0.2,
+    unlock: 50_000,
     text: 'Cultivates fungi that break dust into living soil.',
   },
   sapling_nursery: {
     cost: { scrap: 8, fiber: 8, seed: 3 },
-    unlock: 0.2,
+    unlock: 250_000,
     text: 'Raises saplings ready to be planted out.',
   },
   pollinator_hive: {
     cost: { scrap: 8, fiber: 10, polymer: 3 },
-    unlock: 0.4,
+    unlock: 1_200_000,
     text: 'Bees that carry life from flower to flower.',
   },
   animal_habitat: {
     cost: { scrap: 14, silica: 10, fiber: 12 },
-    unlock: 0.4,
+    unlock: 4_000_000,
     text: 'A shelter for the first creatures to return.',
   },
   breather: {
     cost: { scrap: 8, silica: 4, circuit: 2 },
-    unlock: 0.08,
-    text: 'Pumps breathable air into the surrounding area.',
+    unlock: 0,
+    text: 'Pumps breathable air around itself: your air refills inside its 12 m radius.',
   },
   mineral_spreader: {
     cost: { scrap: 10, clay: 6, circuit: 2 },
-    unlock: 0.2,
+    unlock: 50_000,
     text: 'Spreads minerals that wake the soil.',
   },
   cloud_seeder: {
     cost: { alloy: 8, polymer: 5, circuit: 4 },
-    unlock: 0.4,
+    unlock: 1_200_000,
     text: 'Seeds clouds so that rain can return.',
   },
   weather_engine: {
     cost: { alloy: 20, polymer: 12, circuit: 10 },
-    unlock: 0.6,
+    unlock: 10_000_000,
     text: 'Drives a whole weather system. Greatly speeds restoration.',
+  },
+  vi_screen: {
+    cost: { scrap: 8, silica: 6, circuit: 2 },
+    unlock: 0,
+    text: 'A wall screen that shows air, water, soil and life, their Vi per second, and the total Vi.',
+  },
+  energy_screen: {
+    cost: { scrap: 8, silica: 6, circuit: 2 },
+    unlock: 0,
+    text: "A wall screen that shows the zone's energy budget and what its machines draw.",
   },
   terra_scanner: {
     cost: { alloy: 10, circuit: 8, cell: 4 },
-    unlock: 0.6,
+    unlock: 50_000,
     text: 'Scans the ground for buried caches and the hidden shape of the land.',
   },
 };
@@ -280,6 +301,8 @@ for (const d of Object.values(MACHINE_DATA))
 for (const [id, d] of Object.entries(MACHINE_DATA)) {
   const fam = FAMILIES[d.family];
   const level = d.level || 1;
+  const u = fam?.unlock ?? 0;
+  const gen = GENERATOR_LEVEL[id];
   add({
     key: `machine:${id}`,
     kind: 'machine',
@@ -288,7 +311,14 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     group: CATEGORY_GROUP[d.category] ?? 'Logistics',
     description: fam?.text ?? d.label,
     cost: scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level),
-    unlock: (fam?.unlock ?? 0) + (level - 1) * 0.12,
+    unlock:
+      gen && gen > BASIN_GENERATOR_LEVELS
+        ? LATER_ZONE
+        : Array.isArray(u)
+          ? (u[level - 1] ?? u[u.length - 1])
+          : u,
+    requires: fam?.requires,
+    hidden: RETIRED_MACHINES.has(id),
     level,
     levels: levelCount[d.family],
   });
@@ -306,5 +336,21 @@ export function spend(items: Items, cost: Cost): void {
 export function refund(items: Items, cost: Cost): void {
   for (const [k, v] of Object.entries(cost)) items[k] = (items[k] ?? 0) + v;
 }
-export const isUnlocked = (r: Recipe, restoration: number, all = false) =>
-  all || restoration + 1e-9 >= r.unlock;
+export const isUnlocked = (r: Recipe, vi: number, all = false) => all || vi + 1e-9 >= r.unlock;
+
+/** Why a recipe cannot be built yet, or null when it can (affordability aside). */
+export function lockReason(
+  r: Recipe,
+  vi: number,
+  builtFamilies: ReadonlySet<string>,
+  all = false,
+): string | null {
+  if (all) return null;
+  if (r.unlock === LATER_ZONE) return 'Unlocks in a later zone';
+  if (!isUnlocked(r, vi)) return `Unlocks at ${formatViShort(r.unlock)}`;
+  if (r.requires && !builtFamilies.has(r.requires))
+    return `Build a ${MACHINE_DATA[`${r.requires}_1`]?.label ?? r.requires} first`;
+  return null;
+}
+const formatViShort = (v: number) =>
+  v >= 1e6 ? `${+(v / 1e6).toFixed(2)} MVi` : v >= 1e3 ? `${+(v / 1e3).toFixed(1)} kVi` : `${v} Vi`;

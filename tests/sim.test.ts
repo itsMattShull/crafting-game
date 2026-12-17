@@ -143,6 +143,7 @@ describe('world', () => {
       seed: 1337,
       tick: 1,
       terraform: 1,
+      factors: { air: 6_250_000, water: 6_250_000, soil: 6_250_000, life: 6_250_000 },
       structures: [],
       doors: [],
       machines: [],

@@ -17,7 +17,7 @@ const place = (w: ReturnType<typeof createWorld>, machine: string, x: number, z:
 describe('machine data', () => {
   it('ships every model it lists', () => {
     for (const d of Object.values(MACHINE_DATA))
-      expect(existsSync(`public/models/machines/${d.glb}.glb`)).toBe(true);
+      if (!d.procedural) expect(existsSync(`public/models/machines/${d.glb}.glb`)).toBe(true);
     for (const c of Object.values(CROP_MODELS))
       for (const g of [...c.stages, c.food]) expect(existsSync(`public/models/machines/${g}.glb`)).toBe(true);
   });
@@ -94,6 +94,7 @@ describe('grow cell', () => {
     w.free = true;
     place(w, 'grow_cell', 0, 0);
     place(w, 'battery', 10, 0);
+    place(w, 'solar_panel', -10, 0); // the Grow Cell needs energy
     const [cell, other] = w.machines;
     expect(applyCommand(w, { type: 'plantCrop', id: other.id, crop: 'berry' })).toBe(false); // only a Grow Cell
     expect(applyCommand(w, { type: 'plantCrop', id: cell.id, crop: 'berry' })).toBe(true);
@@ -111,16 +112,27 @@ describe('grow cell', () => {
     expect(cropStage(cell.crop!.growth).ripe).toBe(true);
     expect(applyCommand(w, { type: 'harvest', id: cell.id })).toBe(true);
     expect(w.inventory.berry).toBe(1);
-    expect(cell.crop!.growth).toBe(0); // replants itself
+    expect(cell.crop).toBeUndefined(); // the bed empties: replant with a new seed
   });
-  it('does not grow while paused', () => {
+  it('does not grow without energy', () => {
     const w = createWorld(7);
     w.free = true;
     place(w, 'grow_cell', 0, 0);
     const cell = w.machines[0];
     applyCommand(w, { type: 'plantCrop', id: cell.id, crop: 'potato' });
-    applyCommand(w, { type: 'toggleMachine', id: cell.id });
     for (let i = 0; i < 600; i++) stepWorld(w, false);
+    expect(cell.working).toBe(false);
     expect(cell.crop!.growth).toBe(0);
+  });
+  it('needs a seed and a compost to plant', () => {
+    const w = createWorld(7);
+    w.free = true;
+    place(w, 'grow_cell', 0, 0);
+    w.free = false;
+    const cell = w.machines[0];
+    expect(applyCommand(w, { type: 'plantCrop', id: cell.id, crop: 'berry' })).toBe(false);
+    w.items = { seed: 1, compost: 1 };
+    expect(applyCommand(w, { type: 'plantCrop', id: cell.id, crop: 'berry' })).toBe(true);
+    expect(w.items).toEqual({});
   });
 });

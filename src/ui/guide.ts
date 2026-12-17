@@ -2,9 +2,10 @@
  * Top-left HUD: the Vitality Index (total and rate) and, under it, the opening to-do list. Finished steps tick,
  * fade and drop off; when the list is empty it goes away.
  */
-import { formatVi, viTotal } from '../sim/vitality';
+import { formatVi } from '../sim/vitality';
+import { formatKw, powerState } from '../sim/energy';
 import { OBJECTIVES, openObjectives, type Objective } from '../sim/objectives';
-import type { WorldState } from '../sim/world';
+import { worldVi, type WorldState } from '../sim/world';
 
 const OBJ_BY_ID = new Map(OBJECTIVES.map((o) => [o.id, o]));
 const LEAF =
@@ -27,6 +28,7 @@ export function createGuide(parent: HTMLElement): GuideView {
       <div class="vi-head">${LEAF}<span>Vitality Index</span></div>
       <div class="vi-val">0.00 Vi</div>
       <div class="vi-rate">+0.00 Vi/s</div>
+      <div class="vi-energy"></div>
     </div>
     <div class="todo">
       <div class="todo-head">To do</div>
@@ -35,6 +37,8 @@ export function createGuide(parent: HTMLElement): GuideView {
   parent.appendChild(root);
   const valEl = root.querySelector<HTMLElement>('.vi-val')!;
   const rateEl = root.querySelector<HTMLElement>('.vi-rate')!;
+  const energyEl = root.querySelector<HTMLElement>('.vi-energy')!;
+  let lastEnergy = '';
   const todo = root.querySelector<HTMLElement>('.todo')!;
   const list = root.querySelector<HTMLElement>('ul')!;
   const rows = new Map<string, { li: HTMLElement; extra: HTMLElement; arrow: HTMLElement | null }>();
@@ -44,12 +48,22 @@ export function createGuide(parent: HTMLElement): GuideView {
   const view: GuideView = {
     onDone: () => {},
     update(w, viRate, px, pz, yaw) {
-      const v = formatVi(viTotal(w.terraform));
+      const v = formatVi(worldVi(w));
       if (v !== lastVal) valEl.textContent = lastVal = v;
       const r = `+${formatVi(viRate)}/s`;
       if (r !== lastRate) {
         rateEl.textContent = lastRate = r;
         rateEl.classList.toggle('idle', viRate <= 0);
+      }
+      // the zone's energy: what the machines draw against what the generators give
+      const p = powerState(w.machines);
+      const e =
+        p.budget || p.use
+          ? `Energy ${formatKw(p.use)} / ${formatKw(p.budget)}${p.ok ? '' : ' · machines off'}`
+          : '';
+      if (e !== lastEnergy) {
+        energyEl.textContent = lastEnergy = e;
+        energyEl.classList.toggle('over', !p.ok);
       }
 
       const open = openObjectives(w);

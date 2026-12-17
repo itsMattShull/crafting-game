@@ -1,31 +1,83 @@
 /**
- * The Vitality Index (Vi): how alive the Dust Basin is. For now it is the restoration value scaled to the basin's
- * target (Basin Restored = 6,000 Vi in the opening-hour design), and it grows from working machines.
+ * The Vitality Index (Vi): how alive the Dust Basin is. Vi is the sum of four factors, air, water, soil and life,
+ * and each grows only from working machines (Matt, 2026-12-17: progress comes from what the player builds, not
+ * from time). Rates are tuned so a full Dust Basin restore takes about 24 hours of play: early machines add a few
+ * Vi per second, late terraformers a few hundred.
  */
-import { MACHINE_DATA } from './machine-data.gen';
+import { MACHINE_DATA } from './machine-defs';
 import type { Machine } from './machines';
 
-/** Vi when the basin is fully restored (world.terraform = 1). */
-export const BASIN_VI = 6000;
-/** Restoration gained per second for each unit of machine push. */
-export const TERRAFORM_PER_PUSH = 0.0003;
+export type Factor = 'air' | 'water' | 'soil' | 'life';
+export const FACTORS: readonly Factor[] = ['air', 'water', 'soil', 'life'];
+export const FACTOR_LABEL: Record<Factor, string> = {
+  air: 'Air',
+  water: 'Water',
+  soil: 'Soil',
+  life: 'Life',
+};
+export type Factors = Record<Factor, number>;
+export const zeroFactors = (): Factors => ({ air: 0, water: 0, soil: 0, life: 0 });
 
-/** How hard the working machines are pushing the world back to life right now (terraformers count most). */
-export function machinePush(machines: readonly Machine[]): number {
-  let push = 0;
-  for (const m of machines) {
-    if (!m.working) continue;
-    const d = MACHINE_DATA[m.type];
-    push += d.category === 'terraform' || d.category === 'life' ? Math.max(1, d.level) : 0.25;
-  }
-  return push;
+/** Vi when the Dust Basin is fully restored. */
+export const BASIN_VI = 25_000_000;
+/** Visual restoration curve: terraform = (Vi / BASIN_VI) ^ VISUAL_POWER, so the first gains show early. */
+export const VISUAL_POWER = 0.4;
+
+type Rates = Partial<Factors>;
+/** Vi per second a working machine adds to each factor, by family and level (index = level - 1). */
+const FAMILY_RATES: Record<string, Rates[]> = {
+  grass: [{ soil: 0.5 }, { soil: 1.1 }, { soil: 2.2 }, { soil: 4 }],
+  flower: [{ life: 0.9 }, { life: 2 }, { life: 3.8 }, { life: 6.5 }],
+  breather: [{ air: 0.8 }],
+  water_condenser: [{ water: 0.6 }],
+  well_pump: [{ water: 1.8 }],
+  compost_bin: [{ soil: 0.2 }],
+  grow_cell: [{ life: 0.3 }],
+  algae_tower: [{ air: 2.4 }],
+  fungal_bed: [{ soil: 1.8, life: 0.6 }],
+  sapling_nursery: [{ life: 2.4, air: 1.6 }],
+  pollinator_hive: [{ life: 5 }],
+  animal_habitat: [{ life: 8 }],
+  mineral_spreader: [{ soil: 3.2 }],
+  cloud_seeder: [{ water: 9 }],
+  weather_engine: [{ water: 16, air: 16 }],
+};
+
+/** What one working machine of this type adds per second. Empty for machines that do not restore anything. */
+export function machineRates(type: string): Rates {
+  const d = MACHINE_DATA[type];
+  const list = d && FAMILY_RATES[d.family];
+  if (!list) return {};
+  return list[Math.min(list.length, Math.max(1, d.level || 1)) - 1];
 }
 
-export const viTotal = (terraform: number): number => terraform * BASIN_VI;
+/** Total Vi per second per factor from the working machines. */
+export function factorRates(machines: readonly Machine[]): Factors {
+  const out = zeroFactors();
+  for (const m of machines) {
+    if (!m.working) continue;
+    const r = machineRates(m.type);
+    for (const k of FACTORS) out[k] += r[k] ?? 0;
+  }
+  return out;
+}
 
-/** Vi gained per second at the current machine push (0 once the basin is fully restored). */
-export function viPerSecond(machines: readonly Machine[], terraform: number): number {
-  return terraform >= 1 ? 0 : machinePush(machines) * TERRAFORM_PER_PUSH * BASIN_VI;
+export const viTotal = (f: Factors): number => f.air + f.water + f.soil + f.life;
+
+/** Vi gained per second right now (0 once the basin is fully restored). */
+export function viPerSecond(machines: readonly Machine[], vi = 0): number {
+  if (vi >= BASIN_VI) return 0;
+  return viTotal(factorRates(machines));
+}
+
+export const terraformFromVi = (vi: number): number =>
+  Math.min(1, Math.pow(Math.max(0, vi) / BASIN_VI, VISUAL_POWER));
+export const viFromTerraform = (t: number): number =>
+  BASIN_VI * Math.pow(Math.min(1, Math.max(0, t)), 1 / VISUAL_POWER);
+/** Factors for a given restoration (dev slider, older saves): split evenly. */
+export function factorsForTerraform(t: number): Factors {
+  const each = viFromTerraform(t) / 4;
+  return { air: each, water: each, soil: each, life: each };
 }
 
 const TIERS = ['Vi', 'kVi', 'MVi', 'GVi', 'TVi', 'PVi'];

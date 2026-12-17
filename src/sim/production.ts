@@ -1,0 +1,162 @@
+/**
+ * What machines make while they run (Matt, 2026-12-17):
+ * - Extractor levels 1-3 dig basic resources into their own slots (left click opens them). Level 1 finds random
+ *   basics, level 2 mostly the basin's commonest resource (scrap), level 3 digs the one the player picks.
+ * - The Compost Bin turns 2 plant fiber into 1 compost.
+ * - A Grass Spreader grows grass the player can cut with the Shovel for plant fiber.
+ * - A Breather keeps the air breathable within its radius.
+ * - Grow Cells grow their crop.
+ * Pure data and maths: no DOM, no three.js.
+ */
+import { BASIC_RESOURCES, type Items } from './items';
+import { addTo, roomFor, takeFrom } from './inventory';
+import { MACHINE_DATA } from './machine-defs';
+import { CROP_STAGE_SECONDS, type Machine } from './machines';
+import { hash2 } from './rng';
+
+export const EXTRACTOR_SLOTS = [4, 8, 12];
+/** Seconds per item by level. */
+export const EXTRACTOR_SECONDS = [60, 45, 30];
+/** Level 1: the low-level basics at random. */
+const L1_POOL: [string, number][] = [
+  ['scrap', 1],
+  ['silica', 1],
+  ['clay', 1],
+  ['water_crystal', 0.6],
+  ['alloy', 0.4],
+];
+/** Level 2: mostly the Dust Basin's commonest ground resource (scrap). */
+const L2_POOL: [string, number][] = [
+  ['scrap', 6],
+  ['silica', 1.5],
+  ['clay', 1.2],
+  ['alloy', 0.8],
+  ['water_crystal', 0.5],
+];
+/** What a level 3 Extractor can be set to dig. */
+export const EXTRACT_CHOICES: readonly string[] = BASIC_RESOURCES;
+
+export const COMPOST_SLOTS = 6;
+export const COMPOST_SECONDS = 45;
+export const FIBER_PER_COMPOST = 2;
+
+/** Grass Spreader cover radius by level (render/groundcover.ts draws the same disc). */
+export const GRASS_RADIUS = [6, 10, 16, 24];
+/** Cuttable grass a spreader holds at most, by level, and the seconds it takes one cut to grow back. */
+export const GRASS_CAP = [3, 5, 8, 12];
+export const GRASS_REGROW_SECONDS = 30;
+
+/** A working Breather refills the player's air within this many metres. */
+export const BREATHER_RADIUS = 12;
+
+/** Chance that a harvest also gives back a seed. */
+export const SEED_RETURN_CHANCE = 0.6;
+
+export const family = (m: Pick<Machine, 'type'>) => MACHINE_DATA[m.type]?.family;
+export const levelOfMachine = (m: Pick<Machine, 'type'>) => Math.max(1, MACHINE_DATA[m.type]?.level || 1);
+export const isExtractor = (m: Pick<Machine, 'type'>) => family(m) === 'extractor';
+export const isCompost = (m: Pick<Machine, 'type'>) => family(m) === 'compost_bin';
+export const isBreather = (m: Pick<Machine, 'type'>) => family(m) === 'breather';
+export const isGrassSpreader = (m: Pick<Machine, 'type'>) => family(m) === 'grass';
+
+/** Slots of a producing machine's container (0 when it has none). */
+export function producerSlots(m: Pick<Machine, 'type'>): number {
+  if (isExtractor(m)) return EXTRACTOR_SLOTS[levelOfMachine(m) - 1] ?? EXTRACTOR_SLOTS[0];
+  if (isCompost(m)) return COMPOST_SLOTS;
+  return 0;
+}
+/** May the player put `id` into this machine? (Extractors are take-only; the Compost Bin takes fiber.) */
+export function acceptsInput(m: Pick<Machine, 'type'>, id: string): boolean {
+  return isCompost(m) && id === 'fiber';
+}
+
+function pick(pool: [string, number][], r: number): string {
+  const total = pool.reduce((s, [, w]) => s + w, 0);
+  let x = r * total;
+  for (const [id, w] of pool) if ((x -= w) < 0) return id;
+  return pool[pool.length - 1][0];
+}
+
+/** The next thing an Extractor digs up (deterministic from the seed, the machine and its count). */
+export function extractorOutput(m: Machine, seed: number): string {
+  const lvl = levelOfMachine(m);
+  if (lvl >= 3 && m.choice && EXTRACT_CHOICES.includes(m.choice)) return m.choice;
+  if (lvl >= 3) return 'scrap';
+  const r = hash2(m.id * 7 + 3, m.made ?? 0, seed);
+  return pick(lvl === 2 ? L2_POOL : L1_POOL, r);
+}
+
+/** Advance every working machine's process by `dt` seconds. `boxes` holds machine containers by `machine:<id>`. */
+export function stepProduction(
+  machines: Machine[],
+  boxes: Record<string, Items>,
+  dt: number,
+  growRate: number,
+  seed: number,
+) {
+  for (const m of machines) {
+    if (!m.working) continue;
+    if (m.crop) {
+      m.crop.growth = Math.min(CROP_STAGE_SECONDS * 3, m.crop.growth + dt * growRate); // ripe crops wait
+      continue;
+    }
+    const fam = family(m);
+    if (fam === 'grass') {
+      const cap = GRASS_CAP[levelOfMachine(m) - 1] ?? GRASS_CAP[0];
+      m.grass = Math.min(cap, (m.grass ?? 0) + dt / GRASS_REGROW_SECONDS);
+    } else if (fam === 'extractor') {
+      const lvl = levelOfMachine(m);
+      const period = EXTRACTOR_SECONDS[lvl - 1] ?? EXTRACTOR_SECONDS[0];
+      const box = (boxes[`machine:${m.id}`] ??= {});
+      const next = extractorOutput(m, seed);
+      // a full extractor waits with its next item ready
+      m.progress = Math.min(period, (m.progress ?? 0) + dt);
+      if (m.progress >= period && roomFor(next, producerSlots(m), box) > 0) {
+        addTo(box, next, 1);
+        m.made = (m.made ?? 0) + 1;
+        m.progress = 0;
+      }
+    } else if (fam === 'compost_bin') {
+      const box = (boxes[`machine:${m.id}`] ??= {});
+      if ((box.fiber ?? 0) < FIBER_PER_COMPOST) {
+        m.progress = 0;
+        continue;
+      }
+      m.progress = (m.progress ?? 0) + dt;
+      if (m.progress >= COMPOST_SECONDS) {
+        takeFrom(box, 'fiber', FIBER_PER_COMPOST);
+        // fiber just left, so compost always has room
+        addTo(box, 'compost', 1);
+        m.progress = 0;
+        m.made = (m.made ?? 0) + 1;
+      }
+    }
+  }
+}
+
+/** The working Breather whose radius covers (x, z), if any. */
+export function breatherAt(machines: readonly Machine[], x: number, z: number): Machine | null {
+  for (const m of machines)
+    if (m.working && isBreather(m) && Math.hypot(m.x - x, m.z - z) < BREATHER_RADIUS) return m;
+  return null;
+}
+
+/** A Grass Spreader whose grass covers (x, z) and has a cut ready. */
+export function cuttableGrassAt(machines: readonly Machine[], x: number, z: number): Machine | null {
+  for (const m of machines) {
+    if (!isGrassSpreader(m) || (m.grass ?? 0) < 1) continue;
+    const r = GRASS_RADIUS[levelOfMachine(m) - 1] ?? GRASS_RADIUS[0];
+    const d = Math.hypot(m.x - x, m.z - z);
+    if (d < r && d > 1.2) return m;
+  }
+  return null;
+}
+
+/** Radius to draw on the ground for a machine type (Breather air, Grass Spreader cover), or 0. */
+export function groundRadius(type: string): number {
+  const d = MACHINE_DATA[type];
+  if (!d) return 0;
+  if (d.family === 'breather') return BREATHER_RADIUS;
+  if (d.family === 'grass') return GRASS_RADIUS[Math.max(1, d.level) - 1] ?? 0;
+  return 0;
+}

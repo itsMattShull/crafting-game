@@ -18,6 +18,13 @@ export interface ContainerHooks {
   put(key: string, id: string): boolean;
   onOpen(): void;
   onClose(): void;
+  /** Why `id` cannot go into this container (a machine that only takes its input), or null. */
+  refusePut?(key: string, id: string): string | null;
+  /** A status line and, for a level 3 Extractor, the resources to choose from. */
+  machineInfo?(
+    key: string,
+  ): { status: string; choices?: { id: string; label: string; on: boolean }[] } | null;
+  choose?(key: string, id: string): void;
 }
 
 export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
@@ -28,7 +35,7 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
     <div class="bp-frame">
       <section class="bp-inv pack"><h2>Backpack<small>Click to store</small></h2><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
       <div class="bp-move">⇄</div>
-      <section class="bp-inv box"><h2><span class="title">Container</span><small>Click to take</small></h2><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
+      <section class="bp-inv box"><h2><span class="title">Container</span><small>Click to take</small></h2><div class="bp-machine"><div class="bp-status"></div><div class="bp-choices"></div></div><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
       <div class="bp-hint">Click an item to move it · Esc, Tab or E to close</div>
     </div>`;
   parent.appendChild(root);
@@ -42,6 +49,9 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
   const packSide = side('pack');
   const boxSide = side('box');
   const title = root.querySelector<HTMLElement>('.title')!;
+  const machineEl = root.querySelector<HTMLElement>('.bp-machine')!;
+  const statusEl = root.querySelector<HTMLElement>('.bp-status')!;
+  const choicesEl = root.querySelector<HTMLElement>('.bp-choices')!;
   let key: string | null = null;
   let flash = 0;
 
@@ -75,9 +85,31 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
     if (!key) return;
     const k = key;
     fill(packSide, hooks.pack(), hooks.packSlots(), 'Click to store it', (id) => {
-      if (!hooks.put(k, id)) say(boxSide, 'This container is full');
+      const no = hooks.refusePut?.(k, id);
+      if (no) say(boxSide, no);
+      else if (!hooks.put(k, id)) say(boxSide, 'This container is full');
       render();
     });
+    const info = hooks.machineInfo?.(k) ?? null;
+    machineEl.hidden = !info;
+    if (info) {
+      statusEl.textContent = info.status;
+      const sig = (info.choices ?? []).map((c) => `${c.id}${c.on ? '*' : ''}`).join(',');
+      if (choicesEl.dataset.sig !== sig) {
+        choicesEl.dataset.sig = sig;
+        choicesEl.innerHTML = '';
+        for (const c of info.choices ?? []) {
+          const b = document.createElement('button');
+          b.textContent = c.label;
+          b.className = c.on ? 'on' : '';
+          b.addEventListener('click', () => {
+            hooks.choose?.(k, c.id);
+            render();
+          });
+          choicesEl.appendChild(b);
+        }
+      }
+    }
     fill(boxSide, hooks.box(k), hooks.boxSlots(k), 'Click to take it', (id) => {
       if (!hooks.take(k, id)) say(packSide, 'Your backpack is full');
       render();

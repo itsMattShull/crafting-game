@@ -9,7 +9,6 @@ import {
   findMachinePlacement,
   isGrowCell,
   levelOf,
-  stepMachines,
   type CropKind,
   type Machine,
   type MachineType,
@@ -24,8 +23,26 @@ import { GEAR } from '../data/gear';
 import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
 import { CACHE_SLOTS, cacheSites } from './caches';
-import { MACHINE_DATA } from './machine-data.gen';
-import { TERRAFORM_PER_PUSH, machinePush } from './vitality';
+import { MACHINE_DATA } from './machine-defs';
+import {
+  FACTORS,
+  factorRates,
+  factorsForTerraform,
+  terraformFromVi,
+  viTotal,
+  zeroFactors,
+  type Factors,
+} from './vitality';
+import { applyPower } from './energy';
+import {
+  EXTRACT_CHOICES,
+  SEED_RETURN_CHANCE,
+  acceptsInput,
+  isExtractor,
+  producerSlots,
+  stepProduction,
+} from './production';
+import { hash2 } from './rng';
 
 export const SIM_DT = 1 / 60;
 
@@ -33,8 +50,10 @@ export interface WorldState {
   version: 1;
   seed: number;
   tick: number;
-  /** 0 = ruined and harsh, 1 = fully restored. Placeholder for the real 4-meter Vitality Index. */
+  /** 0 = ruined and harsh, 1 = fully restored. Derived from Vi (sim/vitality.ts) for the visuals. */
   terraform: number;
+  /** Vi earned per factor (air, water, soil, life); their sum is the Vitality Index. Older saves lack it. */
+  factors?: Factors;
   structures: Structure[];
   /** Doors added onto wall sides; rooms that touch are joined without one. */
   doors: Door[];
@@ -108,7 +127,11 @@ export type Command =
   | { type: 'gather'; key: string }
   | { type: 'pickupDrop'; id: number }
   /** The player reached a landmark. */
-  | { type: 'visit'; id: string };
+  | { type: 'visit'; id: string }
+  /** Pick what a level 3 Extractor digs. */
+  | { type: 'setExtractorChoice'; id: number; item: string }
+  /** Cut a Grass Spreader's grass with the Shovel: one plant fiber into the pack. */
+  | { type: 'cutGrass'; id: number };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
 /** Slots of a storage machine by level. */
@@ -142,11 +165,24 @@ export function containerSlots(state: WorldState, key: string): number {
   if (key.startsWith('cache:')) return state.collected.includes(Number(key.slice(6))) ? CACHE_SLOTS : 0;
   if (key.startsWith('machine:')) {
     const m = state.machines.find((x) => x.id === Number(key.slice(8)));
-    if (!m || MACHINE_DATA[m.type]?.family !== 'storage') return 0;
+    if (!m) return 0;
+    if (MACHINE_DATA[m.type]?.family !== 'storage') return producerSlots(m);
     return STORAGE_SLOTS[Math.max(0, (MACHINE_DATA[m.type].level || 1) - 1)] ?? STORAGE_SLOTS[0];
   }
   return 0;
 }
+/** May the player put `id` into container `key`? Caches and storage take anything; machines only their input. */
+export function containerAccepts(state: WorldState, key: string, id: string): boolean {
+  if (!key.startsWith('machine:')) return true;
+  const m = state.machines.find((x) => x.id === Number(key.slice(8)));
+  if (!m) return false;
+  return MACHINE_DATA[m.type]?.family === 'storage' || acceptsInput(m, id);
+}
+/** The Vitality Index (sum of the factors), adding factors to an older save on first use. */
+export function ensureFactors(state: WorldState): Factors {
+  return (state.factors ??= factorsForTerraform(state.terraform));
+}
+export const worldVi = (state: WorldState): number => viTotal(ensureFactors(state));
 /** Refunds a cost into the pack; whatever does not fit is dropped on the ground around (x, z). */
 function refundOrDrop(state: WorldState, cost: Items, x: number, y: number, z: number): void {
   let k = 0;
@@ -166,6 +202,7 @@ export function createWorld(seed = 1337): WorldState {
     seed,
     tick: 0,
     terraform: 0,
+    factors: zeroFactors(),
     structures: [],
     doors: [],
     machines: [],
@@ -189,6 +226,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
   switch (cmd.type) {
     case 'setTerraform':
       state.terraform = Math.min(1, Math.max(0, cmd.value));
+      state.factors = factorsForTerraform(state.terraform);
       return true;
     case 'place': {
       const p = findPlacement(state, cmd.piece, cmd.aimX, cmd.aimZ, cmd.variant, cmd.rot);
@@ -259,6 +297,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
         takeFrom(box, cmd.id, 1);
         giveToPack(state, cmd.id, 1);
       } else {
+        if (!containerAccepts(state, cmd.container, cmd.id)) return false;
         if (roomFor(cmd.id, cap, box) < 1 || takeFromPack(state, cmd.id, 1) < 1) return false;
         addTo(box, cmd.id, 1);
       }
@@ -328,6 +367,21 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'setTime':
       state.time = ((cmd.hour % 24) + 24) % 24;
       return true;
+    case 'setExtractorChoice': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !isExtractor(m) || (MACHINE_DATA[m.type].level || 1) < 3) return false;
+      if (!EXTRACT_CHOICES.includes(cmd.item)) return false;
+      if (m.choice !== cmd.item) m.progress = 0;
+      m.choice = cmd.item;
+      return true;
+    }
+    case 'cutGrass': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || MACHINE_DATA[m.type]?.family !== 'grass' || (m.grass ?? 0) < 1) return false;
+      if (!state.tools.includes('shovel') || giveToPack(state, 'fiber', 1) < 1) return false;
+      m.grass = (m.grass ?? 0) - 1;
+      return true;
+    }
     case 'visit': {
       state.visited ??= [];
       if (state.visited.includes(cmd.id)) return false;
@@ -394,6 +448,12 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'plantCrop': {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m || !isGrowCell(m.type) || m.crop || !CROP_KINDS.includes(cmd.crop)) return false;
+      // a seed and a scoop of compost from the pack (Matt, 2026-12-17)
+      if (!state.free) {
+        if ((state.items.seed ?? 0) < 1 || (state.items.compost ?? 0) < 1) return false;
+        takeFrom(state.items, 'seed', 1);
+        takeFrom(state.items, 'compost', 1);
+      }
       m.crop = { kind: cmd.crop, growth: 0 };
       return true;
     }
@@ -401,7 +461,9 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m?.crop || !cropStage(m.crop.growth).ripe) return false;
       if (giveToPack(state, m.crop.kind, 1) < 1) return false;
-      m.crop.growth = 0; // the bed replants itself
+      // the bed empties; often a seed comes back so the loop can keep going
+      if (hash2(m.id, state.tick, state.seed) < SEED_RETURN_CHANCE) giveToPack(state, 'seed', 1);
+      delete m.crop;
       return true;
     }
     case 'remove': {
@@ -476,10 +538,14 @@ function buildStarterBase(state: WorldState, cx: number, cz: number): void {
 
 export function stepWorld(state: WorldState, advanceTime = true): void {
   state.tick++;
-  stepMachines(state.machines, SIM_DT, state.growRate);
-  // Restoration grows from real play: every working machine nudges the world, terraformers most of all
-  const push = machinePush(state.machines);
-  if (push > 0) state.terraform = Math.min(1, state.terraform + SIM_DT * TERRAFORM_PER_PUSH * push);
+  // the zone's energy budget decides which machines run (all or none of the energy users)
+  applyPower(state.machines);
+  stepProduction(state.machines, state.containers, SIM_DT, state.growRate, state.seed);
+  // Vi grows only from working machines, factor by factor
+  const f = ensureFactors(state);
+  const rates = factorRates(state.machines);
+  for (const k of FACTORS) f[k] += rates[k] * SIM_DT;
+  state.terraform = terraformFromVi(viTotal(f));
   if (advanceTime) state.time = (state.time + (SIM_DT * 24) / DAY_SECONDS) % 24;
 }
 

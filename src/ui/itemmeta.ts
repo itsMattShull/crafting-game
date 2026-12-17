@@ -20,11 +20,11 @@ const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
   },
   berry: {
     label: 'Berries',
-    desc: 'Sweet, tart and hardy. Restores a little water and health.',
+    desc: 'Sweet, tart and hardy. Restores 15 health and a little water.',
     color: '#b0396b',
   },
-  potato: { label: 'Potatoes', desc: 'Dense and filling. Restores health.', color: '#c9a35e' },
-  gourd: { label: 'Gourds', desc: 'Juicy flesh. Restores water and a little health.', color: '#d98f2b' },
+  potato: { label: 'Potatoes', desc: 'Dense and filling. Restores 30 health.', color: '#c9a35e' },
+  gourd: { label: 'Gourds', desc: 'Juicy flesh. Restores 20 health and 15 water.', color: '#d98f2b' },
   oxygen_canister: {
     label: 'Oxygen Canister',
     desc: 'A sealed canister of breathable air. Use it to restore 60 air.',
@@ -35,6 +35,12 @@ const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
     desc: 'Restores 50 health and flushes some contamination.',
     color: '#d9534f',
   },
+};
+
+const ITEM_DESC: Record<string, string> = {
+  fiber: 'Tough plant fiber, cut from Grass Spreader grass with the Shovel. Feeds the Compost Bin.',
+  seed: 'Plant one in a Grow Cell with one compost to grow food.',
+  compost: 'Rich soil from the Compost Bin. A Grow Cell needs one with every seed.',
 };
 
 const prettify = (id: string) =>
@@ -57,7 +63,7 @@ export function itemMeta(id: string): ItemMeta {
     return {
       id,
       label: it.label,
-      desc: 'A raw material. Used for building and crafting.',
+      desc: ITEM_DESC[id] ?? 'A raw material. Used for building and crafting.',
       color: it.color,
       kind: 'resource',
     };

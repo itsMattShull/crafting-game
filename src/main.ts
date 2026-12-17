@@ -16,6 +16,7 @@ import {
   aimMachineRay,
   cropStage,
   findMachinePlacement,
+  levelOf,
   machineBox,
   nearMachine,
   type CropKind,
@@ -73,11 +74,31 @@ import {
   SIM_DT,
   addStarterBase,
   applyCommand,
+  containerAccepts,
   containerSlots,
   createWorld,
   packRoom,
   stepWorld,
+  worldVi,
 } from './sim/world';
+import { formatKw, powerState, usesEnergy } from './sim/energy';
+import {
+  BREATHER_RADIUS,
+  COMPOST_SECONDS,
+  EXTRACTOR_SECONDS,
+  EXTRACT_CHOICES,
+  FIBER_PER_COMPOST,
+  breatherAt,
+  cuttableGrassAt,
+  extractorOutput,
+  isCompost,
+  isExtractor,
+  groundRadius,
+  levelOfMachine,
+} from './sim/production';
+import { RadiusRing } from './render/radiusring';
+import { RECIPE_BY_KEY, lockReason } from './sim/recipes';
+import { drawScreens } from './render/screens';
 import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
 import { closeMenu, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
@@ -272,6 +293,7 @@ landmarks.onDoor = (open) => {
   const [x, y, z] = landmarks.vaultPoint(0, 1.3, 4.75);
   audio.play('hatch', { pos: [x, y, z], volume: open ? 0.8 : 0.6 });
 };
+landmarks.onAutoDoor = (open, at) => audio.play('hatch', { pos: at, volume: open ? 0.8 : 0.6 });
 await landmarks.load('vault');
 physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
 void landmarks.loadRest();
@@ -513,6 +535,9 @@ const guide = createGuide(document.getElementById('hud')!);
 guide.onDone = () => audio.play('ui-notify', { volume: 0.55 });
 const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }));
 let guideAcc = 1;
+let powerOk: boolean | null = null;
+let containerTick = 0;
+let screenTick = 0;
 const LANDMARK_NAMES: Record<string, string> = {
   lantern: 'the Lantern',
   pumphouse: 'the Pumphouse',
@@ -578,6 +603,46 @@ const containerUI = createContainerUI(document.body, {
     if (ok) audio.play('place-item', { volume: 0.45, jitter: 0.06 });
     return ok;
   },
+  refusePut: (k, id) => {
+    if (containerAccepts(world, k, id)) return null;
+    const m = machineOfKey(k);
+    if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
+    return 'The Extractor fills itself: take things out';
+  },
+  machineInfo: (k) => {
+    const m = machineOfKey(k);
+    if (!m || (!isExtractor(m) && !isCompost(m))) return null;
+    const lvl = levelOfMachine(m);
+    if (!m.working)
+      return { status: "No power: the zone's machines need more energy than its generators make" };
+    if (isCompost(m)) {
+      const fiber = world.containers[k]?.fiber ?? 0;
+      return {
+        status:
+          fiber < FIBER_PER_COMPOST
+            ? `Put in ${FIBER_PER_COMPOST} plant fiber to make 1 compost`
+            : `Composting · ${Math.max(0, Math.ceil(COMPOST_SECONDS - (m.progress ?? 0)))}s to the next compost`,
+      };
+    }
+    const period = EXTRACTOR_SECONDS[lvl - 1];
+    const full = (m.progress ?? 0) >= period;
+    const next = extractorOutput(m, world.seed);
+    const what =
+      lvl >= 3 ? itemMeta(next).label : lvl === 2 ? 'mostly Scrap Metal' : 'random basic resources';
+    return {
+      status: full
+        ? `Full: take something out to keep digging`
+        : `Digging ${what} · next in ${Math.max(0, Math.ceil(period - (m.progress ?? 0)))}s`,
+      choices:
+        lvl >= 3
+          ? EXTRACT_CHOICES.map((id) => ({ id, label: itemMeta(id).label, on: next === id }))
+          : undefined,
+    };
+  },
+  choose: (k, id) => {
+    const m = machineOfKey(k);
+    if (m) applyCommand(world, { type: 'setExtractorChoice', id: m.id, item: id });
+  },
   onOpen: () => {
     keys.clear();
     mouseHeld = false;
@@ -585,6 +650,13 @@ const containerUI = createContainerUI(document.body, {
   },
   onClose: relock,
 });
+function machineOfKey(k: string): Machine | null {
+  if (!k.startsWith('machine:')) return null;
+  return world.machines.find((x) => x.id === Number(k.slice(8))) ?? null;
+}
+/** Machines whose slots open on E or left click. */
+const opensSlots = (m: Machine) =>
+  MACHINE_DATA[m.type].family === 'storage' || isExtractor(m) || isCompost(m);
 const crafterUI = createCrafterUI(document.body, {
   pack: packItems,
   packSlots: () => inventorySlots(world.player),
@@ -785,13 +857,21 @@ addEventListener('keydown', (e) => {
     if (cache) openCache(cache);
     else if (m && MACHINE_DATA[m.type].family === 'workbench') {
       crafterUI.open(m.id, MACHINE_DATA[m.type].label);
-    } else if (m && MACHINE_DATA[m.type].family === 'storage') {
-      containerUI.open(`machine:${m.id}`, MACHINE_DATA[m.type].label);
+    } else if (m && opensSlots(m)) {
+      openMachineSlots(m);
     } else if (m?.type === 'grow_cell') {
-      audio.play(m.crop ? 'pickup-small' : 'seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
-      if (!m.crop) applyCommand(world, { type: 'plantCrop', id: m.id, crop: cropPick });
-      else if (!applyCommand(world, { type: 'harvest', id: m.id }) && cropStage(m.crop.growth).ripe)
-        toast('Your backpack is full');
+      if (!m.crop) {
+        if (applyCommand(world, { type: 'plantCrop', id: m.id, crop: cropPick }))
+          audio.play('seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
+        else toast('Planting needs 1 seed and 1 compost in your backpack');
+      } else if (cropStage(m.crop.growth).ripe) {
+        const seeds = world.items.seed ?? 0;
+        if (!applyCommand(world, { type: 'harvest', id: m.id })) toast('Your backpack is full');
+        else {
+          audio.play('pickup-small', { pos: [m.x, m.y + 0.5, m.z] });
+          if ((world.items.seed ?? 0) > seeds) toast('Harvested, and you saved a seed', 'good');
+        }
+      }
     } else {
       const g = groundAim();
       if (g && g.kind === 'drop') tryGather(g);
@@ -801,8 +881,25 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyC') {
     cropPick = CROP_KINDS[(CROP_KINDS.indexOf(cropPick) + 1) % CROP_KINDS.length];
   } else if (m) {
-    if (e.code === 'KeyU') applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 });
-    else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
+    if (e.code === 'KeyU') {
+      const next = RECIPE_BY_KEY.get(`machine:${levelOf(m.type, 1)}`);
+      const why =
+        next && next.type !== m.type
+          ? lockReason(
+              next,
+              worldVi(world),
+              new Set(world.machines.map((x) => MACHINE_DATA[x.type].family)),
+              params.get('unlock') === 'all' || !!world.free,
+            )
+          : null;
+      if (why) toast(`Level ${next!.level}: ${why}`);
+      else if (
+        next &&
+        next.type !== m.type &&
+        !applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 })
+      )
+        toast('Not enough resources for the next level');
+    } else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
     syncStructures();
   }
 });
@@ -884,6 +981,46 @@ let reclaimOn: GroundTarget | null = null;
 let beamSoundT = 0;
 const handPos = new THREE.Vector3();
 const groundAim = () => groundItems.aim(camera.position, fwd, RECLAIM_REACH);
+const radiusRing = new RadiusRing((x, z) =>
+  terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
+);
+scene.add(radiusRing.mesh);
+function openMachineSlots(m: Machine) {
+  containerUI.open(
+    `machine:${m.id}`,
+    `${MACHINE_DATA[m.type].label}${MACHINE_DATA[m.type].level ? ` · level ${MACHINE_DATA[m.type].level}` : ''}`,
+  );
+}
+/** Shovel on the grass around a Grass Spreader: cut one plant fiber. True if the click was used. */
+let cutting = 0;
+function tryCutGrass(): boolean {
+  const hit = currentAim().hit;
+  if (!hit || cutting) return false;
+  const [hx, hy, hz] = hit.point;
+  if (Math.hypot(hx - camera.position.x, hy - camera.position.y, hz - camera.position.z) > 4.5) return false;
+  const m = cuttableGrassAt(world.machines, hx, hz);
+  if (!m) {
+    const anyGrass = world.machines.some(
+      (x) => MACHINE_DATA[x.type].family === 'grass' && Math.hypot(x.x - hx, x.z - hz) < 24,
+    );
+    if (anyGrass) toast('This grass has been cut. It grows back in a little while');
+    return anyGrass;
+  }
+  if (packRoom(world, 'fiber') < 1) {
+    toast('Your backpack is full');
+    return true;
+  }
+  viewmodel.dig(0.7, performance.now() / 1000);
+  audio.play('dig-stroke', { pos: [hx, hy + 0.1, hz] });
+  cutting = window.setTimeout(() => {
+    cutting = 0;
+    if (applyCommand(world, { type: 'cutGrass', id: m.id })) {
+      audio.play('pickup-small', { pos: [hx, hy + 0.2, hz] });
+      toast('+1 Plant Fiber', 'good');
+    }
+  }, 600);
+  return true;
+}
 function tryGather(t: GroundTarget): boolean {
   const ok =
     t.kind === 'node'
@@ -940,16 +1077,18 @@ addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== canvas) return;
   if (!buildMode) {
     if (e.button === 0) {
-      // left click a Workbench: its crafting screen
+      // left click a Workbench: its crafting screen; an Extractor, Compost Bin or locker: its slots
       const m = currentAim().machine;
-      if (
-        m &&
-        MACHINE_DATA[m.type].family === 'workbench' &&
-        Math.hypot(m.x - camera.position.x, m.z - camera.position.z) < 5
-      ) {
+      const close = m && Math.hypot(m.x - camera.position.x, m.z - camera.position.z) < 5;
+      if (m && close && MACHINE_DATA[m.type].family === 'workbench') {
         crafterUI.open(m.id, MACHINE_DATA[m.type].label);
         return;
       }
+      if (m && close && opensSlots(m)) {
+        openMachineSlots(m);
+        return;
+      }
+      if (viewmodel.held === 'shovel' && !m && tryCutGrass()) return;
       mouseHeld = true;
       if (viewmodel.held !== 'reclaimer') {
         const g = groundAim();
@@ -1051,8 +1190,14 @@ function machineText(m: Machine | null): string {
     }
   }
   if (d.family === 'workbench') parts.push('Left click to craft');
-  if (d.family === 'storage') parts.push('E open');
-  if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage')
+  if (opensSlots(m)) parts.push('Click or E open');
+  if (usesEnergy(m.type) && !m.working) parts.push('No power');
+  if (d.family === 'grass') {
+    const n = Math.floor(m.grass ?? 0);
+    parts.push(n > 0 ? `${n} grass to cut with the Shovel` : 'grass growing');
+  }
+  if (d.family === 'breather') parts.push(m.working ? `air within ${BREATHER_RADIUS} m` : 'no air');
+  if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage' || d.family === 'extractor')
     parts.push('U upgrade · J downgrade');
   if (buildMode) parts.push('F take apart');
   return parts.join(' · ');
@@ -1312,6 +1457,7 @@ function frame(now: number) {
     stepVitals(world.player, step, {
       indoors:
         !!structureAt(world.structures, px, player.pos.y, pz) || inVaultAir(...landmarks.vaultLocal(px, pz)),
+      oxygen: !!breatherAt(world.machines, px, pz),
       terraform: world.terraform,
     });
     if (world.player.dead) {
@@ -1333,7 +1479,22 @@ function frame(now: number) {
     for (const id of reachedLandmarks(world, player.pos.x, player.pos.z))
       if (applyCommand(world, { type: 'visit', id }))
         toast(`You reached ${LANDMARK_NAMES[id] ?? id}`, 'good');
-    guide.update(world, viPerSecond(world.machines, world.terraform), player.pos.x, player.pos.z, yaw);
+    guide.update(world, viPerSecond(world.machines, worldVi(world)), player.pos.x, player.pos.z, yaw);
+    // the zone just ran out of energy (or got it back)
+    const p = powerState(world.machines);
+    if (powerOk !== null && p.ok !== powerOk)
+      toast(
+        p.ok
+          ? 'Power restored: your machines are running again'
+          : `Not enough energy (${formatKw(p.use)} needed, ${formatKw(p.budget)} made): all machines stopped. Build more generators.`,
+        p.ok ? 'good' : 'warn',
+      );
+    powerOk = p.ok;
+    // wall screens redraw twice a second
+    if (++screenTick % 5 === 0 && world.machines.some((m) => MACHINE_DATA[m.type].procedural))
+      drawScreens(world);
+    if (containerUI.isOpen && containerUI.key?.startsWith('machine:') && ++containerTick % 5 === 0)
+      containerUI.refresh();
   }
   if (!isPaused()) updateDoors();
   syncStructures();
@@ -1468,6 +1629,16 @@ function frame(now: number) {
     machines.showGhost(null);
   }
   {
+    // a Breather's air or a Grass Spreader's cover, drawn on the ground while placing or looking at one
+    const src = machinePlacement ?? aim?.machine ?? null;
+    const r = src ? groundRadius(src.type) : 0;
+    if (src && r > 0) {
+      const breather = MACHINE_DATA[src.type].family === 'breather';
+      const bad = machinePlacement && !machinePlacement.valid;
+      radiusRing.show(src.x, src.z, r, bad ? 0xff7a6a : breather ? 0x8fe8ff : 0xa6f08a, now / 1000);
+    } else radiusRing.hide();
+  }
+  {
     const f = world.inventory;
     const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}`;
     const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
@@ -1535,6 +1706,7 @@ requestAnimationFrame(frame);
   gameAudio,
   world,
   landmarks,
+  machines,
   caches,
   physics,
   applyCommand,

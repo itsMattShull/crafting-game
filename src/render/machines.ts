@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MACHINE_DATA, machineBox, type Machine, type MachineType } from '../sim/machines';
+import { buildScreenModel, type ScreenKind } from './screens';
 
 /**
  * Machine models (public/models/machines, built by tools/build-machines.mjs). Each GLB has one material per
@@ -107,8 +108,18 @@ function mergeNode(node: THREE.Object3D) {
 
 const templates = new Map<string, Promise<MachineTemplate>>();
 
+function proceduralTemplate(kind: ScreenKind): MachineTemplate {
+  const root = buildScreenModel(kind);
+  const sphere = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
+  return { root, clip: null, tris: 220, center: sphere.center, radius: sphere.radius };
+}
+
 export function loadMachineTemplate(glb: string): Promise<MachineTemplate> {
   let p = templates.get(glb);
+  if (!p && glb.startsWith('proc_')) {
+    p = Promise.resolve(proceduralTemplate(glb.slice(5) as ScreenKind));
+    templates.set(glb, p);
+  }
   if (!p) {
     p = loader.loadAsync(`${import.meta.env.BASE_URL}models/machines/${glb}.glb`).then((gltf) => {
       const root = new THREE.Group();
@@ -241,6 +252,8 @@ export class MachineRenderer {
   private instantiate(m: Machine, t: MachineTemplate): MachineInstance {
     const group = new THREE.Group();
     const model = t.root.clone(true);
+    const scale = MACHINE_DATA[m.type].scale ?? 1;
+    model.scale.setScalar(scale);
     group.add(model);
     group.position.set(m.x, m.y, m.z);
     group.rotation.y = (m.rot * Math.PI) / 2;
@@ -263,7 +276,7 @@ export class MachineRenderer {
       parent.add(obj);
       return [{ obj, dir: new THREE.Vector3().fromArray(e.dir).normalize() }];
     });
-    const center = t.center.clone().applyMatrix4(group.matrixWorld);
+    const center = t.center.clone().multiplyScalar(scale).applyMatrix4(group.matrixWorld);
     return {
       id: m.id,
       type: m.type,
@@ -272,7 +285,7 @@ export class MachineRenderer {
       action,
       emitters,
       center,
-      radius: t.radius,
+      radius: t.radius * scale,
       working: m.working,
       visible: true,
     };
@@ -330,6 +343,7 @@ export class MachineRenderer {
           this.ghostLoading = false;
           if (this.ghostType !== p.type) return;
           const g = t.root.clone(true);
+          g.scale.setScalar(MACHINE_DATA[p.type].scale ?? 1);
           g.traverse((o) => {
             if ((o as THREE.Mesh).isMesh) {
               (o as THREE.Mesh).material = this.ok;

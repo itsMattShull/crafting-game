@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { buildDoor, buildPiece } from './buildings';
 import { loadMachineTemplate } from './machines';
-import { MACHINE_DATA } from '../sim/machine-data.gen';
+import { MACHINE_DATA } from '../sim/machine-defs';
 import type { StructureType } from '../sim/build';
 import { hasItemModel, itemObject } from './itemmodels';
 

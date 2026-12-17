@@ -33,11 +33,14 @@ const LOOT: Record<CacheKind, [string, number, number][]> = {
     ['scrap', 2, 4],
     ['silica', 1, 2],
     ['alloy', 0, 1],
+    ['potato', 0, 1],
   ],
   salvage_crate_b: [
     ['scrap', 2, 4],
     ['fiber', 1, 2],
     ['clay', 0, 2],
+    ['berry', 0, 2],
+    ['seed', 0, 1],
   ],
   salvage_crate_c: [
     ['scrap', 2, 3],
@@ -53,6 +56,7 @@ const LOOT: Record<CacheKind, [string, number, number][]> = {
   seed_box: [
     ['seed', 2, 3],
     ['fiber', 1, 3],
+    ['compost', 0, 2],
   ],
   dust_mound: [
     ['silica', 2, 4],
@@ -86,14 +90,25 @@ export const DIG_SECONDS = 3;
 export const CACHE_SLOTS = 12;
 
 /**
- * The supply locker by the Vault airlock: exactly what the first Reclaimer needs, plus a little water and air.
+ * The supply locker by the Vault airlock: exactly what the first Reclaimer needs, plus a little water, air, food
+ * and the first two seeds with compost for a Grow Cell.
  * Always cache id 1.
  */
 export const STARTER_CACHE = {
   kind: 'field_locker' as CacheKind,
   x: 4.2,
   z: 15.5,
-  loot: { scrap: 2, circuit: 1, cell: 1, water_flask: 1, oxygen_canister: 1 } as Items,
+  // plus the first seeds and a little food (Matt, 2026-12-17: seeds should be findable from the start)
+  loot: {
+    scrap: 2,
+    circuit: 1,
+    cell: 1,
+    water_flask: 1,
+    oxygen_canister: 1,
+    seed: 2,
+    compost: 1,
+    berry: 2,
+  } as Items,
 };
 
 const cache = new Map<number, CacheSite[]>();

@@ -92,11 +92,11 @@ describe('Vitality Index and the to-do list', () => {
     expect(formatVi(6000)).toBe('6.00 kVi');
     expect(formatVi(123456)).toBe('123.46 kVi');
     expect(formatVi(2.5e6)).toBe('2.50 MVi');
-    expect(viTotal(1)).toBe(6000);
+    expect(viTotal({ air: 1, water: 2, soil: 3, life: 4 })).toBe(10);
   });
   it('reports a rate from working machines', () => {
     const w = createWorld();
-    expect(viPerSecond(w.machines, w.terraform)).toBe(0);
+    expect(viPerSecond(w.machines)).toBe(0);
   });
   it('drops steps as they are done, ending with the two landmarks', () => {
     const w = createWorld();

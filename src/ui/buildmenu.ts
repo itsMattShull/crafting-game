@@ -1,8 +1,11 @@
 import './buildmenu.css';
 import { itemIcon, recipeIcon } from '../render/icons';
 import { ITEMS, ITEM_ORDER } from '../sim/items';
-import { GROUPS, RECIPES, canAfford, isUnlocked, type Recipe } from '../sim/recipes';
-import type { WorldState } from '../sim/world';
+import { GROUPS, RECIPES, canAfford, lockReason, type Recipe } from '../sim/recipes';
+import { worldVi, type WorldState } from '../sim/world';
+import { energyCost, energyMade, formatKw } from '../sim/energy';
+import { FACTORS, FACTOR_LABEL, machineRates } from '../sim/vitality';
+import { MACHINE_DATA } from '../sim/machine-defs';
 import { closeMenu, openMenu } from './state';
 
 export interface BuildMenuOptions {
@@ -43,11 +46,13 @@ export function createBuildMenu(opts: BuildMenuOptions) {
   let selectedKey = '';
   let isOpen = false;
   const slots = new Map<string, HTMLElement>();
-  const unlocked = (r: Recipe) => isUnlocked(r, world.terraform, opts.unlockAll || !!world.free);
+  const built = () => new Set(world.machines.map((m) => MACHINE_DATA[m.type]?.family));
+  const why = (r: Recipe) => lockReason(r, worldVi(world), built(), opts.unlockAll || !!world.free);
+  const unlocked = (r: Recipe) => why(r) === null;
   const affordable = (r: Recipe) => !!world.free || canAfford(world.items, r.cost);
 
   for (const g of GROUPS) {
-    const list = RECIPES.filter((r) => r.group === g);
+    const list = RECIPES.filter((r) => r.group === g && !r.hidden);
     if (!list.length) continue;
     const h = document.createElement('h2');
     h.textContent = g === 'Base Building' ? 'Base Building' : g;
@@ -76,15 +81,24 @@ export function createBuildMenu(opts: BuildMenuOptions) {
         return `<div class="bm-cost${have < n && !world.free ? ' lack' : ''}">${hex(id)}<span class="nm">${ITEMS[id as keyof typeof ITEMS]?.label ?? id}</span><span class="ct">${n}<small> / ${have}</small></span></div>`;
       })
       .join('');
+    // energy: generators add to the zone's budget, machines draw from it; restorers add Vi per second
+    let stats = '';
+    if (r.kind === 'machine') {
+      const made = energyMade(r.type);
+      const cost = energyCost(r.type);
+      if (made) stats += `<div class="bm-stat gen"><span>Energy</span><b>+${formatKw(made)}</b></div>`;
+      else
+        stats += `<div class="bm-stat${cost ? ' use' : ''}"><span>Energy</span><b>${cost ? `−${formatKw(cost)}` : 'none'}</b></div>`;
+      const rates = machineRates(r.type);
+      for (const k of FACTORS)
+        if (rates[k])
+          stats += `<div class="bm-stat vi"><span>${FACTOR_LABEL[k]}</span><b>+${rates[k]} Vi/s</b></div>`;
+    }
     panel.innerHTML = `<h3>${r.label}</h3>
       ${r.levels > 1 ? `<div class="lvl">LEVEL ${r.level} OF ${r.levels}</div>` : ''}
-      <div class="desc">${r.description}</div>${rows}
+      <div class="desc">${r.description}</div>${stats ? `<div class="bm-stats">${stats}</div>` : ''}${rows}
       <div class="status ${lock ? 'lock' : ok ? 'ok' : 'no'}">${
-        lock
-          ? `Locked · unlocks at ${Math.round(r.unlock * 100)}% restoration`
-          : ok
-            ? 'Click to build'
-            : 'Not enough resources'
+        lock ? `Locked · ${why(r)}` : ok ? 'Click to build' : 'Not enough resources'
       }</div>`;
     panel.style.display = 'block';
   }
@@ -100,7 +114,8 @@ export function createBuildMenu(opts: BuildMenuOptions) {
   }
 
   function choose(r: Recipe) {
-    if (!unlocked(r)) return say(`${r.label} unlocks at ${Math.round(r.unlock * 100)}% restoration`);
+    const reason = why(r);
+    if (reason) return say(`${r.label}: ${reason}`);
     if (!affordable(r)) return say('Not enough resources');
     selectedKey = r.key;
     opts.onSelect(r);
@@ -109,7 +124,8 @@ export function createBuildMenu(opts: BuildMenuOptions) {
 
   function refresh() {
     for (const r of RECIPES) {
-      const el = slots.get(r.key)!;
+      const el = slots.get(r.key);
+      if (!el) continue;
       const lock = !unlocked(r);
       el.classList.toggle('locked', lock);
       el.classList.toggle('short', !lock && !affordable(r));
@@ -125,7 +141,7 @@ export function createBuildMenu(opts: BuildMenuOptions) {
   }
 
   // icons are drawn a few at a time so opening the menu never stalls a frame
-  const iconQueue: Recipe[] = RECIPES.slice();
+  const iconQueue: Recipe[] = RECIPES.filter((r) => !r.hidden);
   let iconTimer = 0;
   let iconBusy = 0;
   function pumpIcons() {

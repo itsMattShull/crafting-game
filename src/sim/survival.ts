@@ -4,7 +4,7 @@ import { BASE_INVENTORY_SLOTS, GEAR, GEAR_SLOTS } from '../data/gear';
 export interface Vitals {
   /** 0..100. Runs down outside, refills in sealed habitats. */
   air: number;
-  /** 0..100. Falls when air, water or hazard is at the limit; regenerates otherwise. */
+  /** 0..100. Hunger: drains slowly all the time (slower than water), faster at a limit. Food restores it. */
   health: number;
   /** 0..100. Runs down slowly everywhere; restored by drinking and eating. */
   water: number;
@@ -23,6 +23,8 @@ export interface PlayerState {
 export interface SurvivalContext {
   /** Inside a sealed structure. */
   indoors: boolean;
+  /** Outside but inside a working Breather's radius: air refills, everything else is as outside. */
+  oxygen?: boolean;
   /** World restoration 0..1: a healed world is less hazardous. */
   terraform: number;
 }
@@ -32,7 +34,8 @@ export const AIR_REFILL = 12;
 export const WATER_DRAIN = 100 / 900; // 15 minutes empty-to-dry
 export const HAZARD_BUILD = 100 / 240; // at full ruin, no filter: 4 minutes to the limit
 export const HAZARD_CLEAR = 4;
-export const HEALTH_REGEN = 1.5;
+/** Health drains on its own, slower than water (Matt, 2026-12-17): 45 minutes from full; eating restores it. */
+export const HEALTH_DRAIN = 100 / 2700;
 
 export function createPlayerState(): PlayerState {
   return {
@@ -66,7 +69,8 @@ export function stepVitals(p: PlayerState, dt: number, ctx: SurvivalContext): vo
     v.hazard -= HAZARD_CLEAR * dt;
     v.water -= WATER_DRAIN * 0.5 * mult(p, 'waterMult') * dt;
   } else {
-    v.air -= AIR_DRAIN * mult(p, 'airMult') * dt;
+    if (ctx.oxygen) v.air += AIR_REFILL * 0.5 * dt;
+    else v.air -= AIR_DRAIN * mult(p, 'airMult') * dt;
     v.hazard += HAZARD_BUILD * (0.25 + 0.75 * (1 - ctx.terraform)) * mult(p, 'hazardMult') * dt;
     v.water -= WATER_DRAIN * mult(p, 'waterMult') * dt;
   }
@@ -74,12 +78,11 @@ export function stepVitals(p: PlayerState, dt: number, ctx: SurvivalContext): vo
   v.hazard = clamp(v.hazard);
   v.water = clamp(v.water);
 
-  let hurt = 0;
+  let hurt = HEALTH_DRAIN * (ctx.indoors ? 0.5 : 1);
   if (v.air <= 0) hurt += 4;
   if (v.water <= 0) hurt += 1;
   if (v.hazard >= 100) hurt += 2;
-  if (hurt > 0) v.health -= hurt * dt;
-  else if (v.air > 20 && v.water > 10 && v.hazard < 60) v.health += HEALTH_REGEN * dt;
+  v.health -= hurt * dt;
   v.health = clamp(v.health);
   if (v.health <= 0) p.dead = true;
 }
@@ -93,9 +96,9 @@ export function respawnPlayer(p: PlayerState): void {
 /** Consumables: what they restore. Ids match world.items keys. */
 export const CONSUMABLES: Record<string, Partial<Vitals>> = {
   water_flask: { water: 40 },
-  berry: { water: 8, health: 4 },
-  potato: { water: 4, health: 12 },
-  gourd: { water: 18, health: 6 },
+  berry: { water: 5, health: 15 },
+  potato: { water: 2, health: 30 },
+  gourd: { water: 15, health: 20 },
   oxygen_canister: { air: 60 },
   medkit: { health: 50, hazard: -30 },
 };
