@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MACHINE_DATA } from '../src/sim/machine-data.gen';
+import { MACHINE_DATA } from '../src/sim/machine-defs';
 import { PIECE_ORDER } from '../src/sim/build';
 import { GROUPS, RECIPES, isUnlocked, machineCost, pieceCost } from '../src/sim/recipes';
 import { ITEMS } from '../src/sim/items';
@@ -28,6 +28,15 @@ describe('recipes', () => {
     expect(r('grass_4').unlock).toBeGreaterThan(r('grass_1').unlock);
     expect(isUnlocked(r('weather_engine'), 0)).toBe(false);
     expect(isUnlocked(r('weather_engine'), 0, true)).toBe(true);
+  });
+  it('only the first two generator levels can be built in the Dust Basin', () => {
+    const r = (t: string) => RECIPES.find((x) => x.type === t)!;
+    expect(r('solar_panel').unlock).toBe(0);
+    expect(Number.isFinite(r('solar_cell_array').unlock)).toBe(true);
+    for (const t of ['wind_turbine', 'biomass_burner', 'hydro_wheel', 'geothermal_plant', 'fuel_cell_stack'])
+      expect(r(t).unlock).toBe(Infinity);
+    expect(r('battery').hidden).toBe(true);
+    expect(r('compost_bin').requires).toBe('grass');
   });
   it('costs are small enough to carry with one item per slot', () => {
     for (const k of ['workbench', 'solar_panel', 'grass_1', 'grow_cell', 'storage_1']) {

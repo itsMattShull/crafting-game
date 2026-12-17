@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { groundCoverKit } from './vegetation';
 import type { TerraformUniform } from './terrain';
+import { GRASS_RADIUS } from '../sim/production';
 
 /**
  * Machine-grown ground cover. Grass and flowers are never scattered by the world: an outdoor Grass Spreader or
@@ -20,7 +21,7 @@ export interface Spreader {
 
 /** Radius in metres per level (index 0 = level 1). Placeholder numbers for the design to tune. */
 export const SPREADER_RADIUS: Record<CoverKind, readonly number[]> = {
-  grass: [6, 10, 16, 24],
+  grass: GRASS_RADIUS,
   flower: [5, 8, 12, 18],
 };
 

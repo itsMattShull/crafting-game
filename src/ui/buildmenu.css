@@ -261,3 +261,28 @@ body.build-open #buildmenu {
   vertical-align: -5px;
   object-fit: contain;
 }
+.bm-stats {
+  margin: 8px 0 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.bm-stat {
+  display: flex;
+  justify-content: space-between;
+  font: 600 13px system-ui;
+  color: #c9d2cf;
+  margin: 2px 0;
+}
+.bm-stat b {
+  font-family: ui-monospace, monospace;
+}
+.bm-stat.gen b {
+  color: #f3d98b;
+}
+.bm-stat.use b {
+  color: #ffb48a;
+}
+.bm-stat.vi b {
+  color: #9fe3b0;
+}

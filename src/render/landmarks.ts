@@ -39,7 +39,23 @@ export interface LandmarkInstance {
 
 /** Placeholder dressing replaced by the shared rock kit. */
 const DROP_MATERIALS = /^lm_concrete_dark_sur$/;
-const NOT_SOLID = /glass|lights|screen|^airlock_door|lens|rime_plug_rock|bo_char|warden_key|beacons/i;
+const NOT_SOLID =
+  /glass|lights|screen|^airlock_door|^lantern_door|^ph_door|lens|rime_plug_rock|bo_char|warden_key|beacons/i;
+
+/**
+ * Doors of the far landmarks open on their own when the player walks up (Matt, 2026-12-17): the Lantern's blast
+ * door sinks into the floor; the Pumphouse's double doors swing inward on their hinges.
+ */
+interface AutoDoor {
+  landmark: LandmarkId;
+  /** world (x, z) the distance is measured from */
+  at: [number, number, number];
+  open: number;
+  target: number;
+  seconds: number;
+  apply(open: number): void;
+}
+const AUTO_DOOR_RADIUS = 4.5;
 
 function patchFog(mat: THREE.Material, scale: number) {
   const m = mat as THREE.MeshStandardMaterial;
@@ -100,6 +116,9 @@ export class Landmarks {
   private airlockDoor: THREE.Object3D | null = null;
   private airlockBase = new THREE.Vector3();
   private glow: THREE.Sprite | null = null;
+  private autoDoors: AutoDoor[] = [];
+  /** Called when a Lantern or Pumphouse door starts opening (true) or closing (false). */
+  onAutoDoor: ((open: boolean, at: [number, number, number]) => void) | null = null;
   private lens: THREE.Object3D | null = null;
   private lensMat: THREE.MeshStandardMaterial | null = null;
 
@@ -160,8 +179,65 @@ export class Landmarks {
       if (this.airlockDoor) this.airlockBase.copy(this.airlockDoor.position);
     }
     if (id === 'lantern') this.setupLantern(inst);
+    this.setupDoors(id, inst);
     inst.loaded = true;
     return inst;
+  }
+
+  private setupDoors(id: LandmarkId, inst: LandmarkInstance) {
+    const wp = new THREE.Vector3();
+    if (id === 'lantern') {
+      const door = inst.group.getObjectByName('lantern_door');
+      if (!door) return;
+      const base = door.position.clone();
+      door.getWorldPosition(wp);
+      this.autoDoors.push({
+        landmark: id,
+        at: [wp.x, wp.y + 1.5, wp.z],
+        open: 0,
+        target: 0,
+        seconds: 0.9,
+        // the slab is 4.3 m tall: sink it fully into the stair landing
+        apply: (o) => (door.position.y = base.y - 4.4 * o),
+      });
+    }
+    if (id === 'pumphouse') {
+      const leaves: { pivot: THREE.Object3D; q: THREE.Quaternion; sign: number }[] = [];
+      for (const [name, sign] of [
+        ['ph_door_l', 1],
+        ['ph_door_r', -1],
+      ] as const) {
+        const door = inst.group.getObjectByName(name);
+        if (!door?.parent) continue;
+        // the leaves' geometry sits 6.55 m along the node's z: hinge there, at the leaf's outer edge (x = 0)
+        const pivot = new THREE.Object3D();
+        pivot.position.copy(
+          new THREE.Vector3(0, 0, 6.55).applyQuaternion(door.quaternion).add(door.position),
+        );
+        pivot.quaternion.copy(door.quaternion);
+        door.parent.add(pivot);
+        pivot.updateMatrixWorld(true);
+        pivot.attach(door);
+        leaves.push({ pivot, q: pivot.quaternion.clone(), sign });
+      }
+      if (!leaves.length) return;
+      const mid = new THREE.Vector3();
+      for (const l of leaves) mid.add(l.pivot.getWorldPosition(wp));
+      mid.divideScalar(leaves.length);
+      const turn = new THREE.Quaternion();
+      const up = new THREE.Vector3(0, 1, 0);
+      this.autoDoors.push({
+        landmark: id,
+        at: [mid.x, mid.y + 1.4, mid.z],
+        open: 0,
+        target: 0,
+        seconds: 0.8,
+        apply: (o) => {
+          for (const l of leaves)
+            l.pivot.quaternion.copy(l.q).multiply(turn.setFromAxisAngle(up, l.sign * o * Math.PI * 0.5));
+        },
+      });
+    }
   }
 
   private setupLantern(inst: LandmarkInstance) {
@@ -196,7 +272,7 @@ export class Landmarks {
     const wp = new THREE.Vector3();
     lens.getWorldPosition(wp);
     sprite.position.copy(wp);
-    sprite.scale.setScalar(90);
+    sprite.scale.setScalar(26);
     this.group.add(sprite);
     this.glow = sprite;
   }
@@ -233,10 +309,23 @@ export class Landmarks {
       this.airlockOpen += Math.max(-speed, Math.min(speed, this.airlockTarget - this.airlockOpen));
       this.airlockDoor.position.x = this.airlockBase.x + 2.6 * this.airlockOpen;
     }
+    for (const d of this.autoDoors) {
+      const near = Math.hypot(d.at[0] - px, d.at[2] - pz) < AUTO_DOOR_RADIUS;
+      if (near !== (d.target === 1)) this.onAutoDoor?.(near, d.at);
+      d.target = near ? 1 : 0;
+      const speed = dt / d.seconds;
+      const next = d.open + Math.max(-speed, Math.min(speed, d.target - d.open));
+      if (next !== d.open) {
+        d.open = next;
+        // ease so the door starts and stops softly
+        d.apply(next * next * (3 - 2 * next));
+      }
+    }
     if (this.glow) {
       const pulse = 0.75 + 0.25 * Math.sin(time * 1.1);
-      (this.glow.material as THREE.SpriteMaterial).opacity = (0.55 + night * 0.45) * pulse;
-      if (this.lensMat) this.lensMat.emissiveIntensity = 2.5 + night * 3 + pulse;
+      // kept soft (Matt, 2026-12-17: the old 90 m glow and hot lens bloomed into odd rays at night)
+      (this.glow.material as THREE.SpriteMaterial).opacity = (0.25 + night * 0.3) * pulse;
+      if (this.lensMat) this.lensMat.emissiveIntensity = 1.4 + night * 1.2 + pulse * 0.4;
     }
     void this.lens;
   }

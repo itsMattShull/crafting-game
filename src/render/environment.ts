@@ -137,7 +137,8 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
         col += vec3(0.85, 0.9, 1.0) * star * uNight * uStars * smoothstep(0.02, 0.25, d.y) * 1.3;
         // moon + halo
         float m = max(dot(d, uMoonDir), 0.0);
-        col += vec3(0.75, 0.85, 1.0) * (smoothstep(0.99935, 0.9997, m) * 3.0 + pow(m, 90.0) * 0.12) * uNight;
+        // a small, soft moon: bright enough to read as the moon, not so bright that bloom turns it into a sun
+        col += vec3(0.75, 0.85, 1.0) * (smoothstep(0.99955, 0.9998, m) * 1.15 + pow(m, 400.0) * 0.05) * uNight;
         col = mix(col, uHorizon, smoothstep(0.0, -0.15, d.y));
         gl_FragColor = vec4(col, 1.0);
       }`,
@@ -241,10 +242,11 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
         .lerp(orange, twi * 0.7);
       // one directional light: the sun by day, the moon by night
       // after sunset a low warm "afterglow" keeps raking the ground (light dir clamped just above the horizon)
-      const useSun = sy > -0.22;
+      // (Matt, 2026-12-17: the afterglow lit the ground like day well into the night; it now fades within the hour)
+      const useSun = sy > -0.12;
       const sunBase = lerp(RUINED.sunIntensity, GREEN.sunIntensity, e);
-      const sunI = sunBase * Math.max(smooth(-0.04, 0.09, sy), 0.5 * smooth(-0.22, -0.03, sy));
-      const moonI = 0.55 * smooth(-0.22, -0.36, sy);
+      const sunI = sunBase * Math.max(smooth(-0.04, 0.09, sy), 0.18 * smooth(-0.12, -0.03, sy));
+      const moonI = 0.32 * smooth(-0.12, -0.3, sy);
       sun.color.copy(useSun ? env.sunColor : MOON);
       sun.intensity = useSun ? sunI : moonI;
       if (useSun) {
@@ -296,8 +298,8 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       }
       scene.environmentIntensity = (lerp(0.55, 0.95, dayF) + twi * 0.35) * lerp(0.75, 1, e);
       env.grade.sat = lerp(RUINED.sat, GREEN.sat, e) * lerp(0.85, 1, dayF);
-      env.grade.bloom = lerp(RUINED.bloom, GREEN.bloom, e) + nightF * 0.22;
-      env.grade.exposure = lerp(RUINED.exposure, GREEN.exposure, e) * lerp(1.35, 1, dayF) * (1 + twi * 0.3);
+      env.grade.bloom = lerp(RUINED.bloom, GREEN.bloom, e) + nightF * 0.04;
+      env.grade.exposure = lerp(RUINED.exposure, GREEN.exposure, e) * lerp(1.12, 1, dayF) * (1 + twi * 0.3);
     },
   };
   return env;
