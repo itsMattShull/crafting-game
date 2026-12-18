@@ -267,6 +267,61 @@ class AudioEngine {
     this.stats.ids.set(id, (this.stats.ids.get(id) ?? 0) + 1);
   }
 
+  // ---- held loops (a tool's hum while the trigger is down) -------------------------------------
+  private held = new Map<string, Loop>();
+  /**
+   * Start or keep a looping sound while `on` is true and fade it out when it turns false. Call every frame;
+   * volume and rate glide to the new values, so pitch can follow progress.
+   */
+  sustain(id: string, on: boolean, o: { volume?: number; rate?: number } = {}) {
+    const ctx = this.ctx;
+    const cur = this.held.get(id);
+    if (!ctx || ctx.state !== 'running' || this.paused) on = false;
+    if (!on) {
+      if (!cur || !ctx) return;
+      this.held.delete(id);
+      const t = ctx.currentTime;
+      cur.gain.gain.cancelScheduledValues(t);
+      cur.gain.gain.setTargetAtTime(0, t, 0.05);
+      try {
+        cur.src.stop(t + 0.4);
+      } catch {
+        /* ended */
+      }
+      cur.src.onended = () => {
+        cur.src.disconnect();
+        cur.gain.disconnect();
+      };
+      return;
+    }
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const vol = o.volume ?? 1;
+    const rate = o.rate ?? 1;
+    if (cur) {
+      cur.gain.gain.setTargetAtTime(vol, t, 0.08);
+      cur.src.playbackRate.setTargetAtTime(rate, t, 0.12);
+      return;
+    }
+    const buf = this.buffers.get(id);
+    if (!buf) {
+      void this.load(id).catch(() => {});
+      return;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.playbackRate.value = rate;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    gain.gain.setTargetAtTime(vol, t, 0.03);
+    src.connect(gain).connect(this.worldBus);
+    src.start(0, Math.random() * buf.duration);
+    this.held.set(id, { id, src, gain });
+    this.stats.played++;
+    this.stats.ids.set(id, (this.stats.ids.get(id) ?? 0) + 1);
+  }
+
   /** Keep the 3D listener on the camera. Call once per frame. */
   listener(pos: { x: number; y: number; z: number }, fwd: { x: number; y: number; z: number }) {
     const l = this.ctx?.listener;
@@ -414,6 +469,7 @@ class AudioEngine {
         this.killMusic(0.05);
       }
       this.worldBus?.gain.setTargetAtTime(0, ctx?.currentTime ?? 0, 0.02);
+      for (const id of [...this.held.keys()]) this.sustain(id, false);
     } else {
       this.worldBus?.gain.setTargetAtTime(1, ctx?.currentTime ?? 0, 0.05);
       if (this.musicWanted) {

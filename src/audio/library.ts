@@ -613,49 +613,48 @@ function pryLatch(): Buf {
 }
 
 /**
- * The lid opening: two latches clack open, the hinge creaks as the lid swings up (slow stick-slip speeding up), the
- * lid edge scrapes, the lid bangs against its stop and bounces twice, and a little dust spills off.
+ * The lid opening, kept short (Matt, 2026-12-17): the two latches clack, a quick hinge creak as the lid swings up, the
+ * lid knocks against its stop with one small bounce, and a pinch of grit slides off. About half a second.
  */
 function cacheOpen(): Buf {
   const rng = new Rng(93);
-  const len = 1.35;
+  const len = 0.62;
   const out = D.buf(len);
   // latches
   for (const [at, g] of [
     [0.0, 1],
-    [0.075, 0.8],
+    [0.045, 0.8],
   ]) {
     D.mixInto(out, lvl(resonate(impact(len, at, 1, rng), LATCH_MODES), 0.7 * g), 0, 1);
     D.mixInto(out, lvl(resonate(impact(len, at + 0.002, 4, rng), BOX_MODES), 0.42 * g), 0, 1);
   }
-  // hinge creak while the lid swings: stick-slip starting slow (separate ticks) and rising to a squeal
-  const swingEnv = (t: number) => D.smooth(0.12, 0.2, t) * (1 - D.smooth(0.58, 0.66, t));
-  const creak = stickSlip(len, (t) => 35 + 190 * D.smooth(0.15, 0.6, t), swingEnv, rng, 0.25);
-  D.mixInto(out, lvl(resonate(creak, HINGE_MODES), 0.42), 0, 1);
-  D.mixInto(out, lvl(resonate(creak, BOX_MODES), 0.14), 0, 1);
+  // a quick hinge creak while the lid swings (the same stick-slip, sped up)
+  const swingEnv = (t: number) => D.smooth(0.06, 0.1, t) * (1 - D.smooth(0.2, 0.25, t));
+  const creak = stickSlip(len, (t) => 70 + 220 * D.smooth(0.07, 0.24, t), swingEnv, rng, 0.25);
+  D.mixInto(out, lvl(resonate(creak, HINGE_MODES), 0.36), 0, 1);
+  D.mixInto(out, lvl(resonate(creak, BOX_MODES), 0.12), 0, 1);
   // lid edge sliding off the rim
-  D.mixInto(out, lvl(D.mul(D.bp(D.pink(len, rng), 1500, 0.9), swingEnv), 0.07), 0, 1);
-  // lid hits its stop, then two small bounces
+  D.mixInto(out, lvl(D.mul(D.bp(D.pink(len, rng), 1500, 0.9), swingEnv), 0.06), 0, 1);
+  // lid hits its stop, then one small bounce
   for (const [at, g, ms] of [
-    [0.66, 1, 7],
-    [0.745, 0.35, 4],
-    [0.8, 0.15, 3],
+    [0.25, 1, 7],
+    [0.315, 0.3, 4],
   ]) {
     D.mixInto(out, lvl(resonate(impact(len, at, ms, rng), BOX_MODES), 0.85 * g), 0, 1);
     D.mixInto(out, lvl(resonate(impact(len, at, 1, rng), LATCH_MODES), 0.22 * g), 0, 1);
-    D.mixInto(out, lvl(thump(92, 0.18, 0.05, 0.7), 0.28 * g), at, 1);
+    D.mixInto(out, lvl(thump(92, 0.14, 0.04, 0.7), 0.28 * g), at, 1);
   }
-  // dust and grit sliding off the lid
+  // a little dust and grit off the lid
   D.mixInto(
     out,
     lvl(
-      D.mul(D.lp(D.hp(D.pink(0.6, rng), 700), 3500), (t) => D.smooth(0, 0.05, t) * Math.exp(-t / 0.18)),
-      0.1,
+      D.mul(D.lp(D.hp(D.pink(0.3, rng), 700), 3500), (t) => D.smooth(0, 0.03, t) * Math.exp(-t / 0.08)),
+      0.08,
     ),
-    0.68,
+    0.26,
     1,
   );
-  for (let i = 0; i < 14; i++)
+  for (let i = 0; i < 6; i++)
     D.mixInto(
       out,
       lvl(
@@ -664,12 +663,48 @@ function cacheOpen(): Buf {
           rng.range(1800, 4200),
           2,
         ),
-        rng.range(0.02, 0.07),
+        rng.range(0.02, 0.06),
       ),
-      0.7 + Math.pow(rng.next(), 1.5) * 0.45,
+      0.27 + Math.pow(rng.next(), 1.5) * 0.2,
       1,
     );
   return glue(D.lp(out, 8000));
+}
+
+/**
+ * Reclaimer beam: a soft electric buzz (Matt, 2026-12-17). Two slightly detuned band-limited saw voices at ~140 Hz
+ * (a gentle 0.5 Hz beat), rolled off above ~1.4 kHz so it never fizzes, with a slow swell and a faint airy hiss.
+ * Every rate is a whole number of cycles in the 2 s loop, so it loops without a seam.
+ */
+function reclaimBuzz(): Buf {
+  const len = 2;
+  // everything is rendered over two loop lengths and the second one is kept, so the filters are settled at both ends
+  const span = len * 2;
+  const voice = (f: number, ph0: number) =>
+    D.gen(span, (t) => {
+      // slight vibrato, 3 cycles per loop
+      const ph = TAU * f * t + 0.35 * Math.sin(TAU * 1.5 * t) + ph0;
+      let s = 0;
+      for (let h = 1; h <= 14; h++) s += (Math.sin(ph * h) / h) * (h % 2 ? 1 : 0.7);
+      return s;
+    });
+  const out = D.buf(span);
+  D.mixInto(out, voice(140, 0), 0, 0.6);
+  D.mixInto(out, voice(140.5, 1.3), 0, 0.45);
+  D.mixInto(out, voice(280, 0.4), 0, 0.12); // octave shimmer, quiet
+  const tone = D.hp(D.lp(D.lp(out, 1400, 0.6), 2200, 0.6), 90);
+  // slow swell (one breath per loop, plus a lighter 2 Hz flutter)
+  D.mul(tone, (t) => 0.85 + 0.1 * Math.sin(TAU * 0.5 * t) + 0.05 * Math.sin(TAU * 2 * t));
+  // faint airy hiss of the pull: crossfaded into a loop, then laid twice
+  const hissLoop = D.makeLoop(D.bp(D.pink(len + 0.4, new Rng(76)), 1300, 1.2), 0.4);
+  const hiss = D.buf(span);
+  D.mixInto(hiss, hissLoop, 0, 1);
+  D.mixInto(hiss, hissLoop, len, 1);
+  const mix = D.buf(span);
+  D.mixInto(mix, lvl(tone, 0.9), 0, 1);
+  D.mixInto(mix, lvl(hiss, 0.12), 0, 1);
+  const n = Math.round(len * D.SR);
+  return D.dcBlock(mix).slice(n, 2 * n);
 }
 
 const interaction: SoundDef[] = [
@@ -843,43 +878,16 @@ const interaction: SoundDef[] = [
     id: 'cache-open',
     category: 'Interaction',
     title: 'Cache opens',
-    desc: 'Two latches clack open, the hinge creaks as the lid swings up, the lid bangs against its stop and bounces, and dust slides off. Plays for crates, lockers, the cold box and the strongbox.',
+    desc: 'About half a second: two latches clack, a quick hinge creak, the lid knocks against its stop with one small bounce, and a little grit slides off. Plays for crates, lockers, the cold box and the strongbox.',
     make: () => finishShot(D.mono(D.reverb(cacheOpen(), 0.07, 0.6, 0.5, 0.15)), 0.7, 0.12),
   },
   {
     id: 'reclaim-beam',
     category: 'Interaction',
-    title: 'Reclaimer beam',
-    desc: 'A mid-range electric hum (about 330 to 440 Hz, rising as it pulls) with an airy suction hiss and a light shimmer. Nothing low: it sits above the footsteps and wind. Repeats every 0.9 s while held.',
-    make: () => {
-      const len = 0.95;
-      let ph = 0;
-      const env = (t: number) => D.smooth(0, 0.1, t) * (1 - D.smooth(0.72, len, t));
-      const hum = D.gen(len, (t) => {
-        // the pitch climbs a little while the beam pulls, with a slow wobble
-        ph += (TAU * (330 + 90 * D.smooth(0, 0.8, t) + 9 * Math.sin(TAU * 5.5 * t))) / D.SR;
-        return (
-          (Math.sin(ph) * 0.55 +
-            Math.sin(ph * 2) * 0.3 +
-            Math.sin(ph * 3.02) * 0.18 +
-            Math.sin(ph * 4.97) * 0.07) *
-          env(t)
-        );
-      });
-      const suction = D.mul(
-        D.bp(D.pink(len, new Rng(76)), (t) => 1100 + 700 * D.smooth(0, 0.8, t), 1.6),
-        (t) => env(t) * (0.6 + 0.4 * Math.sin(TAU * 11 * t)),
-      );
-      const shimmer = D.mul(
-        D.bp(D.white(len, new Rng(77)), 3000, 4),
-        (t) => env(t) * (0.5 + 0.5 * Math.sin(TAU * 9 * t)),
-      );
-      const out = D.buf(len);
-      D.mixInto(out, D.hp(D.lp(hum, 2600), 220), 0, 0.8);
-      D.mixInto(out, suction, 0, 0.35);
-      D.mixInto(out, shimmer, 0, 0.1);
-      return D.normalize([D.fade(D.hp(out, 200), 0.01, 0.05)], 0.5);
-    },
+    title: 'Reclaimer beam (loop)',
+    desc: 'A soft, warm electric buzz around 140 Hz with a gentle beat and swell, nothing sharp above about 1.4 kHz. Loops without a seam while the trigger is held and rises a touch in pitch as the pull completes.',
+    loop: true,
+    make: () => D.normalize([reclaimBuzz()], 0.5),
   },
   {
     id: 'craft-complete',

@@ -193,6 +193,7 @@ every HOLD, sampled dig, equip and idle frames, and exits non-zero on any failur
 - Matt asked for barrels to point slightly above the screen centre (AIM rule), then for the Planet Crafter arm and tool
   placement of his reference shots, which wins where the two conflict (2026-12-16).
 - Fingers were shortened 10 % (natural adult proportions) after Matt's review of the empty hand.
+- (2026-12-17) The Reclaimer was redesigned compact (art/tools/gear_reclaimer_compact.py, 24 x 7 cm, same grip and trigger, muzzle at (0, 0.148, 0.05), AIM error 7.1 deg). Its beam is no longer baked into the glb: the game draws it in the world pass from the `aim` node to the target. The note below is about the old model.
 - The Reclaimer's large rear cell sits between the eye and the hand, so the hand shows below and beside it rather than fully
   (58 % visible, passes the check). Moving the cell forward on the model would show more glove; that is a look change for Matt.
 - REST can show only a sliver of cuff: with a natural wrist the forearm rises steeply, so a hand that is low in the frame puts

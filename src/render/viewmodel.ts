@@ -26,7 +26,6 @@ export class Viewmodel {
   private toolMixer: THREE.AnimationMixer | null = null;
   private toolActions = new Map<string, THREE.AnimationAction>();
   private beaming = false;
-  private beamNode: THREE.Object3D | null = null;
   private tool: HeldTool = 'hand';
   private digUntil = 0;
   private bob = 0;
@@ -76,25 +75,33 @@ export class Viewmodel {
       this.reclaimer = attach(reclaimer.scene) ?? null;
       this.toolMixer = new THREE.AnimationMixer(reclaimer.scene);
       for (const c of reclaimer.animations) this.toolActions.set(c.name, this.toolMixer.clipAction(c));
-      this.beamNode = reclaimer.scene.getObjectByName('beam') ?? null;
+      reclaimer.scene.traverse((o) => {
+        if (/^(beam|pulse\d)$/.test(o.name)) o.visible = false;
+        const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (o.name === 'emitter' && m?.isMeshStandardMaterial) {
+          // its own copy, so brightening it does not light up other glowing parts that share the material
+          const c = m.clone();
+          c.userData.baseEmissive = c.emissiveIntensity;
+          (o as THREE.Mesh).material = c;
+          this.emitterMats.push(c);
+        }
+      });
       this.setBeam(false);
     }
     this.play('arm_rest');
     this.ready = true;
   }
 
-  /** Reclaimer beam and pulses on or off. */
+  /**
+   * Reclaimer working or not: spins the focus ring and brightens the emitter. The beam itself is drawn in the world
+   * pass from the muzzle to the target (render/resources.ts), so it always lines up with what is being pulled; any
+   * beam baked into an older tool glb stays hidden.
+   */
   setBeam(on: boolean) {
     if (!this.toolMixer) return;
-    if (on === this.beaming && this.beamNode?.visible === on) return;
+    if (on === this.beaming) return;
     this.beaming = on;
-    for (const n of [
-      'reclaimer_beam',
-      'reclaimer_pulse0',
-      'reclaimer_pulse1',
-      'reclaimer_pulse2',
-      'reclaimer_ring_spin',
-    ]) {
+    for (const n of ['reclaimer_ring_spin']) {
       const a = this.toolActions.get(n);
       if (!a) continue;
       if (on) {
@@ -103,12 +110,10 @@ export class Viewmodel {
         a.play();
       } else a.stop();
     }
-    const root = this.reclaimer;
-    root?.traverse((o) => {
-      if (/^(beam|pulse\d)$/.test(o.name)) o.visible = on;
-    });
+    for (const m of this.emitterMats) m.emissiveIntensity = m.userData.baseEmissive * (on ? 2.6 : 1);
     this.toolMixer.update(0);
   }
+  private emitterMats: THREE.MeshStandardMaterial[] = [];
 
   /** World-ish point of the tool muzzle in viewmodel camera space (for effects drawn in the world pass). */
   get muzzleNdc(): THREE.Vector3 {

@@ -978,8 +978,8 @@ const RECLAIM_REACH = 7;
 let mouseHeld = false;
 let reclaimT = 0;
 let reclaimOn: GroundTarget | null = null;
-let beamSoundT = 0;
 const handPos = new THREE.Vector3();
+const beamAim = new THREE.Vector3();
 const groundAim = () => groundItems.aim(camera.position, fwd, RECLAIM_REACH);
 const radiusRing = new RadiusRing((x, z) =>
   terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
@@ -1052,14 +1052,14 @@ function updateReclaimer(dt: number) {
       (t.kind === 'drop' && reclaimOn.kind === 'drop' && t.drop.id === reclaimOn.drop.id));
   if (!same) reclaimT = 0;
   reclaimOn = t;
-  groundItems.beam(t, handPos, dt);
-  if (active) {
-    beamSoundT -= dt;
-    if (beamSoundT <= 0) {
-      beamSoundT = 0.9;
-      audio.play('reclaim-beam', { volume: 0.55 });
-    }
-  } else beamSoundT = 0;
+  // with nothing to pull, the beam reaches toward the crosshair (where the beam would land), dimmer
+  beamAim.copy(camera.position).addScaledVector(fwd, 4.5);
+  groundItems.beam(active, t, handPos, beamAim, camera.position, dt);
+  // a soft held buzz while the trigger is down, rising a touch in pitch as the pull completes
+  audio.sustain('reclaim-beam', active, {
+    volume: 0.42,
+    rate: 1 + (t ? 0.08 * Math.min(1, reclaimT / RECLAIM_SECONDS) : 0),
+  });
   if (t) {
     reclaimT += dt;
     if (reclaimT >= RECLAIM_SECONDS) {
