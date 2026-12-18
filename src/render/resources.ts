@@ -9,6 +9,7 @@ import type { Drop } from '../sim/world';
  * kind), plus the Reclaimer's pull effect. Rebuilt only when the nearby set changes.
  */
 const SHOW = 110;
+const RAY_SEG = 24;
 
 export type GroundTarget =
   | { kind: 'node'; node: ResourceNode; x: number; y: number; z: number; item: string }
@@ -30,6 +31,10 @@ export class GroundItems {
   private glow: THREE.Sprite;
   private beamPts: THREE.Points;
   private beamT = 0;
+  /** the beam itself: a camera-facing ribbon from the tool's muzzle to the target, rebuilt every frame */
+  private ray: THREE.Mesh;
+  private rayMat: THREE.ShaderMaterial;
+  private rayFade = 0;
   /** ground height including building pads */
   height: (x: number, z: number) => number = () => 0;
 
@@ -71,6 +76,46 @@ export class GroundItems {
     this.beamPts.frustumCulled = false;
     this.beamPts.visible = false;
     this.group.add(this.beamPts);
+    const rg = new THREE.BufferGeometry();
+    rg.setAttribute('position', new THREE.BufferAttribute(new Float32Array((RAY_SEG + 1) * 2 * 3), 3));
+    const uv = new Float32Array((RAY_SEG + 1) * 2 * 2);
+    const idx: number[] = [];
+    for (let i = 0; i <= RAY_SEG; i++) {
+      uv.set([i / RAY_SEG, 0, i / RAY_SEG, 1], i * 4);
+      if (i < RAY_SEG) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    }
+    rg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    rg.setIndex(idx);
+    this.rayMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 }, uLen: { value: 1 } },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      // u: 0 at the muzzle, 1 at the target. A bright thin core in a soft sheath, with pulses running back to the tool.
+      fragmentShader: /* glsl */ `
+        uniform float uTime; uniform float uAlpha; uniform float uLen;
+        varying vec2 vUv;
+        void main() {
+          float x = abs(vUv.y - 0.5) * 2.0;
+          float core = exp(-x * x * 40.0);
+          float sheath = exp(-x * x * 5.0) * 0.35;
+          float p = fract(vUv.x * uLen * 1.6 + uTime * 2.2);
+          float pulse = smoothstep(0.0, 0.25, p) * (1.0 - smoothstep(0.25, 0.55, p));
+          float ends = smoothstep(0.0, 0.04, vUv.x) * (1.0 - smoothstep(0.9, 1.0, vUv.x) * 0.5);
+          float a = (core + sheath * (0.6 + 0.8 * pulse)) * ends * uAlpha;
+          vec3 c = mix(vec3(0.35, 0.85, 1.0), vec3(0.85, 1.0, 1.0), core);
+          gl_FragColor = vec4(c * a, a);
+        }`,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    this.ray = new THREE.Mesh(rg, this.rayMat);
+    this.ray.frustumCulled = false;
+    this.ray.visible = false;
+    this.ray.renderOrder = 5;
+    this.group.add(this.ray);
   }
 
   /** Rebuild when the player crosses into new ground or the gathered/drop lists change. */
@@ -166,28 +211,77 @@ export class GroundItems {
     return best;
   }
 
-  /** Reclaimer beam on a target (null to stop): a pulsing glow on it and motes flowing to the tool. */
-  beam(t: GroundTarget | null, hand: THREE.Vector3, dt: number) {
-    this.glow.visible = !!t;
-    this.beamPts.visible = !!t;
-    if (!t) return;
+  /**
+   * Reclaimer beam. `on`: the trigger is held. `t`: the resource being pulled (null while searching, then the beam
+   * runs to `aim` and nothing glows). `hand`: the tool's muzzle in the world (on screen exactly where the
+   * first-person tool's muzzle is), `eye`: the camera, so the ribbon always faces the player. One ray, from the
+   * muzzle to what is being pulled, so the beam, the pulses and the motes can never drift apart.
+   */
+  beam(
+    on: boolean,
+    t: GroundTarget | null,
+    hand: THREE.Vector3,
+    aim: THREE.Vector3,
+    eye: THREE.Vector3,
+    dt: number,
+  ) {
+    this.glow.visible = on && !!t;
+    this.beamPts.visible = on && !!t;
+    this.rayFade = on ? Math.min(1, this.rayFade + dt / 0.08) : Math.max(0, this.rayFade - dt / 0.12);
+    this.ray.visible = this.rayFade > 0;
+    if (!this.ray.visible) return;
     this.beamT += dt;
+    const end = this.rayEnd;
+    if (t) end.set(t.x, t.y + 0.15, t.z);
+    else if (on) end.copy(aim);
+    this.layRay(hand, end, eye, t ? 1 : 0.45);
+    if (!t || !on) return;
     const k = 0.55 + Math.sin(this.beamT * 14) * 0.12;
-    this.glow.position.set(t.x, t.y + 0.15, t.z);
+    this.glow.position.copy(end);
     this.glow.scale.setScalar(k);
     const pos = this.beamPts.geometry.attributes.position as THREE.BufferAttribute;
-    const from = new THREE.Vector3(t.x, t.y + 0.15, t.z);
+    const side = this.raySide;
     for (let i = 0; i < pos.count; i++) {
       const f = (i / pos.count + this.beamT * 1.6) % 1;
-      const wob = Math.sin(i * 12.9 + this.beamT * 9) * 0.05 * (1 - f);
+      // a little swirl around the ray that tightens as the motes reach the tool
+      const w = Math.sin(i * 12.9 + this.beamT * 9) * 0.05 * (1 - f);
+      const u = Math.cos(i * 7.1 + this.beamT * 5) * 0.04 * (1 - f);
       pos.setXYZ(
         i,
-        from.x + (hand.x - from.x) * f + wob,
-        from.y + (hand.y - from.y) * f + Math.cos(i * 7.1) * 0.04 * (1 - f),
-        from.z + (hand.z - from.z) * f - wob,
+        end.x + (hand.x - end.x) * f + side.x * w,
+        end.y + (hand.y - end.y) * f + side.y * w + u,
+        end.z + (hand.z - end.z) * f + side.z * w,
       );
     }
     pos.needsUpdate = true;
+  }
+
+  private rayEnd = new THREE.Vector3();
+  private raySide = new THREE.Vector3();
+  private layRay(a: THREE.Vector3, b: THREE.Vector3, eye: THREE.Vector3, strength: number) {
+    const dir = new THREE.Vector3().subVectors(b, a);
+    const len = dir.length();
+    if (len < 1e-4) return;
+    dir.multiplyScalar(1 / len);
+    const pos = this.ray.geometry.attributes.position as THREE.BufferAttribute;
+    const p = new THREE.Vector3();
+    const toEye = new THREE.Vector3();
+    for (let i = 0; i <= RAY_SEG; i++) {
+      const f = i / RAY_SEG;
+      p.lerpVectors(a, b, f);
+      // width faces the camera at every point along the ray (a long ray crosses the view at changing angles)
+      toEye.subVectors(eye, p);
+      const side = this.raySide.crossVectors(dir, toEye).normalize();
+      // thin at the muzzle, a little wider at the target
+      const w = 0.011 + 0.04 * f;
+      pos.setXYZ(i * 2, p.x - side.x * w, p.y - side.y * w, p.z - side.z * w);
+      pos.setXYZ(i * 2 + 1, p.x + side.x * w, p.y + side.y * w, p.z + side.z * w);
+    }
+    pos.needsUpdate = true;
+    this.raySide.crossVectors(dir, toEye.subVectors(eye, a)).normalize();
+    this.rayMat.uniforms.uTime.value = this.beamT;
+    this.rayMat.uniforms.uLen.value = len;
+    this.rayMat.uniforms.uAlpha.value = this.rayFade * strength;
   }
 
   /** The reclaimed item shrinks and flies into the tool. */

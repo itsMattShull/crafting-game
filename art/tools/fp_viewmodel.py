@@ -452,7 +452,7 @@ TOOLS = {
     # pointing tools: `muzzle` = (point, forward) in tool space; written into the glb as node `aim`
     "reclaimer": dict(file="gear_fp_reclaimer.glb", pose="pistol", grip_type="pistol", grip_diameter_mm=38,
                       grip=lambda: _tool_grip((0, 0.0033, -0.0531), _RAKE, (0, 1, 0)), trigger=(0.0, 0.037, -0.0305),
-                      muzzle=((0.0, 0.238, 0.056), (0.0, 1.0, 0.0)), aim=(0.0, 9.6, 0.0)),
+                      muzzle=((0.0, 0.148, 0.05), (0.0, 1.0, 0.0)), aim=(0.0, 9.6, 0.0)),   # compact Reclaimer (2026-12-17)
     "grapple": dict(file="gear_fp_grapple.glb", pose="pistol", grip_type="pistol", grip_diameter_mm=38,
                     grip=lambda: _tool_grip((0, -0.0049, -0.0531), _RAKE, (0, 1, 0)), trigger=(0.0, 0.027, -0.024),
                     muzzle=((0.0, 0.225, 0.056), (0.0, 1.0, 0.0)), aim=(0.0, 9.6, 0.0)),
