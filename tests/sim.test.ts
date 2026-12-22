@@ -328,6 +328,18 @@ describe('workbench crafting', () => {
     expect(applyCommand(w, { type: 'craftItem', machine: bench.id, id: 'circuit' })).toBe(false);
     expect(applyCommand(w, { type: 'craftItem', machine: 999, id: 'polymer' })).toBe(false);
   });
+  it('makes salvaged alloy from dust silica and scrap metal', () => {
+    const w = createWorld();
+    w.free = true;
+    applyCommand(w, { type: 'placeMachine', machine: 'workbench', aimX: 3, aimZ: 18, rot: 0 });
+    w.free = false;
+    const bench = w.machines.find((m) => m.type === 'workbench')!;
+    w.items = { scrap: 1 };
+    expect(applyCommand(w, { type: 'craftItem', machine: bench.id, id: 'alloy' })).toBe(false);
+    w.items = { scrap: 2, silica: 1 };
+    expect(applyCommand(w, { type: 'craftItem', machine: bench.id, id: 'alloy' })).toBe(true);
+    expect(w.items).toEqual({ scrap: 1, alloy: 1 });
+  });
 });
 
 describe('water crystals', () => {

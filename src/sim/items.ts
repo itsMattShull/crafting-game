@@ -74,6 +74,8 @@ export const GEAR_RECIPES: Record<string, Items> = {
  * player can turn what the Reclaimer gathers into parts. Costs are already sized for 1 item per slot.
  */
 export const WORKBENCH_RECIPES: { id: string; cost: Items }[] = [
+  // alloy is rare on the ground, so the bench smelts it from dust silica and scrap metal (Matt, 2026-12-22)
+  { id: 'alloy', cost: { scrap: 1, silica: 1 } },
   { id: 'circuit', cost: { scrap: 1, silica: 1, alloy: 1 } },
   { id: 'cell', cost: { alloy: 1, clay: 1, silica: 1 } },
   { id: 'polymer', cost: { clay: 2 } },
