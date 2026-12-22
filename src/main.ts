@@ -1730,6 +1730,7 @@ requestAnimationFrame(frame);
   profiler,
   heightAt: (x: number, z: number) => heightAt(x, z, world.seed),
   containerUI,
+  crafterUI,
   backpack,
   buildMenu,
   viewmodel,
