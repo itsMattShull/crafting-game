@@ -43,6 +43,7 @@ import {
   stepProduction,
 } from './production';
 import { hash2 } from './rng';
+import { nearbyStorage, usesNearby } from './nearby';
 
 export const SIM_DT = 1 / 60;
 
@@ -117,11 +118,19 @@ export type Command =
   /** Open a scavenge cache for the first time: its loot (from the seed) becomes the cache's contents. */
   | { type: 'openCache'; id: number }
   /** Move one item between the pack and a container (`take` = container to pack). */
-  | { type: 'transfer'; container: string; id: string; dir: 'take' | 'put' }
+  /**
+   * Move one item between the pack and a container (`take` = container to pack). For a machine that uses nearby
+   * storage, `from: 'near'` puts the item in from its nearest linked locker instead of the pack, and a take that does
+   * not fit in the pack goes into a linked locker.
+   */
+  | { type: 'transfer'; container: string; id: string; dir: 'take' | 'put'; from?: 'near' }
   | { type: 'craftTool'; tool: ToolId }
   /** Craft passive gear in the backpack: equipped at once when a gear slot is free, else put in the pack. */
   | { type: 'craftGear'; id: string }
-  /** Make one item at a Workbench (machine `machine`): the cost leaves the pack, the item goes in. */
+  /**
+   * Make one item at a Workbench (machine `machine`): the cost comes from the pack first, then from the Storage
+   * lockers next to the bench; the item goes in the pack, or a locker next to the bench when the pack is full.
+   */
   | { type: 'craftItem'; machine: number; id: string }
   /** Reclaim a ground resource into the pack. */
   | { type: 'gather'; key: string }
@@ -134,6 +143,8 @@ export type Command =
   | { type: 'cutGrass'; id: number };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
+/** What planting a Grow Cell takes. */
+export const PLANT_COST: Items = { seed: 1, compost: 1 };
 /** Slots of a storage machine by level. */
 export const STORAGE_SLOTS = [16, 24, 32];
 
@@ -178,6 +189,80 @@ export function containerAccepts(state: WorldState, key: string, id: string): bo
   if (!m) return false;
   return MACHINE_DATA[m.type]?.family === 'storage' || acceptsInput(m, id);
 }
+/** Storage lockers standing next to machine `id` (see sim/nearby.ts), nearest first. */
+export function linkedStorage(state: WorldState, id: number): Machine[] {
+  const m = state.machines.find((x) => x.id === id);
+  return m ? nearbyStorage(m, state.machines, state.structures) : [];
+}
+const lockerKey = (m: Machine) => `machine:${m.id}`;
+/** Everything in the lockers next to machine `id`, added up by item. */
+export function nearbyItems(state: WorldState, id: number): Items {
+  const out: Items = {};
+  for (const s of linkedStorage(state, id))
+    for (const [k, n] of Object.entries(state.containers[lockerKey(s)] ?? {})) if (n > 0) addTo(out, k, n);
+  return out;
+}
+function packCount(state: WorldState, id: string): number {
+  return (FOOD.has(id) ? (state.inventory as Record<string, number>)[id] : state.items[id]) ?? 0;
+}
+/** How many of `id` machine `machine` can draw on: carried plus stored next to it. */
+export function haveNear(state: WorldState, machine: number, id: string): number {
+  return packCount(state, id) + (nearbyItems(state, machine)[id] ?? 0);
+}
+export function canAffordNear(state: WorldState, machine: number, cost: Items): boolean {
+  if (state.free) return true;
+  const near = nearbyItems(state, machine);
+  return Object.entries(cost).every(([k, n]) => packCount(state, k) + (near[k] ?? 0) >= n);
+}
+/** Where each spent item came from (`null` = the pack), so a refused craft can put it all back. */
+type SpendLog = [string | null, string, number][];
+/** Takes `cost` from the pack first (freeing its slots), then from the lockers next to `machine`, nearest first. */
+function spendNear(state: WorldState, machine: number, cost: Items): SpendLog {
+  const log: SpendLog = [];
+  const lockers = linkedStorage(state, machine);
+  for (const [k, n] of Object.entries(cost)) {
+    let left = n - takeFromPack(state, k, n);
+    if (left < n) log.push([null, k, n - left]);
+    for (const s of lockers) {
+      if (left <= 0) break;
+      const box = state.containers[lockerKey(s)];
+      if (!box) continue;
+      const got = takeFrom(box, k, left);
+      if (got > 0) log.push([lockerKey(s), k, got]);
+      left -= got;
+    }
+  }
+  return log;
+}
+function undoSpend(state: WorldState, log: SpendLog): void {
+  for (const [where, k, n] of log) {
+    if (!where) {
+      if (FOOD.has(k)) (state.inventory as Record<string, number>)[k] += n;
+      else addTo(state.items, k, n);
+    } else addTo((state.containers[where] ??= {}), k, n);
+  }
+}
+/** Room for `id` in the pack plus the lockers next to `machine`. */
+export function roomNear(state: WorldState, machine: number, id: string): number {
+  let n = packRoom(state, id);
+  for (const s of linkedStorage(state, machine))
+    n += roomFor(id, containerSlots(state, lockerKey(s)), state.containers[lockerKey(s)] ?? {});
+  return n;
+}
+/** Puts up to `n` of `id` in the pack, and what does not fit into the lockers next to `machine`; returns how many. */
+export function giveNear(state: WorldState, machine: number, id: string, n: number): number {
+  let k = giveToPack(state, id, n);
+  for (const s of linkedStorage(state, machine)) {
+    if (k >= n) break;
+    const key = lockerKey(s);
+    const box = (state.containers[key] ??= {});
+    const fit = Math.min(n - k, roomFor(id, containerSlots(state, key), box));
+    if (fit > 0) addTo(box, id, fit);
+    k += Math.max(0, fit);
+  }
+  return k;
+}
+
 /** The Vitality Index (sum of the factors), adding factors to an older save on first use. */
 export function ensureFactors(state: WorldState): Factors {
   return (state.factors ??= factorsForTerraform(state.terraform));
@@ -292,13 +377,25 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       const cap = containerSlots(state, cmd.container);
       if (!cap) return false;
       const box = (state.containers[cmd.container] ??= {});
+      const host = cmd.container.startsWith('machine:') ? Number(cmd.container.slice(8)) : NaN;
+      const hostM = state.machines.find((x) => x.id === host);
+      const near = hostM && usesNearby(hostM) ? host : null;
       if (cmd.dir === 'take') {
-        if (!((box[cmd.id] ?? 0) > 0) || packRoom(state, cmd.id) < 1) return false;
+        if (!((box[cmd.id] ?? 0) > 0)) return false;
+        if (near === null ? packRoom(state, cmd.id) < 1 : roomNear(state, near, cmd.id) < 1) return false;
         takeFrom(box, cmd.id, 1);
-        giveToPack(state, cmd.id, 1);
+        if (near === null) giveToPack(state, cmd.id, 1);
+        else giveNear(state, near, cmd.id, 1);
       } else {
-        if (!containerAccepts(state, cmd.container, cmd.id)) return false;
-        if (roomFor(cmd.id, cap, box) < 1 || takeFromPack(state, cmd.id, 1) < 1) return false;
+        if (!containerAccepts(state, cmd.container, cmd.id) || roomFor(cmd.id, cap, box) < 1) return false;
+        if (cmd.from === 'near') {
+          if (near === null) return false;
+          const src = linkedStorage(state, near).find(
+            (s) => (state.containers[lockerKey(s)]?.[cmd.id] ?? 0) > 0,
+          );
+          if (!src) return false;
+          takeFrom(state.containers[lockerKey(src)], cmd.id, 1);
+        } else if (takeFromPack(state, cmd.id, 1) < 1) return false;
         addTo(box, cmd.id, 1);
       }
       return true;
@@ -339,14 +436,10 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       if (!bench || MACHINE_DATA[bench.type]?.family !== 'workbench') return false;
       const r = WORKBENCH_RECIPES.find((x) => x.id === cmd.id);
       if (!r) return false;
-      if (!state.free) {
-        if (!canAfford(state.items, r.cost)) return false;
-        spend(state.items, r.cost);
-        for (const k of Object.keys(r.cost)) if ((state.items[k] ?? 0) <= 0) delete state.items[k];
-      }
-      if (giveToPack(state, r.id, 1) < 1) {
-        if (!state.free)
-          for (const [k, n] of Object.entries(r.cost)) state.items[k] = (state.items[k] ?? 0) + n;
+      if (!canAffordNear(state, bench.id, r.cost)) return false;
+      const log = state.free ? [] : spendNear(state, bench.id, r.cost);
+      if (giveNear(state, bench.id, r.id, 1) < 1) {
+        undoSpend(state, log);
         return false;
       }
       return true;
@@ -448,21 +541,19 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'plantCrop': {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m || !isGrowCell(m.type) || m.crop || !CROP_KINDS.includes(cmd.crop)) return false;
-      // a seed and a scoop of compost from the pack (Matt, 2026-12-17)
-      if (!state.free) {
-        if ((state.items.seed ?? 0) < 1 || (state.items.compost ?? 0) < 1) return false;
-        takeFrom(state.items, 'seed', 1);
-        takeFrom(state.items, 'compost', 1);
-      }
+      // a seed and a scoop of compost (Matt, 2026-12-17), from the pack or the lockers next to the bed
+      if (!canAffordNear(state, m.id, PLANT_COST)) return false;
+      if (!state.free) spendNear(state, m.id, PLANT_COST);
       m.crop = { kind: cmd.crop, growth: 0 };
       return true;
     }
     case 'harvest': {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m?.crop || !cropStage(m.crop.growth).ripe) return false;
-      if (giveToPack(state, m.crop.kind, 1) < 1) return false;
+      // into the pack, or a locker next to the bed when the pack is full
+      if (giveNear(state, m.id, m.crop.kind, 1) < 1) return false;
       // the bed empties; often a seed comes back so the loop can keep going
-      if (hash2(m.id, state.tick, state.seed) < SEED_RETURN_CHANCE) giveToPack(state, 'seed', 1);
+      if (hash2(m.id, state.tick, state.seed) < SEED_RETURN_CHANCE) giveNear(state, m.id, 'seed', 1);
       delete m.crop;
       return true;
     }

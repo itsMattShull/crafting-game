@@ -4,6 +4,7 @@
  */
 import { MAX_STACK } from '../sim/items';
 import { slotsUsed } from '../sim/inventory';
+import { NEAR_SECTION, nearPanel, type NearInfo } from './nearpanel';
 import { makeTip, slotEl } from './slots';
 import { closeMenu, openMenu } from './uistate';
 
@@ -25,6 +26,10 @@ export interface ContainerHooks {
     key: string,
   ): { status: string; choices?: { id: string; label: string; on: boolean }[] } | null;
   choose?(key: string, id: string): void;
+  /** For a machine that uses nearby storage (the Compost Bin): what the lockers next to it hold. */
+  nearby?(key: string): NearInfo | null;
+  /** nearby locker -> container; false if refused */
+  putNear?(key: string, id: string): boolean;
 }
 
 export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
@@ -35,6 +40,7 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
     <div class="bp-frame">
       <section class="bp-inv pack"><h2>Backpack<small>Click to store</small></h2><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
       <div class="bp-move">⇄</div>
+      ${NEAR_SECTION}
       <section class="bp-inv box"><h2><span class="title">Container</span><small>Click to take</small></h2><div class="bp-machine"><div class="bp-status"></div><div class="bp-choices"></div></div><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
       <div class="bp-hint">Click an item to move it · Esc, Tab or E to close</div>
     </div>`;
@@ -52,6 +58,8 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
   const machineEl = root.querySelector<HTMLElement>('.bp-machine')!;
   const statusEl = root.querySelector<HTMLElement>('.bp-status')!;
   const choicesEl = root.querySelector<HTMLElement>('.bp-choices')!;
+  const nearSec = root.querySelector<HTMLElement>('.near')!;
+  const near = nearPanel(root, tip);
   let key: string | null = null;
   let flash = 0;
 
@@ -81,15 +89,43 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
     }, 1800);
   }
 
+  let lastSig = '';
+  /** Redraw; the slot grids only when their contents changed, so a click is never lost to a rebuild. */
   function render() {
     if (!key) return;
     const k = key;
-    fill(packSide, hooks.pack(), hooks.packSlots(), 'Click to store it', (id) => {
-      const no = hooks.refusePut?.(k, id);
-      if (no) say(boxSide, no);
-      else if (!hooks.put(k, id)) say(boxSide, 'This container is full');
-      render();
-    });
+    const pack = hooks.pack();
+    const box = hooks.box(k);
+    const nearInfo = hooks.nearby?.(k) ?? null;
+    const sig = JSON.stringify([k, pack, hooks.packSlots(), box, hooks.boxSlots(k), nearInfo]);
+    if (sig !== lastSig) {
+      lastSig = sig;
+      fill(packSide, pack, hooks.packSlots(), 'Click to store it', (id) => {
+        const no = hooks.refusePut?.(k, id);
+        if (no) say(boxSide, no);
+        else if (!hooks.put(k, id)) say(boxSide, 'This container is full');
+        render();
+      });
+      frame.classList.toggle('three', !!nearInfo);
+      nearSec.hidden = !nearInfo;
+      if (nearInfo)
+        near.render(nearInfo, 'Stored next to this machine · click to put one in', (id) => {
+          const no = hooks.refusePut?.(k, id);
+          if (no) say(boxSide, no);
+          else if (!hooks.putNear?.(k, id)) say(boxSide, 'This container is full');
+          render();
+        });
+      fill(boxSide, box, hooks.boxSlots(k), 'Click to take it', (id) => {
+        if (!hooks.take(k, id))
+          say(
+            packSide,
+            nearInfo?.lockers.length
+              ? 'Your backpack and the storage next to it are full'
+              : 'Your backpack is full',
+          );
+        render();
+      });
+    }
     const info = hooks.machineInfo?.(k) ?? null;
     machineEl.hidden = !info;
     if (info) {
@@ -110,10 +146,6 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
         }
       }
     }
-    fill(boxSide, hooks.box(k), hooks.boxSlots(k), 'Click to take it', (id) => {
-      if (!hooks.take(k, id)) say(packSide, 'Your backpack is full');
-      render();
-    });
   }
 
   const api = {
@@ -125,6 +157,7 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
     },
     open(k: string, name: string) {
       key = k;
+      lastSig = '';
       title.textContent = name;
       root.hidden = false;
       tip.hide();

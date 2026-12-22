@@ -841,3 +841,87 @@ body.ui-modal #guide {
   background: rgba(120, 220, 150, 0.28);
   border-color: rgba(140, 240, 170, 0.7);
 }
+
+/* ---- machine screens with a "Nearby storage" column (sim/nearby.ts) ---- */
+.bp-frame.three {
+  width: min(1340px, 98vw);
+  grid-template-columns: 1fr 1fr 1.25fr;
+  gap: 26px;
+  padding: 30px 34px;
+}
+#container-ui .bp-frame.three,
+#crafter-ui .bp-frame.three {
+  grid-template-columns: 1fr 1fr 1.25fr;
+}
+.bp-frame:not(.three) > .near,
+.bp-inv.near[hidden] {
+  display: none;
+}
+.bp-frame.three > .bp-move {
+  display: none;
+}
+.bp-frame.three .bp-grid {
+  max-height: 430px;
+}
+.bp-frame h2 small.sub,
+#crafter-ui .bp-inv h2 small.hint {
+  display: block;
+  font: 400 13px system-ui;
+  font-variant: normal;
+  letter-spacing: 0;
+  opacity: 0.6;
+  margin-top: 4px;
+}
+.bp-inv.near .bp-grid[hidden] {
+  display: none;
+}
+.bp-inv.near .bp-slot.full {
+  background: linear-gradient(145deg, rgba(120, 170, 150, 0.55), rgba(80, 125, 110, 0.5));
+  border-color: rgba(170, 240, 200, 0.45);
+}
+.nr-empty {
+  max-width: 300px;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: center;
+  opacity: 0.75;
+}
+.nr-empty:empty {
+  display: none;
+}
+.nr-lockers {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  width: 100%;
+  max-width: 334px;
+  font-size: 12px;
+}
+.nr-lockers li {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  opacity: 0.7;
+}
+.nr-lockers li i {
+  font-style: normal;
+  opacity: 0.8;
+}
+#crafter-ui .cr-status {
+  margin: -8px 0 12px;
+  font: 600 14px system-ui;
+  color: #cfe9d6;
+  text-align: center;
+}
+#crafter-ui .cr-status[hidden] {
+  display: none;
+}
+/* a cost covered partly by the lockers next to the machine */
+.cr-recipe .cost span.near {
+  outline: 1px solid #8fd8c0;
+}
+#crafter-ui .bp-frame.three .cr-list {
+  width: 100%;
+  max-width: 440px;
+}

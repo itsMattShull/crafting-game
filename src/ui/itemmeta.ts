@@ -38,7 +38,8 @@ const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
 };
 
 const ITEM_DESC: Record<string, string> = {
-  alloy: 'A light, strong metal. Found now and then on the ground, or made at a Workbench from dust silica and scrap metal.',
+  alloy:
+    'A light, strong metal. Found now and then on the ground, or made at a Workbench from dust silica and scrap metal.',
   fiber: 'Tough plant fiber, cut from Grass Spreader grass with the Shovel. Feeds the Compost Bin.',
   seed: 'Plant one in a Grow Cell with one compost to grow food.',
   compost: 'Rich soil from the Compost Bin. A Grow Cell needs one with every seed.',
