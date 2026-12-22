@@ -90,6 +90,7 @@ import {
   FIBER_PER_COMPOST,
   breatherAt,
   cuttableGrassAt,
+  grassFullness,
   extractorOutput,
   isCompost,
   isExtractor,
@@ -364,13 +365,16 @@ function syncMachines() {
     if (coverTypes.get(m.id) === m.type) continue;
     coverTypes.set(m.id, m.type);
     const b = machineBox(m);
-    groundCover.set({
-      id: `m${m.id}`,
-      kind: d.family === 'grass' ? 'grass' : 'flower',
-      level: d.level as 1 | 2 | 3 | 4,
-      x: b.cx,
-      z: b.cz,
-    });
+    groundCover.set(
+      {
+        id: `m${m.id}`,
+        kind: d.family === 'grass' ? 'grass' : 'flower',
+        level: d.level as 1 | 2 | 3 | 4,
+        x: b.cx,
+        z: b.cz,
+      },
+      d.family === 'grass' ? grassFullness(m) : 1,
+    );
   }
   for (const id of [...coverTypes.keys()])
     if (!live.has(id)) {
@@ -1498,6 +1502,10 @@ function frame(now: number) {
   }
   if (!isPaused()) updateDoors();
   syncStructures();
+  // cut grass drops to stubble and grows back taller as the spreader regrows it
+  for (const m of world.machines)
+    if (MACHINE_DATA[m.type].family === 'grass') groundCover.setFullness(`m${m.id}`, grassFullness(m));
+  groundCover.update(dt);
   syncLandmarks(dt, now / 1000);
   caches.update(dt, player.pos.x, player.pos.z, world.collected);
   viewmodel.update(

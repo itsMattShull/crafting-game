@@ -152,6 +152,12 @@ export function cuttableGrassAt(machines: readonly Machine[], x: number, z: numb
   return null;
 }
 
+/** How grown a Grass Spreader's grass is, 0 (all cut) to 1 (full): the rendered blades shrink and grow with it. */
+export function grassFullness(m: Machine): number {
+  const cap = GRASS_CAP[levelOfMachine(m) - 1] ?? GRASS_CAP[0];
+  return Math.min(1, Math.max(0, (m.grass ?? 0) / cap));
+}
+
 /** Radius to draw on the ground for a machine type (Breather air, Grass Spreader cover), or 0. */
 export function groundRadius(type: string): number {
   const d = MACHINE_DATA[type];

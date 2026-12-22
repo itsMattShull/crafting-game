@@ -35,6 +35,29 @@ export const FLOWER_TIERS: readonly (readonly number[])[] = [
 
 const DENSITY: Record<CoverKind, number> = { grass: 1.6, flower: 0.5 }; // instances per m^2 at the centre
 
+/** Blade size at a given fullness (0 = just cut, 1 = fully grown): cut grass is short stubble, never bare. */
+const CUT_HEIGHT = 0.18;
+const CUT_WIDTH = 0.65;
+/** How fast a cut patch visibly drops (fullness per second); regrowth follows the sim directly. */
+const SHRINK_RATE = 2.5;
+
+interface Blade {
+  x: number;
+  y: number;
+  z: number;
+  s: number;
+  r: number;
+  c: number;
+}
+interface Patch {
+  meshes: THREE.InstancedMesh[];
+  pts: Blade[];
+  /** Fullness shown now, the fullness the sim asks for, and the fullness last written to the matrices. */
+  shown: number;
+  target: number;
+  written: number;
+}
+
 function hash(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
@@ -53,7 +76,7 @@ function rng(seed: number) {
 export class GroundCover {
   readonly group = new THREE.Group();
   private readonly kit;
-  private readonly byId = new Map<string, THREE.InstancedMesh[]>();
+  private readonly byId = new Map<string, Patch>();
 
   constructor(
     terraform: TerraformUniform,
@@ -68,13 +91,13 @@ export class GroundCover {
     return SPREADER_RADIUS[kind][level - 1];
   }
 
-  /** Add or replace (level up) a spreader's cover. */
-  set(sp: Spreader) {
+  /** Add or replace (level up) a spreader's cover. `fullness` (0..1) sets how tall it starts. */
+  set(sp: Spreader, fullness = 1) {
     this.remove(sp.id);
     const R = GroundCover.radius(sp.kind, sp.level);
     const rand = rng(hash(sp.id));
     const count = Math.round(Math.PI * R * R * DENSITY[sp.kind]);
-    const pts: { x: number; y: number; z: number; s: number; r: number; c: number }[] = [];
+    const pts: Blade[] = [];
     for (let i = 0; i < count; i++) {
       const a = rand() * Math.PI * 2;
       const d = Math.sqrt(rand()) * R;
@@ -102,16 +125,8 @@ export class GroundCover {
       g.setAttribute('aThr', new THREE.InstancedBufferAttribute(new Float32Array(pts.length).fill(2), 1));
       g.setAttribute('aSwap', new THREE.InstancedBufferAttribute(new Float32Array(pts.length), 1));
       const mesh = new THREE.InstancedMesh(g, this.kit.material, pts.length);
-      const m = new THREE.Matrix4();
-      const q = new THREE.Quaternion();
-      pts.forEach((p, i) => {
-        q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.r);
-        m.compose(new THREE.Vector3(p.x, p.y - 0.03, p.z), q, new THREE.Vector3(p.s, p.s, p.s));
-        mesh.setMatrixAt(i, m);
-        mesh.setColorAt(i, tintFn(p));
-      });
+      pts.forEach((p, i) => mesh.setColorAt(i, tintFn(p)));
       mesh.receiveShadow = true;
-      mesh.computeBoundingSphere();
       this.group.add(mesh);
       meshes.push(mesh);
     };
@@ -120,11 +135,50 @@ export class GroundCover {
       build(this.kit.stem, grassTint);
       build(this.kit.flower, flowerTint);
     }
-    this.byId.set(sp.id, meshes);
+    const f = clamp01(fullness);
+    const patch: Patch = { meshes, pts, shown: f, target: f, written: -1 };
+    this.write(patch);
+    for (const mesh of meshes) mesh.computeBoundingSphere();
+    this.byId.set(sp.id, patch);
+  }
+
+  /**
+   * How grown a patch should be (0 = all cut, 1 = full). Cutting drops it in steps, regrowth raises it slowly;
+   * the blades shrink and grow to match.
+   */
+  setFullness(id: string, fullness: number) {
+    const p = this.byId.get(id);
+    if (p) p.target = clamp01(fullness);
+  }
+
+  /** Ease each patch toward its fullness and rewrite blade sizes when they visibly change. */
+  update(dt: number) {
+    for (const p of this.byId.values()) {
+      if (p.shown === p.target && p.written === p.shown) continue;
+      // a cut shrinks quickly so the player sees it; growth already comes in small steps from the sim
+      p.shown = p.target < p.shown ? Math.max(p.target, p.shown - SHRINK_RATE * dt) : p.target;
+      if (Math.abs(p.shown - p.written) >= 0.01 || p.shown === p.target) this.write(p);
+    }
+  }
+
+  private write(p: Patch) {
+    if (p.written === p.shown) return;
+    p.written = p.shown;
+    const h = CUT_HEIGHT + (1 - CUT_HEIGHT) * p.shown;
+    const w = CUT_WIDTH + (1 - CUT_WIDTH) * p.shown;
+    for (const mesh of p.meshes) {
+      p.pts.forEach((b, i) => {
+        _q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, b.r);
+        _pos.set(b.x, b.y - 0.03, b.z);
+        _scl.set(b.s * w, b.s * h, b.s * w);
+        mesh.setMatrixAt(i, _m.compose(_pos, _q, _scl));
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   remove(id: string) {
-    for (const m of this.byId.get(id) ?? []) {
+    for (const m of this.byId.get(id)?.meshes ?? []) {
       this.group.remove(m);
       m.geometry.dispose();
       m.dispose();
@@ -132,3 +186,9 @@ export class GroundCover {
     this.byId.delete(id);
   }
 }
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 1));
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _pos = new THREE.Vector3();
+const _scl = new THREE.Vector3();

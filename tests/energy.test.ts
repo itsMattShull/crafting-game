@@ -7,7 +7,9 @@ import {
   COMPOST_SECONDS,
   EXTRACTOR_SECONDS,
   EXTRACTOR_SLOTS,
+  GRASS_CAP,
   GRASS_REGROW_SECONDS,
+  grassFullness,
   breatherAt,
 } from '../src/sim/production';
 import { createPlayerState, stepVitals, HEALTH_DRAIN, WATER_DRAIN } from '../src/sim/survival';
@@ -123,6 +125,21 @@ describe('compost, grass and seeds', () => {
     expect(applyCommand(w, { type: 'transfer', container: key, id: 'fiber', dir: 'put' })).toBe(true);
     run(w, COMPOST_SECONDS + 1);
     expect(w.containers[key]).toEqual({ compost: 1 });
+  });
+  it('grass gets shorter as fiber is cut and taller as it regrows', () => {
+    const w = freeWorld();
+    place(w, 'solar_panel', -8, 0);
+    place(w, 'grass_1', 0, 0);
+    const grass = w.machines[1];
+    expect(grassFullness(grass)).toBe(0); // a new spreader starts as stubble
+    run(w, GRASS_REGROW_SECONDS * GRASS_CAP[0] + 1);
+    expect(grassFullness(grass)).toBe(1);
+    applyCommand(w, { type: 'cutGrass', id: grass.id });
+    const afterCut = grassFullness(grass);
+    expect(afterCut).toBeCloseTo(1 - 1 / GRASS_CAP[0], 5);
+    run(w, GRASS_REGROW_SECONDS / 2);
+    expect(grassFullness(grass)).toBeGreaterThan(afterCut);
+    expect(grassFullness(grass)).toBeLessThan(1);
   });
 });
 
