@@ -47,7 +47,7 @@ import { BASIN_CENTRE, heightAt, landmarkFloor } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
 import { Viewmodel } from './render/viewmodel';
-import { TOOLS, starterItems, type ToolId } from './sim/items';
+import { TOOLS, WORKBENCH_RECIPES, starterItems, type ToolId } from './sim/items';
 import { inventorySlots } from './sim/survival';
 import { GroundItems, type GroundTarget } from './render/resources';
 import { createContainerUI } from './ui/container';
@@ -77,7 +77,11 @@ import {
   containerAccepts,
   containerSlots,
   createWorld,
+  linkedStorage,
+  nearbyItems,
   packRoom,
+  PLANT_COST,
+  roomNear,
   stepWorld,
   worldVi,
 } from './sim/world';
@@ -98,6 +102,9 @@ import {
   levelOfMachine,
 } from './sim/production';
 import { RadiusRing } from './render/radiusring';
+import { NearbyMarks, type Mark } from './render/nearbymarks';
+import { NEARBY_REACH, floorOf, isStorage, nearbyStorage, servedBy, usesNearby } from './sim/nearby';
+import type { NearInfo } from './ui/nearpanel';
 import { RECIPE_BY_KEY, lockReason } from './sim/recipes';
 import { drawScreens } from './render/screens';
 import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
@@ -647,6 +654,15 @@ const containerUI = createContainerUI(document.body, {
     const m = machineOfKey(k);
     if (m) applyCommand(world, { type: 'setExtractorChoice', id: m.id, item: id });
   },
+  nearby: (k) => {
+    const m = machineOfKey(k);
+    return m && usesNearby(m) ? nearInfo(m) : null;
+  },
+  putNear: (k, id) => {
+    const ok = applyCommand(world, { type: 'transfer', container: k, id, dir: 'put', from: 'near' });
+    if (ok) audio.play('place-item', { volume: 0.45, jitter: 0.06 });
+    return ok;
+  },
   onOpen: () => {
     keys.clear();
     mouseHeld = false;
@@ -661,14 +677,84 @@ function machineOfKey(k: string): Machine | null {
 /** Machines whose slots open on E or left click. */
 const opensSlots = (m: Machine) =>
   MACHINE_DATA[m.type].family === 'storage' || isExtractor(m) || isCompost(m);
+/** What the "Nearby storage" column of a machine screen shows: the Storage lockers next to machine `m`. */
+function nearInfo(m: Machine): NearInfo {
+  const d = MACHINE_DATA[m.type];
+  return {
+    machine: `this ${d.label}`,
+    items: nearbyItems(world, m.id),
+    lockers: linkedStorage(world, m.id).map((s) => ({
+      label: `${MACHINE_DATA[s.type].label} · level ${MACHINE_DATA[s.type].level || 1}`,
+      used: slotsUsed(world.containers[`machine:${s.id}`] ?? {}),
+      slots: containerSlots(world, `machine:${s.id}`),
+    })),
+  };
+}
+const CROP_LABEL: Record<CropKind, string> = { berry: 'Berries', potato: 'Potatoes', gourd: 'Gourds' };
 const crafterUI = createCrafterUI(document.body, {
   pack: packItems,
   packSlots: () => inventorySlots(world.player),
-  room: (id) => packRoom(world, id),
-  craft: (machine, id) => {
-    const ok = applyCommand(world, { type: 'craftItem', machine, id });
-    if (ok) audio.play('craft-complete', { volume: 0.7 });
-    return ok;
+  near: (id) => {
+    const m = world.machines.find((x) => x.id === id);
+    return m ? nearInfo(m) : { machine: 'this machine', items: {}, lockers: [] };
+  },
+  view: (id) => {
+    const m = world.machines.find((x) => x.id === id);
+    if (!m) return { hint: '', options: [] };
+    if (m.type !== 'grow_cell')
+      return {
+        hint: 'Click a recipe to make one',
+        options: WORKBENCH_RECIPES.map((r) => ({
+          id: r.id,
+          out: r.id,
+          label: itemMeta(r.id).label,
+          cost: r.cost,
+          verb: 'Make',
+        })),
+      };
+    // a Grow Cell: plant one of the crops, or harvest the ripe one
+    const plant = (blocked?: string) =>
+      CROP_KINDS.map((k) => ({
+        id: k,
+        out: k,
+        label: `Plant ${CROP_LABEL[k]}`,
+        cost: PLANT_COST,
+        verb: 'Plant',
+        blocked,
+      }));
+    const power = usesEnergy(m.type) && !m.working ? " · no power: the zone's machines need more energy" : '';
+    if (!m.crop)
+      return {
+        hint: 'A seed and a scoop of compost plant one crop',
+        status: `Empty bed${power}`,
+        options: plant(),
+      };
+    const name = CROP_LABEL[m.crop.kind];
+    const { stage, ripe } = cropStage(m.crop.growth);
+    if (ripe)
+      return {
+        hint: 'Harvest it to plant again',
+        status: `${name} are ripe`,
+        options: [{ id: 'harvest', out: m.crop.kind, label: `Harvest ${name}`, cost: {}, verb: 'Harvest' }],
+      };
+    const left = Math.max(0, Math.ceil((CROP_STAGE_SECONDS * 3 - m.crop.growth) / world.growRate));
+    return {
+      hint: 'Come back when it is ripe',
+      status: `${name} growing · stage ${stage}/3 · ${left}s left${power}`,
+      options: plant(`${name} are already growing in this bed`),
+    };
+  },
+  act: (id, what) => {
+    const m = world.machines.find((x) => x.id === id);
+    if (!m) return 'That machine is gone';
+    if (m.type === 'grow_cell') return what === 'harvest' ? harvestCell(m) : plantCell(m, what as CropKind);
+    if (applyCommand(world, { type: 'craftItem', machine: id, id: what })) {
+      audio.play('craft-complete', { volume: 0.7 });
+      return null;
+    }
+    return roomNear(world, id, what) < 1
+      ? 'Your backpack and the storage next to it are full'
+      : 'Could not make that';
   },
   onOpen: () => {
     keys.clear();
@@ -859,23 +945,16 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyE') {
     const cache = !m && !door ? caches.aim(camera.position, fwd) : null;
     if (cache) openCache(cache);
-    else if (m && MACHINE_DATA[m.type].family === 'workbench') {
+    else if (m && opensCrafter(m) && m.type !== 'grow_cell') {
       crafterUI.open(m.id, MACHINE_DATA[m.type].label);
     } else if (m && opensSlots(m)) {
       openMachineSlots(m);
     } else if (m?.type === 'grow_cell') {
-      if (!m.crop) {
-        if (applyCommand(world, { type: 'plantCrop', id: m.id, crop: cropPick }))
-          audio.play('seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
-        else toast('Planting needs 1 seed and 1 compost in your backpack');
-      } else if (cropStage(m.crop.growth).ripe) {
-        const seeds = world.items.seed ?? 0;
-        if (!applyCommand(world, { type: 'harvest', id: m.id })) toast('Your backpack is full');
-        else {
-          audio.play('pickup-small', { pos: [m.x, m.y + 0.5, m.z] });
-          if ((world.items.seed ?? 0) > seeds) toast('Harvested, and you saved a seed', 'good');
-        }
-      }
+      // E is the quick way: plant the picked crop, or harvest a ripe one
+      let err: string | null = null;
+      if (!m.crop) err = plantCell(m, cropPick);
+      else if (cropStage(m.crop.growth).ripe) err = harvestCell(m);
+      if (err) toast(err);
     } else {
       const g = groundAim();
       if (g && g.kind === 'drop') tryGather(g);
@@ -989,6 +1068,66 @@ const radiusRing = new RadiusRing((x, z) =>
   terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
 );
 scene.add(radiusRing.mesh);
+const nearbyMarks = new NearbyMarks((x, z) =>
+  terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
+);
+scene.add(nearbyMarks.group);
+type Placed = Pick<Machine, 'type' | 'x' | 'y' | 'z' | 'rot'> & { id?: number };
+const ZONE = 0x7dffc0;
+const ZONE_DIM = 0x5f8a7a;
+const LOCKER = 0xffd34d;
+/** The outlines for nearby storage around `src` (a machine being looked at or placed). */
+function nearbyMarksFor(src: Placed, bad: boolean): Mark[] {
+  const marks: Mark[] = [];
+  const floorY = (m: Placed) => (floorOf(m, world.structures) ? m.y : null);
+  const zone = (m: Placed, color: number): Mark => ({
+    box: machineBox(m),
+    pad: NEARBY_REACH,
+    floorY: floorY(m),
+    color,
+    width: 0.16,
+  });
+  const tight = (m: Placed, color: number): Mark => ({
+    box: machineBox(m),
+    pad: 0.08,
+    floorY: floorY(m),
+    color,
+    width: 0.12,
+  });
+  if (usesNearby(src)) {
+    marks.push(zone(src, bad ? 0xff7a6a : ZONE));
+    for (const l of nearbyStorage(src, world.machines, world.structures)) marks.push(tight(l, LOCKER));
+  } else if (isStorage(src)) {
+    // a locker: the machines it feeds (bright), and others close by that it could feed (dim)
+    const fed = new Set(servedBy(src, world.machines, world.structures).map((m) => m.id));
+    const near = world.machines
+      .filter((m) => usesNearby(m) && Math.hypot(m.x - src.x, m.z - src.z) < 9)
+      .sort((a, b) => Number(fed.has(b.id)) - Number(fed.has(a.id)));
+    for (const m of near) marks.push(zone(m, fed.has(m.id) ? ZONE : ZONE_DIM));
+    if (fed.size) marks.push(tight(src, bad ? 0xff7a6a : LOCKER));
+  }
+  return marks.slice(0, 16);
+}
+/** Plant `crop` in a Grow Cell from the pack or the lockers next to it; returns an error, or null. */
+function plantCell(m: Machine, crop: CropKind): string | null {
+  cropPick = crop;
+  if (!applyCommand(world, { type: 'plantCrop', id: m.id, crop }))
+    return 'Planting needs 1 seed and 1 compost, in your backpack or in storage next to the Grow Cell';
+  audio.play('seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
+  return null;
+}
+/** Harvest a ripe Grow Cell into the pack (or a locker next to it); returns an error, or null. */
+function harvestCell(m: Machine): string | null {
+  const seeds = (world.items.seed ?? 0) + (nearbyItems(world, m.id).seed ?? 0);
+  if (!applyCommand(world, { type: 'harvest', id: m.id }))
+    return 'Your backpack and the storage next to it are full';
+  audio.play('pickup-small', { pos: [m.x, m.y + 0.5, m.z] });
+  if ((world.items.seed ?? 0) + (nearbyItems(world, m.id).seed ?? 0) > seeds)
+    toast('Harvested, and you saved a seed', 'good');
+  return null;
+}
+/** Machines with a make/plant screen (Workbench recipes, Grow Cell crops). */
+const opensCrafter = (m: Machine) => MACHINE_DATA[m.type].family === 'workbench' || m.type === 'grow_cell';
 function openMachineSlots(m: Machine) {
   containerUI.open(
     `machine:${m.id}`,
@@ -1084,7 +1223,7 @@ addEventListener('mousedown', (e) => {
       // left click a Workbench: its crafting screen; an Extractor, Compost Bin or locker: its slots
       const m = currentAim().machine;
       const close = m && Math.hypot(m.x - camera.position.x, m.z - camera.position.z) < 5;
-      if (m && close && MACHINE_DATA[m.type].family === 'workbench') {
+      if (m && close && opensCrafter(m)) {
         crafterUI.open(m.id, MACHINE_DATA[m.type].label);
         return;
       }
@@ -1183,7 +1322,7 @@ function machineText(m: Machine | null): string {
   const d = MACHINE_DATA[m.type];
   const parts = [`${d.label}${d.level ? ` · level ${d.level}` : ''}`];
   if (m.type === 'grow_cell') {
-    if (!m.crop) parts.push(`E plant ${cropPick} · C change crop`);
+    if (!m.crop) parts.push(`E plant ${cropPick} · C change crop · click to open`);
     else {
       const { stage, ripe } = cropStage(m.crop.growth);
       parts.push(
@@ -1194,6 +1333,14 @@ function machineText(m: Machine | null): string {
     }
   }
   if (d.family === 'workbench') parts.push('Left click to craft');
+  if (usesNearby(m)) {
+    const n = linkedStorage(world, m.id).length;
+    parts.push(n ? `uses ${n} storage locker${n > 1 ? 's' : ''} next to it` : 'no storage next to it');
+  } else if (isStorage(m)) {
+    const fed = servedBy(m, world.machines, world.structures);
+    if (fed.length)
+      parts.push(`feeds ${[...new Set(fed.map((x) => MACHINE_DATA[x.type].label))].join(', ')}`);
+  }
   if (opensSlots(m)) parts.push('Click or E open');
   if (usesEnergy(m.type) && !m.working) parts.push('No power');
   if (d.family === 'grass') {
@@ -1499,6 +1646,14 @@ function frame(now: number) {
       drawScreens(world);
     if (containerUI.isOpen && containerUI.key?.startsWith('machine:') && ++containerTick % 5 === 0)
       containerUI.refresh();
+    // a Grow Cell's screen counts its crop down
+    const cm = crafterUI.machine;
+    if (
+      cm !== null &&
+      world.machines.find((x) => x.id === cm)?.type === 'grow_cell' &&
+      ++containerTick % 5 === 0
+    )
+      crafterUI.refresh();
   }
   if (!isPaused()) updateDoors();
   syncStructures();
@@ -1645,6 +1800,13 @@ function frame(now: number) {
       const bad = machinePlacement && !machinePlacement.valid;
       radiusRing.show(src.x, src.z, r, bad ? 0xff7a6a : breather ? 0x8fe8ff : 0xa6f08a, now / 1000);
     } else radiusRing.hide();
+  }
+  {
+    // nearby storage: the one-locker-wide band around a machine that takes materials, and the lockers it uses
+    const src = machinePlacement ?? aim?.machine ?? null;
+    if (src && !isMenuOpen())
+      nearbyMarks.show(nearbyMarksFor(src, !!machinePlacement && !machinePlacement.valid), now / 1000);
+    else nearbyMarks.hide();
   }
   {
     const f = world.inventory;

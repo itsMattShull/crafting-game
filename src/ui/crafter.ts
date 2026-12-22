@@ -1,20 +1,43 @@
 /**
- * Workbench screen (left click a Workbench): the backpack on the left, what the bench can make on the right.
- * Clicking a recipe makes one; Esc, Tab, E or a click on the bench again closes it and play resumes.
+ * Machine screen for machines you make things at (left click or E): the Workbench's recipes and a Grow Cell's crops.
+ * Three columns: the backpack, the Storage lockers next to the machine (sim/nearby.ts), and what the machine can
+ * make. Costs come from the pack first, then the nearby lockers; what is made goes in the pack, or a nearby locker
+ * when the pack is full. Esc, Tab, E or a click on the machine again closes it and play resumes.
  */
-import { MAX_STACK, WORKBENCH_RECIPES } from '../sim/items';
+import { MAX_STACK } from '../sim/items';
 import { slotsUsed } from '../sim/inventory';
 import { itemMeta } from './itemmeta';
+import { NEAR_SECTION, nearPanel, type NearInfo } from './nearpanel';
 import { iconHtml, makeTip, slotEl } from './slots';
 import { closeMenu, openMenu } from './uistate';
+
+export interface CrafterOption {
+  /** passed back to `act` */
+  id: string;
+  /** item shown as the result */
+  out: string;
+  label: string;
+  cost: Record<string, number>;
+  /** button word: Make, Plant, Harvest */
+  verb: string;
+  /** why it cannot be done right now apart from missing materials (e.g. the bed is already growing) */
+  blocked?: string;
+}
+
+export interface CrafterView {
+  /** a status line under the title (a Grow Cell's crop), or nothing */
+  status?: string;
+  hint: string;
+  options: CrafterOption[];
+}
 
 export interface CrafterHooks {
   pack(): Record<string, number>;
   packSlots(): number;
-  /** make one `id` at bench `machine`; false if refused (missing materials or a full pack) */
-  craft(machine: number, id: string): boolean;
-  /** room left in the pack for one more item */
-  room(id: string): number;
+  near(machine: number): NearInfo;
+  view(machine: number): CrafterView;
+  /** do option `id` at `machine`; returns an error to show, or null when it worked */
+  act(machine: number, id: string): string | null;
   onOpen(): void;
   onClose(): void;
 }
@@ -24,10 +47,11 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
   root.id = 'crafter-ui';
   root.hidden = true;
   root.innerHTML = `
-    <div class="bp-frame">
+    <div class="bp-frame three">
       <section class="bp-inv pack"><h2>Backpack<small>What you are carrying</small></h2><div class="bp-grid"></div><div class="bp-count"></div></section>
-      <section class="bp-inv bench"><h2><span class="title">Workbench</span><small>Click a recipe to make one</small></h2><div class="cr-list"></div><div class="bp-full"></div></section>
-      <div class="bp-hint">Esc, Tab or E to close</div>
+      ${NEAR_SECTION}
+      <section class="bp-inv bench"><h2><span class="title">Workbench</span><small class="hint"></small></h2><div class="cr-status"></div><div class="cr-list"></div><div class="bp-full"></div></section>
+      <div class="bp-hint">Materials come from your backpack first, then the storage next to the machine · Esc, Tab or E to close</div>
     </div>`;
   parent.appendChild(root);
   const frame = root.querySelector<HTMLElement>('.bp-frame')!;
@@ -35,7 +59,10 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
   const grid = root.querySelector<HTMLElement>('.pack .bp-grid')!;
   const count = root.querySelector<HTMLElement>('.pack .bp-count')!;
   const list = root.querySelector<HTMLElement>('.cr-list')!;
+  const statusEl = root.querySelector<HTMLElement>('.cr-status')!;
+  const hintEl = root.querySelector<HTMLElement>('.bench .hint')!;
   const full = root.querySelector<HTMLElement>('.bench .bp-full')!;
+  const near = nearPanel(root, tip);
   let bench: number | null = null;
   let flash = 0;
 
@@ -45,9 +72,18 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
     flash = window.setTimeout(() => (full.textContent = ''), 1800);
   }
 
+  let lastSig = '';
+  /** Redraw; the grids and recipe cards only when something in them changed, so a click is never lost to a rebuild. */
   function render() {
     if (bench === null) return;
     const items = hooks.pack();
+    const nearInfo = hooks.near(bench);
+    const view = hooks.view(bench);
+    statusEl.textContent = view.status ?? '';
+    statusEl.hidden = !view.status;
+    const sig = JSON.stringify([bench, items, hooks.packSlots(), nearInfo, view.hint, view.options]);
+    if (sig === lastSig) return;
+    lastSig = sig;
     grid.innerHTML = '';
     const cells: HTMLElement[] = [];
     for (const [id, qty] of Object.entries(items))
@@ -57,26 +93,38 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
     for (let i = 0; i < Math.max(slots, cells.length); i++)
       grid.appendChild(cells[i] ?? slotEl(tip, null, 0, ''));
     count.textContent = `${slotsUsed(items)} / ${slots} slots`;
+    near.render(nearInfo, 'Stored next to this machine: it uses this when your backpack runs short');
+    const stored = nearInfo.items;
+    hintEl.textContent = view.hint;
     list.innerHTML = '';
-    for (const r of WORKBENCH_RECIPES) {
-      const ok = Object.entries(r.cost).every(([k, n]) => (items[k] ?? 0) >= n);
-      const meta = itemMeta(r.id);
+    for (const r of view.options) {
+      const have = (k: string) => (items[k] ?? 0) + (stored[k] ?? 0);
+      const enough = Object.entries(r.cost).every(([k, n]) => have(k) >= n);
+      const ok = enough && !r.blocked;
+      const meta = itemMeta(r.out);
+      const carried = items[r.out] ?? 0;
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'cr-recipe' + (ok ? ' ok' : ' short');
-      card.innerHTML = `<div class="out">${iconHtml(r.id)}</div><div class="body"><div class="nm">${meta.label}<small>${
-        items[r.id] ? ` · ${items[r.id]} carried` : ''
-      }</small></div><div class="cost">${Object.entries(r.cost)
-        .map(
-          ([k, n]) =>
-            `<span class="${(items[k] ?? 0) >= n ? '' : 'lack'}" title="${itemMeta(k).label}">${iconHtml(k)}<i>${n}</i></span>`,
-        )
-        .join('')}</div></div><div class="st">${ok ? 'Make' : 'Missing'}</div>`;
-      card.title = meta.desc ?? '';
+      card.innerHTML = `<div class="out">${iconHtml(r.out)}</div><div class="body"><div class="nm">${r.label}<small>${
+        carried ? ` · ${carried} carried` : ''
+      }${stored[r.out] ? ` · ${stored[r.out]} stored` : ''}</small></div><div class="cost">${Object.entries(
+        r.cost,
+      )
+        .map(([k, n]) => {
+          const p = items[k] ?? 0;
+          const s = stored[k] ?? 0;
+          const from = p >= n ? '' : p + s >= n ? ' near' : ' lack';
+          const title = `${itemMeta(k).label}: needs ${n}, you have ${p} carried${s ? ` and ${s} stored nearby` : ''}`;
+          return `<span class="${from.trim()}" title="${title}">${iconHtml(k)}<i>${n}</i></span>`;
+        })
+        .join('')}</div></div><div class="st">${r.blocked ? '' : enough ? r.verb : 'Missing'}</div>`;
+      card.title = r.blocked ?? meta.desc ?? '';
       card.addEventListener('click', () => {
-        if (!ok) return say('You are missing materials for that');
-        if (!hooks.craft(bench!, r.id))
-          say(hooks.room(r.id) < 1 ? 'Your backpack is full' : 'Could not make that');
+        if (r.blocked) return say(r.blocked);
+        if (!enough) return say('You are missing materials for that');
+        const err = hooks.act(bench!, r.id);
+        if (err) say(err);
         render();
       });
       list.appendChild(card);
@@ -87,8 +135,12 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
     get isOpen() {
       return bench !== null;
     },
+    get machine() {
+      return bench;
+    },
     open(machine: number, name = 'Workbench') {
       bench = machine;
+      lastSig = '';
       root.querySelector<HTMLElement>('.title')!.textContent = name;
       root.hidden = false;
       tip.hide();
