@@ -8,6 +8,7 @@ import { getSettings, setSettings } from '../settings';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from '../render/quality';
 import { closeMenu, isMenuOpen, isPaused, onMenuChange, openMenu } from './state';
 import { createGlobe, type Globe } from './globe';
+import { LATEST_UPDATES } from './updates';
 
 export type StartChoice = { mode: 'new'; name: string; slot: number } | { mode: 'load'; save: SaveData };
 
@@ -167,6 +168,14 @@ export function runStartMenu(): Promise<StartChoice> {
         btn('Settings', () => show(settingsPanel(home))),
         btn('Credits', () => show(creditsPanel(home))),
       );
+      if (LATEST_UPDATES.length) {
+        const news = el('div', 'rg-news');
+        news.append(el('h3', '', "What's new"));
+        const list = el('ul');
+        for (const u of LATEST_UPDATES) list.append(el('li', '', esc(u)));
+        news.append(list);
+        card.append(news);
+      }
       show(card);
     };
 

@@ -270,3 +270,29 @@ body.paused #hotbar {
   accent-color: #8bd06a;
   justify-self: end;
 }
+
+/* start menu: the last few updates, under the buttons */
+.rg-news {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #ffffff1a;
+  text-align: left;
+}
+.rg-news h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #8bd06a;
+}
+.rg-news ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  opacity: 0.85;
+}
+.rg-news li + li {
+  margin-top: 5px;
+}
