@@ -21,15 +21,27 @@ export interface ContainerHooks {
   onClose(): void;
   /** Why `id` cannot go into this container (a machine that only takes its input), or null. */
   refusePut?(key: string, id: string): string | null;
-  /** A status line and, for a level 3 Extractor, the resources to choose from. */
-  machineInfo?(
-    key: string,
-  ): { status: string; choices?: { id: string; label: string; on: boolean }[] } | null;
+  /**
+   * A status line and, for a level 3 Extractor, the resources to choose from; for the Destroyer, its button and its
+   * on/off settings.
+   */
+  machineInfo?(key: string): MachineInfo | null;
   choose?(key: string, id: string): void;
+  /** A machine button was pressed (the Destroyer's Destroy). */
+  act?(key: string, id: string): void;
+  /** A machine setting was switched (the Destroyer's "Destroy when full"). */
+  toggle?(key: string, id: string, on: boolean): void;
   /** For a machine that uses nearby storage (the Compost Bin): what the lockers next to it hold. */
   nearby?(key: string): NearInfo | null;
   /** nearby locker -> container; false if refused */
   putNear?(key: string, id: string): boolean;
+}
+
+export interface MachineInfo {
+  status: string;
+  choices?: { id: string; label: string; on: boolean }[];
+  actions?: { id: string; label: string; disabled?: boolean; danger?: boolean }[];
+  toggles?: { id: string; label: string; on: boolean }[];
 }
 
 export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
@@ -41,7 +53,7 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
       <section class="bp-inv pack"><h2>Backpack<small>Click to store</small></h2><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
       <div class="bp-move">⇄</div>
       ${NEAR_SECTION}
-      <section class="bp-inv box"><h2><span class="title">Container</span><small>Click to take</small></h2><div class="bp-machine"><div class="bp-status"></div><div class="bp-choices"></div></div><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
+      <section class="bp-inv box"><h2><span class="title">Container</span><small>Click to take</small></h2><div class="bp-machine"><div class="bp-status"></div><div class="bp-choices"></div><div class="bp-actions"></div></div><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
       <div class="bp-hint">Click an item to move it · Esc, Tab or E to close</div>
     </div>`;
   parent.appendChild(root);
@@ -58,6 +70,7 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
   const machineEl = root.querySelector<HTMLElement>('.bp-machine')!;
   const statusEl = root.querySelector<HTMLElement>('.bp-status')!;
   const choicesEl = root.querySelector<HTMLElement>('.bp-choices')!;
+  const actionsEl = root.querySelector<HTMLElement>('.bp-actions')!;
   const nearSec = root.querySelector<HTMLElement>('.near')!;
   const near = nearPanel(root, tip);
   let key: string | null = null;
@@ -143,6 +156,39 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
             render();
           });
           choicesEl.appendChild(b);
+        }
+      }
+      const asig = JSON.stringify([info.actions ?? [], info.toggles ?? []]);
+      if (actionsEl.dataset.sig !== asig) {
+        actionsEl.dataset.sig = asig;
+        actionsEl.innerHTML = '';
+        for (const a of info.actions ?? []) {
+          const b = document.createElement('button');
+          b.textContent = a.label;
+          b.className = `act${a.danger ? ' danger' : ''}`;
+          b.dataset.id = a.id;
+          b.disabled = !!a.disabled;
+          b.addEventListener('click', () => {
+            hooks.act?.(k, a.id);
+            render();
+          });
+          actionsEl.appendChild(b);
+        }
+        for (const t of info.toggles ?? []) {
+          const l = document.createElement('label');
+          l.className = 'toggle';
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.checked = t.on;
+          box.dataset.id = t.id;
+          box.addEventListener('change', () => {
+            hooks.toggle?.(k, t.id, box.checked);
+            render();
+          });
+          const knob = document.createElement('span');
+          knob.className = 'switch';
+          l.append(box, knob, document.createTextNode(t.label));
+          actionsEl.appendChild(l);
         }
       }
     }

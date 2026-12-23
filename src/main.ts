@@ -90,10 +90,12 @@ import {
   BREATHER_RADIUS,
   COMPOST_SECONDS,
   CONDENSER_SECONDS,
+  DESTROYER_SLOTS,
   EXTRACTOR_SECONDS,
   FIBER_PER_COMPOST,
   extractChoices,
   isCondenser,
+  isDestroyer,
   breatherAt,
   cuttableGrassAt,
   grassFullness,
@@ -621,11 +623,26 @@ const containerUI = createContainerUI(document.body, {
     const m = machineOfKey(k);
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
+    if (m && isDestroyer(m)) return null;
     return 'The Extractor fills itself: take things out';
   },
   machineInfo: (k) => {
     const m = machineOfKey(k);
-    if (!m || (!isExtractor(m) && !isCompost(m) && !isCondenser(m))) return null;
+    if (!m || (!isExtractor(m) && !isCompost(m) && !isCondenser(m) && !isDestroyer(m))) return null;
+    if (isDestroyer(m)) {
+      const n = slotsUsed(world.containers[k] ?? {});
+      return {
+        status: !m.working
+          ? "No power: the zone's machines need more energy than its generators make"
+          : n === 0
+            ? m.autoDestroy
+              ? `Put in things you don't need: they are destroyed when all ${DESTROYER_SLOTS} slots are full`
+              : "Put in things you don't need, then press Destroy"
+            : `${n} of ${DESTROYER_SLOTS} slots full · Destroy removes them for good`,
+        actions: [{ id: 'destroy', label: 'Destroy', danger: true, disabled: !m.working || n === 0 }],
+        toggles: [{ id: 'auto', label: 'Destroy when full', on: !!m.autoDestroy }],
+      };
+    }
     const lvl = levelOfMachine(m);
     if (!m.working)
       return { status: "No power: the zone's machines need more energy than its generators make" };
@@ -670,6 +687,14 @@ const containerUI = createContainerUI(document.body, {
     const m = machineOfKey(k);
     if (m) applyCommand(world, { type: 'setExtractorChoice', id: m.id, item: id });
   },
+  act: (k, id) => {
+    const m = machineOfKey(k);
+    if (m && id === 'destroy') applyCommand(world, { type: 'destroyItems', id: m.id });
+  },
+  toggle: (k, id, on) => {
+    const m = machineOfKey(k);
+    if (m && id === 'auto') applyCommand(world, { type: 'setAutoDestroy', id: m.id, on });
+  },
   nearby: (k) => {
     const m = machineOfKey(k);
     return m && usesNearby(m) ? nearInfo(m) : null;
@@ -692,7 +717,32 @@ function machineOfKey(k: string): Machine | null {
 }
 /** Machines whose slots open on E or left click. */
 const opensSlots = (m: Machine) =>
-  MACHINE_DATA[m.type].family === 'storage' || isExtractor(m) || isCompost(m) || isCondenser(m);
+  MACHINE_DATA[m.type].family === 'storage' ||
+  isExtractor(m) ||
+  isCompost(m) ||
+  isCondenser(m) ||
+  isDestroyer(m);
+/** Items each Destroyer had destroyed when last looked at: a rise means it just shredded something. */
+const destroyedSeen = new Map<number, number>();
+function listenForDestroyers() {
+  for (const m of world.machines) {
+    if (!isDestroyer(m)) continue;
+    const n = m.made ?? 0;
+    const was = destroyedSeen.get(m.id);
+    destroyedSeen.set(m.id, n);
+    if (was !== undefined && n > was) {
+      const d = MACHINE_DATA[m.type];
+      audio.play('destroyer-shred', { pos: [m.x, m.y + d.h * 0.7, m.z], volume: 0.9 });
+      machines.burst(m.id, 2.2);
+      const what = n - was === 1 ? '1 item' : `${n - was} items`;
+      toast(
+        m.autoDestroy && containerUI.key !== `machine:${m.id}`
+          ? `Destroyer full: ${what} destroyed`
+          : `${what} destroyed`,
+      );
+    }
+  }
+}
 /** What the "Nearby storage" column of a machine screen shows: the Storage lockers next to machine `m`. */
 function nearInfo(m: Machine): NearInfo {
   const d = MACHINE_DATA[m.type];
@@ -1659,6 +1709,7 @@ function frame(now: number) {
 
   const alpha = stepper.advance(dt, (step) => {
     stepWorld(world, !freezeTime);
+    listenForDestroyers();
     if (isPaused()) return;
     player.step(step, isMenuOpen() ? noInput() : input());
     const px = player.pos.x;

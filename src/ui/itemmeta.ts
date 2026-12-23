@@ -45,6 +45,8 @@ const ITEM_DESC: Record<string, string> = {
   compost: 'Rich soil from the Compost Bin. A Grow Cell needs one with every seed.',
   sea_glass:
     'Frosted glass worn smooth by a sea that dried up long ago. Found only around the Lantern, or dug by an Extractor standing near it. The Water Condenser and later machines need it.',
+  cobalt:
+    'Blue-black ore the old pumps drew up from deep under the dam, left frozen into the ground around the Pumphouse. Found only there, or dug by an Extractor standing near it. The Destroyer and later machines need it.',
 };
 
 const prettify = (id: string) =>

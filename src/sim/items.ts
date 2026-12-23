@@ -6,6 +6,7 @@ export type ItemId =
   | 'clay'
   | 'water_crystal'
   | 'sea_glass'
+  | 'cobalt'
   | 'fiber'
   | 'cell'
   | 'circuit'
@@ -29,6 +30,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   water_crystal: { label: 'Water Crystal', color: '#6cc8ee', glyph: 'Wc' },
   // only lies around the Lantern: the Water Condenser needs it, so building one means a trip out (Matt, 2026-12-23)
   sea_glass: { label: 'Sea Glass', color: '#86d8c4', glyph: 'Sg' },
+  // only lies around the Pumphouse: the Destroyer and later machines need it (Matt, 2026-12-23)
+  cobalt: { label: 'Cobalt Ore', color: '#4f74d9', glyph: 'Co' },
   fiber: { label: 'Plant Fiber', color: '#79b85a', glyph: 'Fb' },
   cell: { label: 'Power Cell', color: '#5ad1e6', glyph: 'Pc' },
   circuit: { label: 'Circuit Board', color: '#3fa56a', glyph: 'Cb' },

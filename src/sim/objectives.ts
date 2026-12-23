@@ -5,9 +5,10 @@
 import { LANDMARK_BY_ID, type LandmarkId } from './landmark-data';
 import { STARTER_CACHE } from './caches';
 import type { WorldState } from './world';
-import { SEA_GLASS_COST } from './recipes';
+import { COBALT_COST, SEA_GLASS_COST } from './recipes';
 
 const SEA_GLASS_FOR_CONDENSER = SEA_GLASS_COST.water_condenser;
+const COBALT_FOR_DESTROYER = COBALT_COST.destroyer;
 
 export interface Objective {
   id: string;
@@ -69,6 +70,14 @@ export const OBJECTIVES: Objective[] = [
     id: 'pumphouse',
     text: 'Explore the Pumphouse behind the ridge',
     done: (w) => (w.visited ?? []).includes('pumphouse'),
+    goal: lm('pumphouse'),
+  },
+  {
+    // the Destroyer needs Cobalt Ore, which lies only around the Pumphouse (Matt, 2026-12-23)
+    id: 'cobalt',
+    text: 'Gather Cobalt Ore around the Pumphouse and build a Destroyer',
+    done: (w) => w.machines.some((m) => m.type === 'destroyer'),
+    progress: (w) => `${Math.min(COBALT_FOR_DESTROYER, w.items.cobalt ?? 0)}/${COBALT_FOR_DESTROYER}`,
     goal: lm('pumphouse'),
   },
 ];
