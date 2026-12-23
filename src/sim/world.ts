@@ -35,7 +35,7 @@ import {
 } from './vitality';
 import { applyPower } from './energy';
 import {
-  EXTRACT_CHOICES,
+  extractChoices,
   SEED_RETURN_CHANCE,
   acceptsInput,
   isExtractor,
@@ -463,7 +463,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
     case 'setExtractorChoice': {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m || !isExtractor(m) || (MACHINE_DATA[m.type].level || 1) < 3) return false;
-      if (!EXTRACT_CHOICES.includes(cmd.item)) return false;
+      if (!extractChoices(m).includes(cmd.item)) return false;
       if (m.choice !== cmd.item) m.progress = 0;
       m.choice = cmd.item;
       return true;

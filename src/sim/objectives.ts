@@ -5,6 +5,9 @@
 import { LANDMARK_BY_ID, type LandmarkId } from './landmark-data';
 import { STARTER_CACHE } from './caches';
 import type { WorldState } from './world';
+import { SEA_GLASS_COST } from './recipes';
+
+const SEA_GLASS_FOR_CONDENSER = SEA_GLASS_COST.water_condenser;
 
 export interface Objective {
   id: string;
@@ -54,6 +57,15 @@ export const OBJECTIVES: Objective[] = [
     goal: lm('lantern'),
   },
   {
+    // the Water Condenser needs Sea Glass, which lies only around the Lantern (Matt, 2026-12-23)
+    id: 'sea_glass',
+    text: 'Gather Sea Glass around the Lantern and build a Water Condenser',
+    done: (w) => w.machines.some((m) => m.type === 'water_condenser'),
+    progress: (w) =>
+      `${Math.min(SEA_GLASS_FOR_CONDENSER, w.items.sea_glass ?? 0)}/${SEA_GLASS_FOR_CONDENSER}`,
+    goal: lm('lantern'),
+  },
+  {
     id: 'pumphouse',
     text: 'Explore the Pumphouse behind the ridge',
     done: (w) => (w.visited ?? []).includes('pumphouse'),
@@ -68,7 +80,7 @@ export function reachedLandmarks(w: WorldState, x: number, z: number): LandmarkI
   const out: LandmarkId[] = [];
   for (const o of OBJECTIVES) {
     if (!o.goal || o.goal.landmark === 'vault') continue;
-    if ((w.visited ?? []).includes(o.goal.landmark)) continue;
+    if ((w.visited ?? []).includes(o.goal.landmark) || out.includes(o.goal.landmark)) continue;
     if (Math.hypot(x - o.goal.x, z - o.goal.z) < VISIT_RADIUS) out.push(o.goal.landmark);
   }
   return out;

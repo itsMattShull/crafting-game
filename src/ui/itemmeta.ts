@@ -18,6 +18,11 @@ const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
     desc: 'Clean drinking water, melted down from water crystals at a Workbench. Use it to restore 40 water.',
     color: '#5fb7e5',
   },
+  water_bottle: {
+    label: 'Water Bottle',
+    desc: 'Clean water wrung from the air by a Water Condenser. Use it to restore 40 water.',
+    color: '#4fa9e0',
+  },
   berry: {
     label: 'Berries',
     desc: 'Sweet, tart and hardy. Restores 15 health and a little water.',
@@ -43,6 +48,8 @@ const ITEM_DESC: Record<string, string> = {
   fiber: 'Tough plant fiber, cut from Grass Spreader grass with the Shovel. Feeds the Compost Bin.',
   seed: 'Plant one in a Grow Cell with one compost to grow food.',
   compost: 'Rich soil from the Compost Bin. A Grow Cell needs one with every seed.',
+  sea_glass:
+    'Frosted glass worn smooth by a sea that dried up long ago. Found only around the Lantern, or dug by an Extractor standing near it. The Water Condenser and later machines need it.',
 };
 
 const prettify = (id: string) =>

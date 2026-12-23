@@ -96,6 +96,8 @@ export function respawnPlayer(p: PlayerState): void {
 /** Consumables: what they restore. Ids match world.items keys. */
 export const CONSUMABLES: Record<string, Partial<Vitals>> = {
   water_flask: { water: 40 },
+  // filled by the Water Condenser (Matt, 2026-12-23)
+  water_bottle: { water: 40 },
   berry: { water: 5, health: 15 },
   potato: { water: 2, health: 30 },
   gourd: { water: 15, health: 20 },

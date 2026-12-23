@@ -5,6 +5,7 @@ export type ItemId =
   | 'silica'
   | 'clay'
   | 'water_crystal'
+  | 'sea_glass'
   | 'fiber'
   | 'cell'
   | 'circuit'
@@ -26,6 +27,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   silica: { label: 'Dust Silica', color: '#d9c7a0', glyph: 'Si' },
   clay: { label: 'Clay', color: '#c0694a', glyph: 'Cl' },
   water_crystal: { label: 'Water Crystal', color: '#6cc8ee', glyph: 'Wc' },
+  // only lies around the Lantern: the Water Condenser needs it, so building one means a trip out (Matt, 2026-12-23)
+  sea_glass: { label: 'Sea Glass', color: '#86d8c4', glyph: 'Sg' },
   fiber: { label: 'Plant Fiber', color: '#79b85a', glyph: 'Fb' },
   cell: { label: 'Power Cell', color: '#5ad1e6', glyph: 'Pc' },
   circuit: { label: 'Circuit Board', color: '#3fa56a', glyph: 'Cb' },

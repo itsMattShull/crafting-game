@@ -3,6 +3,7 @@
  * the Reclaimer.
  * Positions are a pure function of the seed; the world only stores which ones were taken (`world.gathered`).
  * A denser field lies just outside the Vault so the first minutes have something to collect.
+ * Sea Glass lies nowhere else but on the ground around the Lantern (see `seaGlassNodes`).
  */
 import { hash2 } from './rng';
 import { CHUNK_SIZE, normalAt } from './terrain';
@@ -49,6 +50,19 @@ function clear(x: number, z: number, seed: number): boolean {
   }
   return normalAt(x, z, seed)[1] > 0.86;
 }
+
+/**
+ * Sea Glass: frosted glass from the old sea, found only around the Lantern (the lighthouse). The Water Condenser
+ * and later-tier machines need it, so the player has to walk out there (Matt, 2026-12-23). Never in the random
+ * scatter or caches; an Extractor digs it only when it stands near the Lantern (`inSeaGlassZone`). The ground
+ * pieces lie in a ring round the lighthouse, outside its levelled pad.
+ */
+const lantern = LANDMARKS.find((l) => l.id === 'lantern')!;
+export const SEA_GLASS_FIELD = { r0: 24, r1: 85, count: 20 };
+/** An Extractor standing within this many metres of the Lantern digs up Sea Glass too. */
+export const SEA_GLASS_ZONE = 130;
+export const inSeaGlassZone = (x: number, z: number) =>
+  Math.hypot(x - lantern.x, z - lantern.z) < SEA_GLASS_ZONE;
 
 const byChunk = new Map<string, ResourceNode[]>();
 
@@ -98,6 +112,8 @@ export function resourceNodes(cx: number, cz: number, seed: number): ResourceNod
   }
   for (const n of fieldNodes(seed))
     if (Math.floor(n.x / CHUNK_SIZE) === cx && Math.floor(n.z / CHUNK_SIZE) === cz) out.push(n);
+  for (const n of seaGlassNodes(seed))
+    if (Math.floor(n.x / CHUNK_SIZE) === cx && Math.floor(n.z / CHUNK_SIZE) === cz) out.push(n);
   byChunk.set(ck, out);
   return out;
 }
@@ -133,8 +149,29 @@ function fieldNodes(seed: number): ResourceNode[] {
   return nodes;
 }
 
+let glass: { seed: number; nodes: ResourceNode[] } | null = null;
+/** The Sea Glass round the Lantern: a pure function of the seed, keyed `g<i>`. */
+export function seaGlassNodes(seed: number): ResourceNode[] {
+  if (glass?.seed === seed) return glass.nodes;
+  const { r0, r1, count } = SEA_GLASS_FIELD;
+  const nodes: ResourceNode[] = [];
+  for (let i = 0; i < 600 && nodes.length < count; i++) {
+    const a = hash2(i, 21, seed) * Math.PI * 2;
+    // the first few lie close, so a player who reaches the Lantern spots some straight away
+    const r = r0 + hash2(i, 22, seed) * (r1 - r0) * (nodes.length < 5 ? 0.3 : 1);
+    const x = lantern.x + Math.sin(a) * r;
+    const z = lantern.z + Math.cos(a) * r;
+    if (!clear(x, z, seed) || nodes.some((n) => Math.hypot(n.x - x, n.z - z) < 4)) continue;
+    const t = hash2(i, 23, seed);
+    nodes.push({ key: `g${i}`, item: 'sea_glass', x, z, rot: t * 40, v: hash2(i, 24, seed) });
+  }
+  glass = { seed, nodes };
+  return nodes;
+}
+
 export function findResource(key: string, seed: number): ResourceNode | null {
   if (key.startsWith('f')) return fieldNodes(seed).find((n) => n.key === key) ?? null;
+  if (key.startsWith('g')) return seaGlassNodes(seed).find((n) => n.key === key) ?? null;
   const m = /^[rs](-?\d+)_(-?\d+)_\d+$/.exec(key);
   if (!m) return null;
   return resourceNodes(Number(m[1]), Number(m[2]), seed).find((n) => n.key === key) ?? null;

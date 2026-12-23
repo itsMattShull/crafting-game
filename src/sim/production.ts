@@ -6,6 +6,8 @@
  * - A Grass Spreader grows grass the player can cut with the Shovel for plant fiber.
  * - A Breather keeps the air breathable within its radius.
  * - Grow Cells grow their crop.
+ * - The Water Condenser fills its slots with Water Bottles (left click or E opens them).
+ * - Extractors near the Lantern also dig Sea Glass (Matt, 2026-12-23).
  * Pure data and maths: no DOM, no three.js.
  */
 import { BASIC_RESOURCES, type Items } from './items';
@@ -13,6 +15,7 @@ import { addTo, roomFor, takeFrom } from './inventory';
 import { MACHINE_DATA } from './machine-defs';
 import { CROP_STAGE_SECONDS, type Machine } from './machines';
 import { hash2 } from './rng';
+import { inSeaGlassZone } from './resources';
 
 export const EXTRACTOR_SLOTS = [4, 8, 12];
 /** Seconds per item by level. */
@@ -33,8 +36,19 @@ const L2_POOL: [string, number][] = [
   ['alloy', 0.8],
   ['water_crystal', 0.5],
 ];
-/** What a level 3 Extractor can be set to dig. */
+/** What a level 3 Extractor can be set to dig (plus Sea Glass near the Lantern, see `extractChoices`). */
 export const EXTRACT_CHOICES: readonly string[] = BASIC_RESOURCES;
+/** Weight of Sea Glass in the level 1 and level 2 pools of an Extractor standing near the Lantern. */
+const SEA_GLASS_WEIGHT = [1, 1.5];
+const nearLantern = (m: Pick<Machine, 'x' | 'z'>) => inSeaGlassZone(m.x, m.z);
+/** What this level 3 Extractor may be set to dig: the basics, and Sea Glass when it stands near the Lantern. */
+export function extractChoices(m: Pick<Machine, 'x' | 'z'>): readonly string[] {
+  return nearLantern(m) ? [...EXTRACT_CHOICES, 'sea_glass'] : EXTRACT_CHOICES;
+}
+
+export const CONDENSER_SLOTS = 4;
+/** Seconds the Water Condenser takes to fill one Water Bottle. */
+export const CONDENSER_SECONDS = 120;
 
 export const COMPOST_SLOTS = 6;
 export const COMPOST_SECONDS = 45;
@@ -58,14 +72,16 @@ export const isExtractor = (m: Pick<Machine, 'type'>) => family(m) === 'extracto
 export const isCompost = (m: Pick<Machine, 'type'>) => family(m) === 'compost_bin';
 export const isBreather = (m: Pick<Machine, 'type'>) => family(m) === 'breather';
 export const isGrassSpreader = (m: Pick<Machine, 'type'>) => family(m) === 'grass';
+export const isCondenser = (m: Pick<Machine, 'type'>) => family(m) === 'water_condenser';
 
 /** Slots of a producing machine's container (0 when it has none). */
 export function producerSlots(m: Pick<Machine, 'type'>): number {
   if (isExtractor(m)) return EXTRACTOR_SLOTS[levelOfMachine(m) - 1] ?? EXTRACTOR_SLOTS[0];
   if (isCompost(m)) return COMPOST_SLOTS;
+  if (isCondenser(m)) return CONDENSER_SLOTS;
   return 0;
 }
-/** May the player put `id` into this machine? (Extractors are take-only; the Compost Bin takes fiber.) */
+/** May the player put `id` into this machine? (Extractors and the Condenser are take-only; the Compost Bin takes fiber.) */
 export function acceptsInput(m: Pick<Machine, 'type'>, id: string): boolean {
   return isCompost(m) && id === 'fiber';
 }
@@ -80,10 +96,11 @@ function pick(pool: [string, number][], r: number): string {
 /** The next thing an Extractor digs up (deterministic from the seed, the machine and its count). */
 export function extractorOutput(m: Machine, seed: number): string {
   const lvl = levelOfMachine(m);
-  if (lvl >= 3 && m.choice && EXTRACT_CHOICES.includes(m.choice)) return m.choice;
+  if (lvl >= 3 && m.choice && extractChoices(m).includes(m.choice)) return m.choice;
   if (lvl >= 3) return 'scrap';
   const r = hash2(m.id * 7 + 3, m.made ?? 0, seed);
-  return pick(lvl === 2 ? L2_POOL : L1_POOL, r);
+  const pool = lvl === 2 ? L2_POOL : L1_POOL;
+  return pick(nearLantern(m) ? [...pool, ['sea_glass', SEA_GLASS_WEIGHT[lvl - 1]]] : pool, r);
 }
 
 /** Advance every working machine's process by `dt` seconds. `boxes` holds machine containers by `machine:<id>`. */
@@ -113,6 +130,15 @@ export function stepProduction(
       m.progress = Math.min(period, (m.progress ?? 0) + dt);
       if (m.progress >= period && roomFor(next, producerSlots(m), box) > 0) {
         addTo(box, next, 1);
+        m.made = (m.made ?? 0) + 1;
+        m.progress = 0;
+      }
+    } else if (fam === 'water_condenser') {
+      const box = (boxes[`machine:${m.id}`] ??= {});
+      // a full condenser waits with its next bottle ready
+      m.progress = Math.min(CONDENSER_SECONDS, (m.progress ?? 0) + dt);
+      if (m.progress >= CONDENSER_SECONDS && roomFor('water_bottle', CONDENSER_SLOTS, box) > 0) {
+        addTo(box, 'water_bottle', 1);
         m.made = (m.made ?? 0) + 1;
         m.progress = 0;
       }
