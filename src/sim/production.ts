@@ -6,7 +6,7 @@
  * - A Grass Spreader grows grass the player can cut with the Shovel for plant fiber.
  * - A Breather keeps the air breathable within its radius.
  * - Grow Cells grow their crop.
- * - The Water Condenser fills its slots with Water Bottles (left click or E opens them).
+ * - The Water Condenser fills its slots with Water Flasks (left click or E opens them).
  * - Extractors near the Lantern also dig Sea Glass (Matt, 2026-12-23).
  * Pure data and maths: no DOM, no three.js.
  */
@@ -47,7 +47,7 @@ export function extractChoices(m: Pick<Machine, 'x' | 'z'>): readonly string[] {
 }
 
 export const CONDENSER_SLOTS = 4;
-/** Seconds the Water Condenser takes to fill one Water Bottle. */
+/** Seconds the Water Condenser takes to fill one Water Flask. */
 export const CONDENSER_SECONDS = 120;
 
 export const COMPOST_SLOTS = 6;
@@ -135,10 +135,10 @@ export function stepProduction(
       }
     } else if (fam === 'water_condenser') {
       const box = (boxes[`machine:${m.id}`] ??= {});
-      // a full condenser waits with its next bottle ready
+      // a full condenser waits with its next flask ready
       m.progress = Math.min(CONDENSER_SECONDS, (m.progress ?? 0) + dt);
-      if (m.progress >= CONDENSER_SECONDS && roomFor('water_bottle', CONDENSER_SLOTS, box) > 0) {
-        addTo(box, 'water_bottle', 1);
+      if (m.progress >= CONDENSER_SECONDS && roomFor('water_flask', CONDENSER_SLOTS, box) > 0) {
+        addTo(box, 'water_flask', 1);
         m.made = (m.made ?? 0) + 1;
         m.progress = 0;
       }

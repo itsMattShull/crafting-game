@@ -160,7 +160,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
     // sea glass is not shrunk: exactly 3, found only around the Lantern (see SEA_GLASS_COST)
     cost: { scrap: 10, silica: 4, circuit: 1 },
     unlock: 0,
-    text: 'Wrings drinking water out of the air into Water Bottles: open it to take them. Needs Sea Glass, found only around the Lantern.',
+    text: 'Wrings drinking water out of the air into Water Flasks: open it to take them. Needs Sea Glass, found only around the Lantern.',
   },
   extractor: {
     cost: { scrap: 12, alloy: 2, circuit: 1 },

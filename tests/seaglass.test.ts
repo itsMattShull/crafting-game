@@ -131,24 +131,24 @@ describe('Extractor near the Lantern', () => {
 });
 
 describe('Water Condenser', () => {
-  it('fills Water Bottles while powered, stops when full, and only gives', () => {
+  it('fills Water Flasks while powered, stops when full, and only gives', () => {
     const w = createWorld(7);
     w.free = true;
     placeNear(w, 'solar_panel', 0, 30, 6);
     const c = placeNear(w, 'water_condenser', 0, 30, 12);
     const key = `machine:${c.id}`;
     run(w, CONDENSER_SECONDS + 1);
-    expect(w.containers[key]).toEqual({ water_bottle: 1 });
+    expect(w.containers[key]).toEqual({ water_flask: 1 });
     run(w, CONDENSER_SECONDS * (CONDENSER_SLOTS + 2));
-    expect(w.containers[key]).toEqual({ water_bottle: CONDENSER_SLOTS });
+    expect(w.containers[key]).toEqual({ water_flask: CONDENSER_SLOTS });
     w.items = { scrap: 1 };
     expect(applyCommand(w, { type: 'transfer', container: key, id: 'scrap', dir: 'put' })).toBe(false);
-    expect(applyCommand(w, { type: 'transfer', container: key, id: 'water_bottle', dir: 'take' })).toBe(true);
-    expect(w.items.water_bottle).toBe(1);
+    expect(applyCommand(w, { type: 'transfer', container: key, id: 'water_flask', dir: 'take' })).toBe(true);
+    expect(w.items.water_flask).toBe(1);
     // drinking one restores water
-    expect(CONSUMABLES.water_bottle.water).toBe(40);
+    expect(CONSUMABLES.water_flask.water).toBe(40);
     w.player.vitals.water = 30;
-    expect(applyCommand(w, { type: 'useItem', id: 'water_bottle' })).toBe(true);
+    expect(applyCommand(w, { type: 'useItem', id: 'water_flask' })).toBe(true);
     expect(w.player.vitals.water).toBe(70);
   });
   it('needs Sea Glass to build', () => {

@@ -592,13 +592,7 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
     return out;
   },
   water_flask: () => [
-    ['water', new THREE.CylinderGeometry(0.075, 0.08, 0.2, 24).translate(0, 0.1, 0)],
-    ['steel', new THREE.CylinderGeometry(0.03, 0.045, 0.05, 16).translate(0, 0.225, 0)],
-    ['rubber', new THREE.CylinderGeometry(0.034, 0.034, 0.03, 16).translate(0, 0.262, 0)],
-    ['rubber', new THREE.CylinderGeometry(0.082, 0.082, 0.025, 24).translate(0, 0.06, 0)],
-  ],
-  water_bottle: () => [
-    // a clear bottle with a blue cap, three-quarters full
+    // a clear bottle with a blue cap, three-quarters full (Matt, 2026-12-23: this look replaced the old steel flask)
     ['water', new THREE.CylinderGeometry(0.052, 0.052, 0.2, 24).translate(0, 0.105, 0)],
     ['bottle', new THREE.CylinderGeometry(0.058, 0.058, 0.26, 24).translate(0, 0.135, 0)],
     ['bottle', new THREE.CylinderGeometry(0.026, 0.058, 0.06, 24).translate(0, 0.295, 0)],

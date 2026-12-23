@@ -620,7 +620,7 @@ const containerUI = createContainerUI(document.body, {
     if (containerAccepts(world, k, id)) return null;
     const m = machineOfKey(k);
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
-    if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the bottles out';
+    if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
     return 'The Extractor fills itself: take things out';
   },
   machineInfo: (k) => {
@@ -633,8 +633,8 @@ const containerUI = createContainerUI(document.body, {
       const full = (m.progress ?? 0) >= CONDENSER_SECONDS;
       return {
         status: full
-          ? 'Full: take a bottle out to keep condensing'
-          : `Condensing water · next bottle in ${Math.max(0, Math.ceil(CONDENSER_SECONDS - (m.progress ?? 0)))}s`,
+          ? 'Full: take a flask out to keep condensing'
+          : `Condensing water · next flask in ${Math.max(0, Math.ceil(CONDENSER_SECONDS - (m.progress ?? 0)))}s`,
       };
     }
     if (isCompost(m)) {
