@@ -890,6 +890,26 @@ const interaction: SoundDef[] = [
     make: () => D.normalize([reclaimBuzz()], 0.5),
   },
   {
+    id: 'torch-click',
+    category: 'Interaction',
+    title: 'Reclaimer flashlight switch',
+    desc: 'A small, solid thumb switch: a light tick as it is pressed, then a firmer low clack as it latches, with a faint body knock. Short and dry, quiet enough to toggle often.',
+    make: () => {
+      const out = D.buf(0.16);
+      D.mixInto(out, click(new Rng(41), 3200, 0.0012, 0.012), 0, 0.5);
+      D.mixInto(out, D.lp(click(new Rng(42), 900, 0.003, 0.03), 4200), 0.028, 0.9);
+      D.mixInto(
+        out,
+        D.tone(2300, 0.03, [1, 0.4], (t) => Math.exp(-t / 0.005) * Math.min(1, t / 0.0005)),
+        0.028,
+        0.18,
+      );
+      D.mixInto(out, thump(180, 0.06, 0.012, 0.7), 0.028, 0.45);
+      // warm, like the other tool sounds: nothing much above ~3.5 kHz
+      return finishShot(D.lp(out, 3400, 0.6), 0.6, 0.03);
+    },
+  },
+  {
     id: 'craft-complete',
     category: 'Interaction',
     title: 'Craft complete',
