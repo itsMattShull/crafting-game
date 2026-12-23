@@ -270,9 +270,10 @@ function shrink(c: Cost): Cost {
 /**
  * Sea Glass (only found around the Lantern) goes into the Water Condenser and every later-tier machine
  * (Matt, 2026-12-23), so building past the first tier means trips out to the lighthouse. Exact counts, added after
- * COST_DIVISOR and level scaling: more for machines that unlock later.
+ * COST_DIVISOR and level scaling: more for machines that unlock later. The Vi and Energy screens take 1 each
+ * (Matt, 2026-12-23).
  */
-export const SEA_GLASS_COST: Record<string, number> = { water_condenser: 3 };
+export const SEA_GLASS_COST: Record<string, number> = { water_condenser: 3, vi_screen: 1, energy_screen: 1 };
 export function seaGlassFor(id: string, unlock: number): number {
   if (SEA_GLASS_COST[id] !== undefined) return SEA_GLASS_COST[id];
   if (!Number.isFinite(unlock) || unlock < 10_000) return 0;
