@@ -165,7 +165,13 @@ const FAMILIES: Record<string, FamilyInfo> = {
   extractor: {
     cost: { scrap: 12, alloy: 2, circuit: 1 },
     unlock: [0, 2_000, 50_000],
-    text: "Digs basic resources out of the ground into its slots. Level 1 finds random basics, level 2 mostly the basin's commonest (scrap), level 3 lets you choose.",
+    text: "Digs basic resources out of the ground into its slots. Level 1 finds random basics, level 2 mostly the basin's commonest (scrap), level 3 lets you choose. Near the Lantern it also digs Sea Glass, near the Pumphouse Cobalt Ore.",
+  },
+  destroyer: {
+    // cobalt is not shrunk: exactly 3, found only around the Pumphouse (see COBALT_COST)
+    cost: { scrap: 10, alloy: 4, circuit: 2 },
+    unlock: 0,
+    text: 'Shreds whatever you put in it when you press its button. Turn on "Destroy when full" and it empties itself whenever its slots fill up. Needs Cobalt Ore, found only around the Pumphouse.',
   },
   assembler: {
     cost: { scrap: 14, alloy: 4, circuit: 3 },
@@ -284,6 +290,21 @@ export function seaGlassFor(id: string, unlock: number): number {
   return 5;
 }
 
+/**
+ * Cobalt Ore (only found around the Pumphouse) goes into the Destroyer and the later-tier machines (Matt,
+ * 2026-12-23). Like Sea Glass, exact counts added after COST_DIVISOR and level scaling. The Pumphouse lies further
+ * round the ridge than the Lantern, so cobalt starts one tier later than sea glass.
+ */
+export const COBALT_COST: Record<string, number> = { destroyer: 3 };
+export function cobaltFor(id: string, unlock: number): number {
+  if (COBALT_COST[id] !== undefined) return COBALT_COST[id];
+  if (!Number.isFinite(unlock) || unlock < 50_000) return 0;
+  if (unlock < 250_000) return 1;
+  if (unlock < 1_200_000) return 2;
+  if (unlock < 4_000_000) return 3;
+  return 4;
+}
+
 /** Cost grows with level: x1, x1.9, x2.8, ... rounded up. */
 export function scaleCost(base: Cost, level: number): Cost {
   const m = 1 + (level - 1) * 0.9;
@@ -330,6 +351,8 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
   const cost = scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
   const glass = seaGlassFor(d.family, unlock);
   if (glass > 0) cost.sea_glass = glass;
+  const ore = cobaltFor(d.family, unlock);
+  if (ore > 0) cost.cobalt = ore;
   add({
     key: `machine:${id}`,
     kind: 'machine',

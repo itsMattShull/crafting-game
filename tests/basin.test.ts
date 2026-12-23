@@ -98,10 +98,10 @@ describe('Vitality Index and the to-do list', () => {
     const w = createWorld();
     expect(viPerSecond(w.machines)).toBe(0);
   });
-  it('drops steps as they are done, ending with the landmarks and the Sea Glass trip', () => {
+  it('drops steps as they are done, ending with the landmarks and the Sea Glass and Cobalt trips', () => {
     const w = createWorld();
     expect(openObjectives(w).map((o) => o.id)).toEqual(OBJECTIVES.map((o) => o.id));
-    expect(OBJECTIVES.slice(-3).map((o) => o.id)).toEqual(['lantern', 'sea_glass', 'pumphouse']);
+    expect(OBJECTIVES.slice(-4).map((o) => o.id)).toEqual(['lantern', 'sea_glass', 'pumphouse', 'cobalt']);
     w.collected.push(1);
     w.tools.push('reclaimer');
     expect(openObjectives(w)[0].id).toBe('collect');

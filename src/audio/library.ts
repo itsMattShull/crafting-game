@@ -613,6 +613,63 @@ function pryLatch(): Buf {
 }
 
 /**
+ * The Destroyer shredding what is in it (Matt, 2026-12-23), about 2.2 s: its motor winds up, the toothed rollers bite
+ * and grind (stick-slip through the hopper's sheet metal), things crunch and snap between the teeth, a low rumble runs
+ * under it, and the motor winds back down. Warm and heavy, low-passed like the other machine sounds.
+ */
+function destroyerShred(): Buf {
+  const rng = new Rng(117);
+  const len = 2.3;
+  const out = D.buf(len);
+  // motor: a geared drone that winds up, holds under load, then spins down
+  const spin = (t: number) => D.smooth(0, 0.28, t) * (1 - D.smooth(1.65, 2.25, t));
+  const freq = (t: number) => 48 + 52 * spin(t) - 6 * D.smooth(0.35, 0.6, t) * (1 - D.smooth(1.5, 1.7, t));
+  const motor = D.buf(len);
+  let ph = 0;
+  for (let i = 0; i < motor.length; i++) {
+    const t = i / D.SR;
+    ph += (2 * Math.PI * freq(t)) / D.SR;
+    // gear whine (8 teeth per turn) over the shaft hum, wobbling a little under load
+    const s =
+      Math.sin(ph) +
+      0.55 * Math.sin(ph * 2) +
+      0.3 * Math.sin(ph * 3) +
+      0.12 * Math.sin(ph * 8 + Math.sin(ph));
+    motor[i] = s * (0.15 + 0.85 * spin(t)) * Math.min(1, t / 0.04) * Math.min(1, (len - t) / 0.08);
+  }
+  D.mixInto(out, lvl(D.lp(motor, 1400), 0.32), 0, 1);
+  // the load: grinding while the teeth chew, in uneven surges
+  const chew = (t: number) =>
+    D.smooth(0.3, 0.45, t) *
+    (1 - D.smooth(1.45, 1.75, t)) *
+    (0.65 + 0.35 * Math.sin(t * 23) * Math.sin(t * 7.3));
+  const grind = stickSlip(len, (t) => 70 + 60 * chew(t), chew, rng, 0.6);
+  D.mixInto(out, lvl(resonate(grind, BOX_MODES), 0.5), 0, 1);
+  D.mixInto(out, lvl(resonate(grind, HINGE_MODES), 0.14), 0, 1);
+  // gritty shred noise
+  D.mixInto(out, lvl(D.mul(D.lp(D.bp(D.white(len, rng), 1300, 0.8), 3200), chew), 0.14), 0, 1);
+  // crunches and snaps as pieces break between the teeth
+  for (let i = 0; i < 11; i++) {
+    const at = 0.36 + Math.pow(rng.next(), 0.9) * 1.2;
+    const hit = impact(len, at, rng.range(2, 6), rng);
+    D.mixInto(out, lvl(resonate(hit, BOX_MODES), rng.range(0.35, 0.7)), 0, 1);
+    if (rng.next() < 0.45) D.mixInto(out, lvl(resonate(hit, LATCH_MODES), rng.range(0.05, 0.12)), 0, 1);
+    D.mixInto(out, lvl(thump(rng.range(70, 110), 0.12, 0.03, 0.6), rng.range(0.15, 0.3)), at, 1);
+  }
+  // low rumble of the whole machine under load
+  D.mixInto(
+    out,
+    lvl(
+      D.mul(D.lp(D.brown(len, rng), 220), (t) => chew(t) * 0.8 + spin(t) * 0.2),
+      0.3,
+    ),
+    0,
+    1,
+  );
+  return glue(D.lp(out, 4200), 2.2);
+}
+
+/**
  * The lid opening, kept short (Matt, 2026-12-17): the two latches clack, a quick hinge creak as the lid swings up, the
  * lid knocks against its stop with one small bounce, and a pinch of grit slides off. About half a second.
  */
@@ -880,6 +937,13 @@ const interaction: SoundDef[] = [
     title: 'Cache opens',
     desc: 'About half a second: two latches clack, a quick hinge creak, the lid knocks against its stop with one small bounce, and a little grit slides off. Plays for crates, lockers, the cold box and the strongbox.',
     make: () => finishShot(D.mono(D.reverb(cacheOpen(), 0.07, 0.6, 0.5, 0.15)), 0.7, 0.12),
+  },
+  {
+    id: 'destroyer-shred',
+    category: 'Interaction',
+    title: 'Destroyer shreds its load',
+    desc: 'About two seconds: the motor winds up, the toothed rollers bite and grind through the load with crunches and snaps, a heavy rumble runs under it, and the motor winds down. Plays when the Destroyer button is pressed or it empties itself when full.',
+    make: () => finishShot(D.mono(D.reverb(destroyerShred(), 0.08, 0.65, 0.5, 0.3)), 0.75, 0.15),
   },
   {
     id: 'reclaim-beam',

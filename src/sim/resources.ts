@@ -3,7 +3,8 @@
  * the Reclaimer.
  * Positions are a pure function of the seed; the world only stores which ones were taken (`world.gathered`).
  * A denser field lies just outside the Vault so the first minutes have something to collect.
- * Sea Glass lies nowhere else but on the ground around the Lantern (see `seaGlassNodes`).
+ * Sea Glass lies nowhere else but on the ground around the Lantern (see `seaGlassNodes`), and Cobalt Ore only around
+ * the Pumphouse (see `cobaltNodes`).
  */
 import { hash2 } from './rng';
 import { CHUNK_SIZE, normalAt } from './terrain';
@@ -64,6 +65,18 @@ export const SEA_GLASS_ZONE = 130;
 export const inSeaGlassZone = (x: number, z: number) =>
   Math.hypot(x - lantern.x, z - lantern.z) < SEA_GLASS_ZONE;
 
+/**
+ * Cobalt Ore: blue-black ore the old pumps drew up from under the dam, found only around the Pumphouse. The Destroyer
+ * and later-tier machines need it (Matt, 2026-12-23), so the player has to go round the ridge for it. Like Sea Glass:
+ * never in the scatter or caches, and an Extractor digs it only when it stands near the Pumphouse.
+ */
+const pumphouse = LANDMARKS.find((l) => l.id === 'pumphouse')!;
+export const COBALT_FIELD = { r0: 32, r1: 90, count: 20 };
+/** An Extractor standing within this many metres of the Pumphouse digs up Cobalt Ore too. */
+export const COBALT_ZONE = 130;
+export const inCobaltZone = (x: number, z: number) =>
+  Math.hypot(x - pumphouse.x, z - pumphouse.z) < COBALT_ZONE;
+
 const byChunk = new Map<string, ResourceNode[]>();
 
 /** Nodes whose position falls in chunk (cx, cz), including the starter field's. */
@@ -112,7 +125,7 @@ export function resourceNodes(cx: number, cz: number, seed: number): ResourceNod
   }
   for (const n of fieldNodes(seed))
     if (Math.floor(n.x / CHUNK_SIZE) === cx && Math.floor(n.z / CHUNK_SIZE) === cz) out.push(n);
-  for (const n of seaGlassNodes(seed))
+  for (const n of [...seaGlassNodes(seed), ...cobaltNodes(seed)])
     if (Math.floor(n.x / CHUNK_SIZE) === cx && Math.floor(n.z / CHUNK_SIZE) === cz) out.push(n);
   byChunk.set(ck, out);
   return out;
@@ -149,29 +162,52 @@ function fieldNodes(seed: number): ResourceNode[] {
   return nodes;
 }
 
+/**
+ * A ring of `count` pieces of `item` round (cx, cz), keyed `<prefix><i>`: a pure function of the seed. The first few
+ * lie close, so a player who reaches the landmark spots some straight away.
+ */
+function ringNodes(
+  seed: number,
+  item: string,
+  prefix: string,
+  salt: number,
+  cx: number,
+  cz: number,
+  f: { r0: number; r1: number; count: number },
+): ResourceNode[] {
+  const nodes: ResourceNode[] = [];
+  for (let i = 0; i < 600 && nodes.length < f.count; i++) {
+    const a = hash2(i, salt, seed) * Math.PI * 2;
+    const r = f.r0 + hash2(i, salt + 1, seed) * (f.r1 - f.r0) * (nodes.length < 5 ? 0.3 : 1);
+    const x = cx + Math.sin(a) * r;
+    const z = cz + Math.cos(a) * r;
+    if (!clear(x, z, seed) || nodes.some((n) => Math.hypot(n.x - x, n.z - z) < 4)) continue;
+    const t = hash2(i, salt + 2, seed);
+    nodes.push({ key: `${prefix}${i}`, item, x, z, rot: t * 40, v: hash2(i, salt + 3, seed) });
+  }
+  return nodes;
+}
+
 let glass: { seed: number; nodes: ResourceNode[] } | null = null;
 /** The Sea Glass round the Lantern: a pure function of the seed, keyed `g<i>`. */
 export function seaGlassNodes(seed: number): ResourceNode[] {
   if (glass?.seed === seed) return glass.nodes;
-  const { r0, r1, count } = SEA_GLASS_FIELD;
-  const nodes: ResourceNode[] = [];
-  for (let i = 0; i < 600 && nodes.length < count; i++) {
-    const a = hash2(i, 21, seed) * Math.PI * 2;
-    // the first few lie close, so a player who reaches the Lantern spots some straight away
-    const r = r0 + hash2(i, 22, seed) * (r1 - r0) * (nodes.length < 5 ? 0.3 : 1);
-    const x = lantern.x + Math.sin(a) * r;
-    const z = lantern.z + Math.cos(a) * r;
-    if (!clear(x, z, seed) || nodes.some((n) => Math.hypot(n.x - x, n.z - z) < 4)) continue;
-    const t = hash2(i, 23, seed);
-    nodes.push({ key: `g${i}`, item: 'sea_glass', x, z, rot: t * 40, v: hash2(i, 24, seed) });
-  }
-  glass = { seed, nodes };
-  return nodes;
+  glass = { seed, nodes: ringNodes(seed, 'sea_glass', 'g', 21, lantern.x, lantern.z, SEA_GLASS_FIELD) };
+  return glass.nodes;
+}
+
+let cobalt: { seed: number; nodes: ResourceNode[] } | null = null;
+/** The Cobalt Ore round the Pumphouse: a pure function of the seed, keyed `c<i>`. */
+export function cobaltNodes(seed: number): ResourceNode[] {
+  if (cobalt?.seed === seed) return cobalt.nodes;
+  cobalt = { seed, nodes: ringNodes(seed, 'cobalt', 'c', 31, pumphouse.x, pumphouse.z, COBALT_FIELD) };
+  return cobalt.nodes;
 }
 
 export function findResource(key: string, seed: number): ResourceNode | null {
   if (key.startsWith('f')) return fieldNodes(seed).find((n) => n.key === key) ?? null;
   if (key.startsWith('g')) return seaGlassNodes(seed).find((n) => n.key === key) ?? null;
+  if (key.startsWith('c')) return cobaltNodes(seed).find((n) => n.key === key) ?? null;
   const m = /^[rs](-?\d+)_(-?\d+)_\d+$/.exec(key);
   if (!m) return null;
   return resourceNodes(Number(m[1]), Number(m[2]), seed).find((n) => n.key === key) ?? null;

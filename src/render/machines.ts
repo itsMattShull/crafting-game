@@ -181,7 +181,16 @@ export interface MachineInstance {
   radius: number;
   working: boolean;
   visible: boolean;
+  /** seconds left of a burst of hard work (the Destroyer shredding): its clip runs fast and the body shudders */
+  burst: number;
+  /** where the model sits when it is not shuddering */
+  home: THREE.Vector3;
 }
+
+/** Clip speed while a machine just idles along; the Destroyer's rollers turn slowly until it shreds something. */
+const IDLE_SPEED: Record<string, number> = { destroyer: 0.25 };
+/** Clip speed during a burst. */
+const BURST_SPEED = 7;
 
 export interface MachineRenderOptions {
   /** metres: beyond this a machine is not drawn at all */
@@ -288,6 +297,8 @@ export class MachineRenderer {
       radius: t.radius * scale,
       working: m.working,
       visible: true,
+      burst: 0,
+      home: group.position.clone(),
     };
   }
 
@@ -307,8 +318,20 @@ export class MachineRenderer {
       this.sphere.set(inst.center, inst.radius);
       const seen = this.frustum.intersectsSphere(this.sphere);
       if (seen) tris += MACHINE_DATA[inst.type].tris;
+      if (inst.burst > 0) {
+        inst.burst = Math.max(0, inst.burst - dt);
+        const k = Math.min(1, inst.burst / 0.5) * 0.012;
+        inst.group.position.set(
+          inst.home.x + (Math.random() - 0.5) * k,
+          inst.home.y + (Math.random() - 0.5) * k * 0.5,
+          inst.home.z + (Math.random() - 0.5) * k,
+        );
+        if (inst.burst === 0) inst.group.position.copy(inst.home);
+      }
       if (inst.action) {
         inst.action.paused = !inst.working;
+        inst.action.timeScale =
+          inst.burst > 0 ? BURST_SPEED : (IDLE_SPEED[MACHINE_DATA[inst.type].family] ?? 1);
         if (inst.working && d - inst.radius < this.options.animRadius && seen) inst.mixer!.update(dt);
       }
       // shadows only pay off up close; far machines drop out of the shadow pass
@@ -319,6 +342,12 @@ export class MachineRenderer {
       });
     }
     this.drawnTriangles = tris;
+  }
+
+  /** Make machine `id` work hard for `seconds` (fast clip, a shudder): the Destroyer shredding its slots. */
+  burst(id: number, seconds: number) {
+    const inst = this.instances.get(id);
+    if (inst) inst.burst = seconds;
   }
 
   /** Is this instance worth emitting particles for right now? */

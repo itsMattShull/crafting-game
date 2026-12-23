@@ -262,6 +262,17 @@ function materials() {
       transparent: true,
       opacity: 0.9,
     }),
+    // cobalt ore: blue-black host rock with cubic cobalt-blue crystals and a crust of pink cobalt bloom
+    cobaltRock: std({ map: grain, color: 0xc6cde2, roughness: 0.8, metalness: 0.05, flatShading: true }),
+    cobalt: std({
+      color: 0x3d6bff,
+      roughness: 0.2,
+      metalness: 0.6,
+      emissive: 0x1f45d8,
+      emissiveIntensity: 0.55,
+      flatShading: true,
+    }),
+    cobaltBloom: std({ color: 0xa8708f, roughness: 0.85, metalness: 0, flatShading: true }),
     bottle: std({ color: 0xd8eef8, roughness: 0.18, metalness: 0, transparent: true, opacity: 0.42 }),
     capBlue: std({ color: 0x2c6fb0, roughness: 0.45, metalness: 0.1 }),
   };
@@ -493,6 +504,46 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
     // and one curved shard of an old bottle standing up out of the sand
     const shard = new THREE.CylinderGeometry(0.1, 0.11, 0.13, 20, 1, true, 0, Math.PI * (0.6 + v * 0.3));
     out.push(['seaGlass', xf(shard, [-0.14 + v * 0.05, 0.07, 0.12], [0.35, v * 3, 0.15])]);
+    return out;
+  },
+  cobalt: (v) => {
+    const s = Math.floor(v * 1000) + 541;
+    const out: [string, THREE.BufferGeometry][] = [
+      [
+        'cobaltRock',
+        lumpy(new THREE.IcosahedronGeometry(0.2, 2), 0.06, 7, s).scale(1.2, 0.55, 1).translate(0, 0.07, 0),
+      ],
+      [
+        'cobaltRock',
+        lumpy(new THREE.IcosahedronGeometry(0.1, 1), 0.03, 9, s + 1).translate(0.2, 0.03, -0.1 + v * 0.1),
+      ],
+      // a thin crust of pink cobalt bloom where the ore weathered
+      [
+        'cobaltBloom',
+        lumpy(new THREE.IcosahedronGeometry(0.07, 1), 0.02, 11, s + 2)
+          .scale(1.4, 0.25, 1.1)
+          .translate(-0.07, 0.165, 0.1),
+      ],
+    ];
+    // blocky cubic crystals pushing out of the stone, some stacked like stairs
+    const n = 5 + Math.floor(v * 3);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + v * 4;
+      const d = i === 0 ? 0.02 : 0.07 + rnd(i, s, 4) * 0.08;
+      const c = i === 0 ? 0.14 : 0.055 + rnd(i, s, 3) * 0.05;
+      const y = 0.15 + (i === 0 ? 0.04 : rnd(i, s, 5) * 0.03);
+      const rot = [rnd(i, s, 6) * 0.9 - 0.45, rnd(i, s, 7) * 3, rnd(i, s, 8) * 0.9 - 0.45];
+      out.push(['cobalt', xf(new THREE.BoxGeometry(c, c, c), [Math.cos(a) * d, y, Math.sin(a) * d], rot)]);
+      if (i % 3 === 0)
+        out.push([
+          'cobalt',
+          xf(
+            new THREE.BoxGeometry(c * 0.6, c * 0.6, c * 0.6),
+            [Math.cos(a) * d + c * 0.45, y + c * 0.5, Math.sin(a) * d],
+            rot,
+          ),
+        ]);
+    }
     return out;
   },
   clay: (v) => {

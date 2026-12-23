@@ -34,6 +34,7 @@ const FAMILY_KW: Record<string, number[]> = {
   flower: [3, 6, 10, 16],
   extractor: [3, 5, 8],
   water_condenser: [3],
+  destroyer: [2],
   well_pump: [6],
   assembler: [6],
   compost_bin: [1],

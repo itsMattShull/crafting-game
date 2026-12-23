@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'New Destroyer machine: put in things you don\'t need and press Destroy, or turn on "Destroy when full". It needs Cobalt Ore, found only around the Pumphouse.',
   'The Water Condenser now fills Water Flasks you can take out. Building it, the Vi and Energy screens, or later machines takes Sea Glass, found only around the Lantern.',
   'Press F with Reclaimer to toggle flashlight.',
   'The Workbench, Compost Bin and Grow Cell now use Storage lockers standing right next to them.',

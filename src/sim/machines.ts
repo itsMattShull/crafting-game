@@ -36,12 +36,14 @@ export interface Machine {
   crop?: { kind: CropKind; growth: number };
   /** Extractor / Compost Bin: seconds into the current item (sim/production.ts). */
   progress?: number;
-  /** Extractor / Compost Bin: items made so far (drives the Extractor's random picks). */
+  /** Extractor / Compost Bin: items made so far (drives the Extractor's random picks). Destroyer: items destroyed. */
   made?: number;
   /** Level 3 Extractor: the basic resource the player chose to dig. */
   choice?: string;
   /** Grass Spreader: grass ready to cut with the Shovel (fractional while it regrows). */
   grass?: number;
+  /** Destroyer: "Destroy when full" is on, so it empties itself whenever its slots fill up. */
+  autoDestroy?: boolean;
 }
 
 export const MACHINE_ORDER = Object.keys(MACHINE_DATA);
@@ -125,6 +127,8 @@ export const INDOOR_FAMILIES: ReadonlySet<string> = new Set([
   'storage',
   'vi_screen',
   'energy_screen',
+  // a bin for junk belongs in the base too (Matt, 2026-12-23)
+  'destroyer',
 ]);
 /** Screens are thin and go flat against an inside wall; everything else keeps clear of the corner posts. */
 const WALL_HUGGERS: ReadonlySet<string> = new Set(['vi_screen', 'energy_screen']);

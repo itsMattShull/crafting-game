@@ -38,6 +38,9 @@ import {
   extractChoices,
   SEED_RETURN_CHANCE,
   acceptsInput,
+  destroyContents,
+  destroyerFull,
+  isDestroyer,
   isExtractor,
   producerSlots,
   stepProduction,
@@ -140,7 +143,11 @@ export type Command =
   /** Pick what a level 3 Extractor digs. */
   | { type: 'setExtractorChoice'; id: number; item: string }
   /** Cut a Grass Spreader's grass with the Shovel: one plant fiber into the pack. */
-  | { type: 'cutGrass'; id: number };
+  | { type: 'cutGrass'; id: number }
+  /** Press a Destroyer's button: everything in its slots is destroyed (needs power). */
+  | { type: 'destroyItems'; id: number }
+  /** Turn a Destroyer's "Destroy when full" on or off. */
+  | { type: 'setAutoDestroy'; id: number; on: boolean };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
 /** What planting a Grow Cell takes. */
@@ -397,6 +404,9 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
           takeFrom(state.containers[lockerKey(src)], cmd.id, 1);
         } else if (takeFromPack(state, cmd.id, 1) < 1) return false;
         addTo(box, cmd.id, 1);
+        // a Destroyer set to "Destroy when full" empties itself the moment its last slot is filled
+        if (hostM?.autoDestroy && isDestroyer(hostM) && destroyerFull(hostM, state.containers))
+          destroyContents(hostM, state.containers);
       }
       return true;
     }
@@ -466,6 +476,17 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       if (!extractChoices(m).includes(cmd.item)) return false;
       if (m.choice !== cmd.item) m.progress = 0;
       m.choice = cmd.item;
+      return true;
+    }
+    case 'destroyItems': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      return !!m && destroyContents(m, state.containers) > 0;
+    }
+    case 'setAutoDestroy': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !isDestroyer(m)) return false;
+      m.autoDestroy = cmd.on;
+      if (cmd.on && destroyerFull(m, state.containers)) destroyContents(m, state.containers);
       return true;
     }
     case 'cutGrass': {

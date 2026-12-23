@@ -7,15 +7,17 @@
  * - A Breather keeps the air breathable within its radius.
  * - Grow Cells grow their crop.
  * - The Water Condenser fills its slots with Water Flasks (left click or E opens them).
- * - Extractors near the Lantern also dig Sea Glass (Matt, 2026-12-23).
+ * - Extractors near the Lantern also dig Sea Glass, and near the Pumphouse Cobalt Ore (Matt, 2026-12-23).
+ * - The Destroyer takes anything and destroys what is in it at the press of a button, or by itself when its slots
+ *   fill up if "Destroy when full" is on (Matt, 2026-12-23).
  * Pure data and maths: no DOM, no three.js.
  */
 import { BASIC_RESOURCES, type Items } from './items';
-import { addTo, roomFor, takeFrom } from './inventory';
+import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
 import { MACHINE_DATA } from './machine-defs';
 import { CROP_STAGE_SECONDS, type Machine } from './machines';
 import { hash2 } from './rng';
-import { inSeaGlassZone } from './resources';
+import { inCobaltZone, inSeaGlassZone } from './resources';
 
 export const EXTRACTOR_SLOTS = [4, 8, 12];
 /** Seconds per item by level. */
@@ -36,19 +38,32 @@ const L2_POOL: [string, number][] = [
   ['alloy', 0.8],
   ['water_crystal', 0.5],
 ];
-/** What a level 3 Extractor can be set to dig (plus Sea Glass near the Lantern, see `extractChoices`). */
+/**
+ * What a level 3 Extractor can be set to dig (plus Sea Glass near the Lantern and Cobalt Ore near the Pumphouse, see
+ * `extractChoices`).
+ */
 export const EXTRACT_CHOICES: readonly string[] = BASIC_RESOURCES;
-/** Weight of Sea Glass in the level 1 and level 2 pools of an Extractor standing near the Lantern. */
-const SEA_GLASS_WEIGHT = [1, 1.5];
-const nearLantern = (m: Pick<Machine, 'x' | 'z'>) => inSeaGlassZone(m.x, m.z);
-/** What this level 3 Extractor may be set to dig: the basics, and Sea Glass when it stands near the Lantern. */
+/**
+ * Landmark-only materials an Extractor also digs when it stands near their landmark, with their weight in the level 1
+ * and level 2 pools.
+ */
+const ZONE_EXTRAS: { item: string; near: (x: number, z: number) => boolean; weight: [number, number] }[] = [
+  { item: 'sea_glass', near: inSeaGlassZone, weight: [1, 1.5] },
+  { item: 'cobalt', near: inCobaltZone, weight: [1, 1.5] },
+];
+const zoneExtras = (m: Pick<Machine, 'x' | 'z'>) => ZONE_EXTRAS.filter((e) => e.near(m.x, m.z));
+/** What this level 3 Extractor may be set to dig: the basics, plus the material of the landmark it stands near. */
 export function extractChoices(m: Pick<Machine, 'x' | 'z'>): readonly string[] {
-  return nearLantern(m) ? [...EXTRACT_CHOICES, 'sea_glass'] : EXTRACT_CHOICES;
+  const extra = zoneExtras(m);
+  return extra.length ? [...EXTRACT_CHOICES, ...extra.map((e) => e.item)] : EXTRACT_CHOICES;
 }
 
 export const CONDENSER_SLOTS = 4;
 /** Seconds the Water Condenser takes to fill one Water Flask. */
 export const CONDENSER_SECONDS = 120;
+
+/** Slots of the Destroyer. */
+export const DESTROYER_SLOTS = 8;
 
 export const COMPOST_SLOTS = 6;
 export const COMPOST_SECONDS = 45;
@@ -73,17 +88,43 @@ export const isCompost = (m: Pick<Machine, 'type'>) => family(m) === 'compost_bi
 export const isBreather = (m: Pick<Machine, 'type'>) => family(m) === 'breather';
 export const isGrassSpreader = (m: Pick<Machine, 'type'>) => family(m) === 'grass';
 export const isCondenser = (m: Pick<Machine, 'type'>) => family(m) === 'water_condenser';
+export const isDestroyer = (m: Pick<Machine, 'type'>) => family(m) === 'destroyer';
 
 /** Slots of a producing machine's container (0 when it has none). */
 export function producerSlots(m: Pick<Machine, 'type'>): number {
   if (isExtractor(m)) return EXTRACTOR_SLOTS[levelOfMachine(m) - 1] ?? EXTRACTOR_SLOTS[0];
   if (isCompost(m)) return COMPOST_SLOTS;
   if (isCondenser(m)) return CONDENSER_SLOTS;
+  if (isDestroyer(m)) return DESTROYER_SLOTS;
   return 0;
 }
-/** May the player put `id` into this machine? (Extractors and the Condenser are take-only; the Compost Bin takes fiber.) */
+/**
+ * May the player put `id` into this machine? (Extractors and the Condenser are take-only; the Compost Bin takes fiber;
+ * the Destroyer takes anything.)
+ */
 export function acceptsInput(m: Pick<Machine, 'type'>, id: string): boolean {
-  return isCompost(m) && id === 'fiber';
+  return (isCompost(m) && id === 'fiber') || isDestroyer(m);
+}
+
+/**
+ * Destroy everything in a Destroyer's slots: returns how many items went (0 when it is empty or has no power).
+ * `m.made` counts every item it has ever destroyed, so the game can hear each crunch.
+ */
+export function destroyContents(m: Machine, boxes: Record<string, Items>): number {
+  const box = boxes[`machine:${m.id}`];
+  if (!isDestroyer(m) || !m.working || !box) return 0;
+  let n = 0;
+  for (const k of Object.keys(box)) {
+    n += Math.max(0, box[k]);
+    delete box[k];
+  }
+  if (n > 0) m.made = (m.made ?? 0) + n;
+  return n;
+}
+/** Are all of a Destroyer's slots taken? */
+export function destroyerFull(m: Machine, boxes: Record<string, Items>): boolean {
+  const box = boxes[`machine:${m.id}`];
+  return !!box && slotsUsed(box) >= DESTROYER_SLOTS;
 }
 
 function pick(pool: [string, number][], r: number): string {
@@ -100,7 +141,8 @@ export function extractorOutput(m: Machine, seed: number): string {
   if (lvl >= 3) return 'scrap';
   const r = hash2(m.id * 7 + 3, m.made ?? 0, seed);
   const pool = lvl === 2 ? L2_POOL : L1_POOL;
-  return pick(nearLantern(m) ? [...pool, ['sea_glass', SEA_GLASS_WEIGHT[lvl - 1]]] : pool, r);
+  const extra = zoneExtras(m).map((e): [string, number] => [e.item, e.weight[lvl - 1]]);
+  return pick(extra.length ? [...pool, ...extra] : pool, r);
 }
 
 /** Advance every working machine's process by `dt` seconds. `boxes` holds machine containers by `machine:<id>`. */
@@ -142,6 +184,9 @@ export function stepProduction(
         m.made = (m.made ?? 0) + 1;
         m.progress = 0;
       }
+    } else if (fam === 'destroyer') {
+      // "Destroy when full": a Destroyer that filled up while it had no power empties as soon as power is back
+      if (m.autoDestroy && destroyerFull(m, boxes)) destroyContents(m, boxes);
     } else if (fam === 'compost_bin') {
       const box = (boxes[`machine:${m.id}`] ??= {});
       if ((box.fiber ?? 0) < FIBER_PER_COMPOST) {

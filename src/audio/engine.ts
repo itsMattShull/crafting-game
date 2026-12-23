@@ -39,6 +39,7 @@ const PRELOAD = [
   'torch-click',
   'dig-stroke',
   'cache-open',
+  'destroyer-shred',
   'pry',
   'seed-plant',
   'bloom-growth',

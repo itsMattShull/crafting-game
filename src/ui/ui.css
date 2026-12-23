@@ -868,6 +868,81 @@ body.ui-modal #guide {
   border-color: rgba(140, 240, 170, 0.7);
 }
 
+/* the Destroyer's button and its "Destroy when full" switch */
+#container-ui .bp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+#container-ui .bp-actions:empty {
+  display: none;
+}
+#container-ui .bp-actions button.act {
+  padding: 7px 18px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f3f5f2;
+  font: 700 13px system-ui;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+#container-ui .bp-actions button.act.danger {
+  background: linear-gradient(#c2372c, #8f2219);
+  border-color: rgba(255, 140, 120, 0.7);
+  box-shadow: 0 2px 0 #5a140e;
+}
+#container-ui .bp-actions button.act.danger:hover:not(:disabled) {
+  background: linear-gradient(#d8443a, #a2291f);
+}
+#container-ui .bp-actions button.act:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#container-ui .bp-actions .toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 13px system-ui;
+  color: #e8eee9;
+  cursor: pointer;
+  user-select: none;
+}
+#container-ui .bp-actions .toggle input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+#container-ui .bp-actions .toggle .switch {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  transition: background 0.15s;
+}
+#container-ui .bp-actions .toggle .switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #e8eee9;
+  transition: transform 0.15s;
+}
+#container-ui .bp-actions .toggle input:checked + .switch {
+  background: rgba(120, 220, 150, 0.45);
+  border-color: rgba(140, 240, 170, 0.8);
+}
+#container-ui .bp-actions .toggle input:checked + .switch::after {
+  transform: translateX(16px);
+}
+
 /* ---- machine screens with a "Nearby storage" column (sim/nearby.ts) ---- */
 .bp-frame.three {
   width: min(1340px, 98vw);

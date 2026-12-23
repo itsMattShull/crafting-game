@@ -902,6 +902,25 @@ export const MACHINE_DATA: Record<string, MachineData> = {
     ],
     "emitters": []
   },
+  "destroyer": {
+    "glb": "mach_destroyer",
+    "family": "destroyer",
+    "level": 0,
+    "label": "Destroyer",
+    "category": "industry",
+    "w": 1.646,
+    "d": 1.382,
+    "h": 1.512,
+    "cx": 0.063,
+    "cz": -0.078,
+    "tris": 14808,
+    "clips": [
+      "anim_roller0",
+      "anim_roller1",
+      "anim_fan"
+    ],
+    "emitters": []
+  },
   "compost_bin": {
     "glb": "mach_compost_bin",
     "family": "compost_bin",
