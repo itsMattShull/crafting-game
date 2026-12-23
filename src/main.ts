@@ -89,9 +89,11 @@ import { formatKw, powerState, usesEnergy } from './sim/energy';
 import {
   BREATHER_RADIUS,
   COMPOST_SECONDS,
+  CONDENSER_SECONDS,
   EXTRACTOR_SECONDS,
-  EXTRACT_CHOICES,
   FIBER_PER_COMPOST,
+  extractChoices,
+  isCondenser,
   breatherAt,
   cuttableGrassAt,
   grassFullness,
@@ -618,14 +620,23 @@ const containerUI = createContainerUI(document.body, {
     if (containerAccepts(world, k, id)) return null;
     const m = machineOfKey(k);
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
+    if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
     return 'The Extractor fills itself: take things out';
   },
   machineInfo: (k) => {
     const m = machineOfKey(k);
-    if (!m || (!isExtractor(m) && !isCompost(m))) return null;
+    if (!m || (!isExtractor(m) && !isCompost(m) && !isCondenser(m))) return null;
     const lvl = levelOfMachine(m);
     if (!m.working)
       return { status: "No power: the zone's machines need more energy than its generators make" };
+    if (isCondenser(m)) {
+      const full = (m.progress ?? 0) >= CONDENSER_SECONDS;
+      return {
+        status: full
+          ? 'Full: take a flask out to keep condensing'
+          : `Condensing water · next flask in ${Math.max(0, Math.ceil(CONDENSER_SECONDS - (m.progress ?? 0)))}s`,
+      };
+    }
     if (isCompost(m)) {
       const fiber = world.containers[k]?.fiber ?? 0;
       return {
@@ -638,15 +649,20 @@ const containerUI = createContainerUI(document.body, {
     const period = EXTRACTOR_SECONDS[lvl - 1];
     const full = (m.progress ?? 0) >= period;
     const next = extractorOutput(m, world.seed);
+    const glass = extractChoices(m).includes('sea_glass');
     const what =
-      lvl >= 3 ? itemMeta(next).label : lvl === 2 ? 'mostly Scrap Metal' : 'random basic resources';
+      lvl >= 3
+        ? itemMeta(next).label
+        : lvl === 2
+          ? `mostly Scrap Metal${glass ? ', some Sea Glass' : ''}`
+          : `random basic resources${glass ? ' and Sea Glass' : ''}`;
     return {
       status: full
         ? `Full: take something out to keep digging`
         : `Digging ${what} · next in ${Math.max(0, Math.ceil(period - (m.progress ?? 0)))}s`,
       choices:
         lvl >= 3
-          ? EXTRACT_CHOICES.map((id) => ({ id, label: itemMeta(id).label, on: next === id }))
+          ? extractChoices(m).map((id) => ({ id, label: itemMeta(id).label, on: next === id }))
           : undefined,
     };
   },
@@ -676,7 +692,7 @@ function machineOfKey(k: string): Machine | null {
 }
 /** Machines whose slots open on E or left click. */
 const opensSlots = (m: Machine) =>
-  MACHINE_DATA[m.type].family === 'storage' || isExtractor(m) || isCompost(m);
+  MACHINE_DATA[m.type].family === 'storage' || isExtractor(m) || isCompost(m) || isCondenser(m);
 /** What the "Nearby storage" column of a machine screen shows: the Storage lockers next to machine `m`. */
 function nearInfo(m: Machine): NearInfo {
   const d = MACHINE_DATA[m.type];
@@ -1262,7 +1278,7 @@ addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== canvas) return;
   if (!buildMode) {
     if (e.button === 0) {
-      // left click a Workbench: its crafting screen; an Extractor, Compost Bin or locker: its slots
+      // left click a Workbench: its crafting screen; an Extractor, Compost Bin, Water Condenser or locker: its slots
       const m = currentAim().machine;
       const close = m && Math.hypot(m.x - camera.position.x, m.z - camera.position.z) < 5;
       if (m && close && opensCrafter(m)) {

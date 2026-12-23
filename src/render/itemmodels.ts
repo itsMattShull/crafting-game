@@ -234,6 +234,36 @@ function materials() {
     o2: std({ color: 0x8cd3f0, roughness: 0.3, metalness: 0.6 }),
     filter: std({ color: 0x8fb3a3, roughness: 0.5, metalness: 0.2 }),
     rubber: std({ color: 0x1c1d1f, roughness: 0.85 }),
+    // sea glass: frosted, tumbled glass in sea greens, with a faint glow so it reads against the dust
+    seaGlass: std({
+      color: 0x34c4a2,
+      roughness: 0.32,
+      metalness: 0,
+      emissive: 0x1f9c80,
+      emissiveIntensity: 0.4,
+      transparent: true,
+      opacity: 0.88,
+    }),
+    seaGlassPale: std({
+      color: 0x74dcc0,
+      roughness: 0.3,
+      metalness: 0,
+      emissive: 0x3fae98,
+      emissiveIntensity: 0.3,
+      transparent: true,
+      opacity: 0.85,
+    }),
+    seaGlassDeep: std({
+      color: 0x12968c,
+      roughness: 0.28,
+      metalness: 0,
+      emissive: 0x0f7a72,
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 0.9,
+    }),
+    bottle: std({ color: 0xd8eef8, roughness: 0.18, metalness: 0, transparent: true, opacity: 0.42 }),
+    capBlue: std({ color: 0x2c6fb0, roughness: 0.45, metalness: 0.1 }),
   };
   return mats;
 }
@@ -436,6 +466,35 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
     }
     return out;
   },
+  sea_glass: (v) => {
+    const s = Math.floor(v * 1000) + 313;
+    const kinds = ['seaGlass', 'seaGlassPale', 'seaGlassDeep'];
+    const out: [string, THREE.BufferGeometry][] = [];
+    // a scatter of tumbled, rounded pebbles lying flat
+    const n = 6 + Math.floor(v * 3);
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.39996 + v * 4;
+      const d = i === 0 ? 0 : 0.09 + rnd(i, s, 1) * 0.13;
+      const r = i === 0 ? 0.1 : 0.05 + rnd(i, s, 2) * 0.04;
+      const g = lumpy(new THREE.IcosahedronGeometry(r, 2), r * 0.16, 9, s + i).scale(
+        1.15 + rnd(i, s, 3) * 0.4,
+        0.45,
+        1,
+      );
+      out.push([
+        kinds[(i + Math.floor(v * 3)) % 3],
+        xf(
+          g,
+          [Math.cos(a) * d, r * 0.38, Math.sin(a) * d],
+          [0, rnd(i, s, 4) * 6, (rnd(i, s, 5) - 0.5) * 0.3],
+        ),
+      ]);
+    }
+    // and one curved shard of an old bottle standing up out of the sand
+    const shard = new THREE.CylinderGeometry(0.1, 0.11, 0.13, 20, 1, true, 0, Math.PI * (0.6 + v * 0.3));
+    out.push(['seaGlass', xf(shard, [-0.14 + v * 0.05, 0.07, 0.12], [0.35, v * 3, 0.15])]);
+    return out;
+  },
   clay: (v) => {
     const s = Math.floor(v * 1000);
     return [
@@ -533,10 +592,12 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
     return out;
   },
   water_flask: () => [
-    ['water', new THREE.CylinderGeometry(0.075, 0.08, 0.2, 24).translate(0, 0.1, 0)],
-    ['steel', new THREE.CylinderGeometry(0.03, 0.045, 0.05, 16).translate(0, 0.225, 0)],
-    ['rubber', new THREE.CylinderGeometry(0.034, 0.034, 0.03, 16).translate(0, 0.262, 0)],
-    ['rubber', new THREE.CylinderGeometry(0.082, 0.082, 0.025, 24).translate(0, 0.06, 0)],
+    // a clear bottle with a blue cap, three-quarters full (Matt, 2026-12-23: this look replaced the old steel flask)
+    ['water', new THREE.CylinderGeometry(0.052, 0.052, 0.2, 24).translate(0, 0.105, 0)],
+    ['bottle', new THREE.CylinderGeometry(0.058, 0.058, 0.26, 24).translate(0, 0.135, 0)],
+    ['bottle', new THREE.CylinderGeometry(0.026, 0.058, 0.06, 24).translate(0, 0.295, 0)],
+    ['capBlue', new THREE.CylinderGeometry(0.029, 0.029, 0.035, 16).translate(0, 0.34, 0)],
+    ['capBlue', new THREE.CylinderGeometry(0.06, 0.06, 0.018, 24).translate(0, 0.17, 0)],
   ],
   oxygen_canister: () => [
     ['o2', new THREE.CapsuleGeometry(0.07, 0.2, 8, 20).translate(0, 0.17, 0)],

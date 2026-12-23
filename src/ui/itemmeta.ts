@@ -15,7 +15,7 @@ export interface ItemMeta {
 const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
   water_flask: {
     label: 'Water Flask',
-    desc: 'Clean drinking water, melted down from water crystals at a Workbench. Use it to restore 40 water.',
+    desc: 'Clean drinking water, from a Water Condenser or melted down from water crystals at a Workbench. Use it to restore 40 water.',
     color: '#5fb7e5',
   },
   berry: {
@@ -43,6 +43,8 @@ const ITEM_DESC: Record<string, string> = {
   fiber: 'Tough plant fiber, cut from Grass Spreader grass with the Shovel. Feeds the Compost Bin.',
   seed: 'Plant one in a Grow Cell with one compost to grow food.',
   compost: 'Rich soil from the Compost Bin. A Grow Cell needs one with every seed.',
+  sea_glass:
+    'Frosted glass worn smooth by a sea that dried up long ago. Found only around the Lantern, or dug by an Extractor standing near it. The Water Condenser and later machines need it.',
 };
 
 const prettify = (id: string) =>

@@ -157,9 +157,10 @@ const FAMILIES: Record<string, FamilyInfo> = {
     text: 'Draws water up from deep beneath the basin.',
   },
   water_condenser: {
+    // sea glass is not shrunk: exactly 3, found only around the Lantern (see SEA_GLASS_COST)
     cost: { scrap: 10, silica: 4, circuit: 1 },
     unlock: 0,
-    text: 'Wrings drinking water out of the morning air.',
+    text: 'Wrings drinking water out of the air into Water Flasks: open it to take them. Needs Sea Glass, found only around the Lantern.',
   },
   extractor: {
     cost: { scrap: 12, alloy: 2, circuit: 1 },
@@ -266,6 +267,22 @@ function shrink(c: Cost): Cost {
   return out;
 }
 
+/**
+ * Sea Glass (only found around the Lantern) goes into the Water Condenser and every later-tier machine
+ * (Matt, 2026-12-23), so building past the first tier means trips out to the lighthouse. Exact counts, added after
+ * COST_DIVISOR and level scaling: more for machines that unlock later.
+ */
+export const SEA_GLASS_COST: Record<string, number> = { water_condenser: 3 };
+export function seaGlassFor(id: string, unlock: number): number {
+  if (SEA_GLASS_COST[id] !== undefined) return SEA_GLASS_COST[id];
+  if (!Number.isFinite(unlock) || unlock < 10_000) return 0;
+  if (unlock < 50_000) return 1;
+  if (unlock < 250_000) return 2;
+  if (unlock < 1_200_000) return 3;
+  if (unlock < 4_000_000) return 4;
+  return 5;
+}
+
 /** Cost grows with level: x1, x1.9, x2.8, ... rounded up. */
 export function scaleCost(base: Cost, level: number): Cost {
   const m = 1 + (level - 1) * 0.9;
@@ -303,6 +320,15 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
   const level = d.level || 1;
   const u = fam?.unlock ?? 0;
   const gen = GENERATOR_LEVEL[id];
+  const unlock =
+    gen && gen > BASIN_GENERATOR_LEVELS
+      ? LATER_ZONE
+      : Array.isArray(u)
+        ? (u[level - 1] ?? u[u.length - 1])
+        : u;
+  const cost = scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
+  const glass = seaGlassFor(d.family, unlock);
+  if (glass > 0) cost.sea_glass = glass;
   add({
     key: `machine:${id}`,
     kind: 'machine',
@@ -310,13 +336,8 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     label: d.label,
     group: CATEGORY_GROUP[d.category] ?? 'Logistics',
     description: fam?.text ?? d.label,
-    cost: scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level),
-    unlock:
-      gen && gen > BASIN_GENERATOR_LEVELS
-        ? LATER_ZONE
-        : Array.isArray(u)
-          ? (u[level - 1] ?? u[u.length - 1])
-          : u,
+    cost,
+    unlock,
     requires: fam?.requires,
     hidden: RETIRED_MACHINES.has(id),
     level,
