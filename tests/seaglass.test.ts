@@ -65,6 +65,8 @@ describe('Sea Glass', () => {
   });
   it('the Water Condenser and later-tier machines need it, the first tier does not', () => {
     expect(machineCost('water_condenser').sea_glass).toBe(3);
+    expect(machineCost('vi_screen').sea_glass).toBe(1);
+    expect(machineCost('energy_screen').sea_glass).toBe(1);
     for (const t of [
       'solar_cell_array',
       'well_pump',

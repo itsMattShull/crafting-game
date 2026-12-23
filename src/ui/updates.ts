@@ -4,7 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
-  'The Water Condenser now fills Water Flasks you can take out. Building it, and later machines, needs Sea Glass, found only around the Lantern.',
+  'The Water Condenser now fills Water Flasks you can take out. Building it, the Vi and Energy screens, or later machines takes Sea Glass, found only around the Lantern.',
   'Press F with Reclaimer to toggle flashlight.',
   'The Workbench, Compost Bin and Grow Cell now use Storage lockers standing right next to them.',
   'The Workbench makes Salvaged Alloy from 3 scrap metal and 1 dust silica.',
