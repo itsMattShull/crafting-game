@@ -446,6 +446,32 @@ body.ui-modal #toolbar {
   text-align: center;
   font: 600 10px system-ui;
 }
+#toolbar .tb .fl {
+  position: absolute;
+  right: 4px;
+  top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font:
+    700 10px ui-monospace,
+    monospace;
+  color: rgba(233, 241, 238, 0.55);
+}
+#toolbar .tb .fl svg {
+  position: static;
+  width: 13px;
+  height: 10px;
+}
+#toolbar .tb .fl .rays {
+  opacity: 0.35;
+}
+#toolbar .tb .fl.lit {
+  color: #ffe6a8;
+}
+#toolbar .tb .fl.lit .rays {
+  opacity: 1;
+}
 #toolbar .tb svg {
   position: absolute;
   left: 15px;

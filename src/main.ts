@@ -821,6 +821,44 @@ function toast(text: string, tone: 'warn' | 'good' = 'warn') {
 }
 const vitalsToast = (text: string) => toast(text);
 
+// ---- Reclaimer flashlight: F while holding the Reclaimer (outside build mode) toggles it -----------------------
+// One spot light that always exists, so switching it on or off never recompiles shaders (off = intensity 0). It
+// comes from the Reclaimer's side of the view and points through the crosshair. No shadow map: the light sits on the
+// line of sight, so anything it would shadow is hidden from view anyway, and a second shadow pass would cost frame rate.
+const TORCH_CANDELA = 75;
+const TORCH_BACK = 1.2;
+const torch = new THREE.SpotLight(0xfff1dc, 0, 48, THREE.MathUtils.degToRad(25), 0.7, 1.5);
+torch.castShadow = false;
+scene.add(torch, torch.target);
+let torchOn = false;
+let torchNear = 1;
+const torchDir = new THREE.Vector3();
+function toggleTorch() {
+  torchOn = !torchOn;
+  audio.play('torch-click', { volume: 0.55, jitter: 0.03 });
+  renderToolbar();
+}
+function updateTorch(dt: number) {
+  const on = torchOn && viewmodel.held === 'reclaimer' && viewmodel.ready;
+  viewmodel.setTorch(on);
+  if (!on) {
+    torch.intensity = 0;
+    return;
+  }
+  // Toward the muzzle (as seen on screen) and aimed at what the crosshair is on. The light sits a metre behind the
+  // eye: with no shadow map nothing blocks it, and the extra distance keeps a wall right in front of the player
+  // from flaring white while the far end of the beam stays about as bright.
+  const ndc = viewmodel.muzzleNdc;
+  torchDir.set(ndc.x, ndc.y, 0.5).unproject(camera).sub(camera.position).normalize();
+  torch.position.copy(camera.position).addScaledVector(torchDir, 0.3).addScaledVector(fwd, -TORCH_BACK);
+  torch.target.position.copy(camera.position).addScaledVector(fwd, 30);
+  torch.target.updateMatrixWorld();
+  // dim it when a wall is right in front (eased, so sweeping past an edge does not flicker)
+  const near = THREE.MathUtils.smoothstep(player.sightDistance(camera.position, fwd, 12), 0.3, 6);
+  torchNear += (near - torchNear) * Math.min(1, dt * 10);
+  torch.intensity = TORCH_CANDELA * (0.2 + 0.8 * torchNear);
+}
+
 // ---- hand tools: hotbar at the bottom (number keys or mouse wheel) ---------------------------------------
 const TOOL_ORDER: ToolId[] = ['reclaimer', 'shovel'];
 const ownedTools = () => TOOL_ORDER.filter((t) => world.tools.includes(t));
@@ -831,13 +869,15 @@ const TOOL_SVG: Record<ToolId, string> = {
   shovel:
     '<svg viewBox="0 0 28 28"><path d="M6 22l12-12" stroke="#a8875a" stroke-width="3" stroke-linecap="round"/><path d="M17 5l6 6-4 4-6-6z" fill="#9aa3ab"/><path d="M4 20l4 4" stroke="#3b3f44" stroke-width="3" stroke-linecap="round"/></svg>',
 };
+const TORCH_SVG =
+  '<svg viewBox="0 0 16 12"><path d="M1 4.5h5v3H1z" fill="currentColor"/><path d="M6 3.5l3-2v9l-3-2z" fill="currentColor"/><path d="M11 2l4-1.5M11 6h4.5M11 10l4 1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" class="rays"/></svg>';
 const toolbar = document.createElement('div');
 toolbar.id = 'toolbar';
 document.body.appendChild(toolbar);
 function renderToolbar() {
   toolbar.innerHTML = TOOL_ORDER.map(
     (t, i) =>
-      `<div class="tb${viewmodel.held === t ? ' on' : ''}${world.tools.includes(t) ? '' : ' none'}" title="${world.tools.includes(t) ? '' : 'Not crafted yet'}"><span class="k">${i + 1}</span>${TOOL_SVG[t]}<span class="n">${TOOLS[t].label}</span></div>`,
+      `<div class="tb${viewmodel.held === t ? ' on' : ''}${world.tools.includes(t) ? '' : ' none'}" title="${world.tools.includes(t) ? '' : 'Not crafted yet'}"><span class="k">${i + 1}</span>${TOOL_SVG[t]}<span class="n">${TOOLS[t].label}</span>${t === 'reclaimer' && viewmodel.held === t ? `<span class="fl${torchOn ? ' lit' : ''}" title="F: flashlight">F ${TORCH_SVG}</span>` : ''}</div>`,
   ).join('');
 }
 function holdTool(t: ToolId | 'hand') {
@@ -938,8 +978,10 @@ addEventListener('keydown', (e) => {
   const m = aim.machine;
   const door = doorAtRay(world.doors, aimOrigin, aimDir);
   if (e.code === 'KeyF') {
-    // taking things apart is a building action: only while in build mode
+    // taking things apart is a building action: only while in build mode. Otherwise, with the Reclaimer in hand,
+    // F switches its flashlight on or off.
     if (buildMode) deconstruct(aim, door);
+    else if (viewmodel.held === 'reclaimer') toggleTorch();
     return;
   }
   if (e.code === 'KeyE') {
@@ -1699,6 +1741,7 @@ function frame(now: number) {
   }
   groundItems.update(player.pos.x, player.pos.z, world.gathered, world.drops, builtKey);
   updateReclaimer(dt);
+  updateTorch(dt);
   {
     const used = slotsUsed(world.items, world.inventory);
     const cap = inventorySlots(world.player);
@@ -1896,12 +1939,15 @@ requestAnimationFrame(frame);
   backpack,
   buildMenu,
   viewmodel,
+  torchLight: torch,
   groundItems,
   isMenuOpen,
   isPaused,
   state: () => ({
     buildMode,
     held: viewmodel.held,
+    torch: torchOn,
+    torchIntensity: torch.intensity,
     locked: document.pointerLockElement === canvas,
     prompt: cachePrompt.style.display === 'none' ? '' : cachePrompt.textContent,
     machinePrompt: machinePrompt.textContent,

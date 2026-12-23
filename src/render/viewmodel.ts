@@ -87,6 +87,17 @@ export class Viewmodel {
         }
       });
       this.setBeam(false);
+      // flashlight: a soft glow on the nose while it is on (the light itself is a spot light in the world pass)
+      const aim = reclaimer.scene.getObjectByName('aim');
+      if (aim) {
+        this.torchGlow.visible = false;
+        this.torchGlow.renderOrder = 2;
+        aim.add(this.torchGlow);
+        aim.updateWorldMatrix(true, false);
+        const s = new THREE.Vector3();
+        aim.matrixWorld.decompose(new THREE.Vector3(), new THREE.Quaternion(), s);
+        this.torchGlow.scale.setScalar(0.07 / (s.x || 1));
+      }
     }
     this.play('arm_rest');
     this.ready = true;
@@ -110,8 +121,32 @@ export class Viewmodel {
         a.play();
       } else a.stop();
     }
-    for (const m of this.emitterMats) m.emissiveIntensity = m.userData.baseEmissive * (on ? 2.6 : 1);
+    this.glow();
     this.toolMixer.update(0);
+  }
+
+  /** The flashlight is on (F): the emitter glows, without the ring spinning. The light itself is in the world. */
+  setTorch(on: boolean) {
+    if (on === this.torch) return;
+    this.torch = on;
+    this.glow();
+  }
+  private torch = false;
+  private torchGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTexture(),
+      color: 0xfff0d6,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      transparent: true,
+      opacity: 0.9,
+    }),
+  );
+
+  private glow() {
+    const k = this.beaming ? 2.6 : this.torch ? 2.2 : 1;
+    for (const m of this.emitterMats) m.emissiveIntensity = m.userData.baseEmissive * k;
+    this.torchGlow.visible = this.torch;
   }
   private emitterMats: THREE.MeshStandardMaterial[] = [];
 
@@ -208,4 +243,21 @@ export class Viewmodel {
     this.sun.intensity = 0.3 + day * 2;
     this.sun.color.copy(env.sunColor);
   }
+}
+
+/** A small radial gradient for the flashlight's glow on the Reclaimer's nose. */
+function glowTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,1)');
+  r.addColorStop(0.18, 'rgba(255,244,220,0.85)');
+  r.addColorStop(0.5, 'rgba(255,226,180,0.22)');
+  r.addColorStop(1, 'rgba(255,220,170,0)');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }

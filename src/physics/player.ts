@@ -20,6 +20,7 @@ export class PlayerBody {
   private body: RAPIER.RigidBody;
   private collider: RAPIER.Collider;
   private ctrl: RAPIER.KinematicCharacterController;
+  private ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
 
   constructor(
     private phys: Physics,
@@ -94,5 +95,13 @@ export class PlayerBody {
     Object.assign(this.pos, { x, y, z });
     Object.assign(this.prev, this.pos);
     this.vy = 0;
+  }
+
+  /** Metres from `o` along the unit direction `d` to the first solid that is not the player, or `max`. */
+  sightDistance(o: { x: number; y: number; z: number }, d: { x: number; y: number; z: number }, max: number) {
+    this.ray.origin = { x: o.x, y: o.y, z: o.z };
+    this.ray.dir = { x: d.x, y: d.y, z: d.z };
+    const hit = this.phys.world.castRay(this.ray, max, true, undefined, undefined, this.collider);
+    return hit ? hit.timeOfImpact : max;
   }
 }
