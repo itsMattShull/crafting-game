@@ -1,5 +1,5 @@
 /** Tab backpack: inventory grid on the left, gear slots beside the Warden on the right, hover tooltip. */
-import { BASE_INVENTORY_SLOTS, GEAR, GEAR_SLOTS, isGear } from '../data/gear';
+import { BASE_INVENTORY_SLOTS, GEAR, GEAR_SLOTS, isGear, sameGroupSlot } from '../data/gear';
 import { inventorySlots, isConsumable, type PlayerState } from '../sim/survival';
 import { GEAR_RECIPES, MAX_STACK, TOOLS, TOOL_RECIPES, type ToolId } from '../sim/items';
 import { itemMeta } from './itemmeta';
@@ -140,7 +140,10 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
     for (const [id, cost] of Object.entries(GEAR_RECIPES)) {
       const def = GEAR[id];
       if (!def) continue;
-      const owned = p.gear.includes(id) || (items[id] ?? 0) > 0;
+      // a worn better tier (Breather Mk2) counts as having this one
+      const wornAt = sameGroupSlot(p.gear, id);
+      const worn = wornAt >= 0 && GEAR[p.gear[wornAt]!].tier >= def.tier;
+      const owned = worn || (items[id] ?? 0) > 0;
       const ok = !owned && Object.entries(cost).every(([k, n]) => (items[k] ?? 0) >= n);
       const card = document.createElement('button');
       card.type = 'button';
@@ -152,8 +155,10 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
         )
         .join('')}</div><div class="st">${
         owned
-          ? p.gear.includes(id)
-            ? 'Crafted · equipped'
+          ? worn
+            ? p.gear[wornAt] === id
+              ? 'Crafted · equipped'
+              : `Upgraded · ${GEAR[p.gear[wornAt]!].label} worn`
             : 'Crafted · in your pack'
           : ok
             ? 'Click to craft'
@@ -192,8 +197,11 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
       if (!c) return grid.appendChild(tagSlot(slot(null, 0, ''), 'pack', i));
       used++;
       const id = c.id;
+      const swap = isGear(id) ? sameGroupSlot(p.gear, id) : -1;
       const extra = isGear(id)
-        ? 'Click to equip · drag to sort'
+        ? swap >= 0 && p.gear[swap] !== id
+          ? `Click to wear instead of your ${GEAR[p.gear[swap]!].label} · drag to sort`
+          : 'Click to equip · drag to sort'
         : isConsumable(id)
           ? 'Click to use · drag to sort'
           : 'Drag to sort';

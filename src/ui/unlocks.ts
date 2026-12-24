@@ -5,7 +5,9 @@
  * is up (the card is hidden then), so it is never missed. A second threshold passed while it shows adds its
  * blueprints to the same card and restarts the clock.
  */
-import { recipeIcon } from '../render/icons';
+import { itemIcon, recipeIcon } from '../render/icons';
+import type { CraftRecipe } from '../sim/items';
+import { itemMeta } from './itemmeta';
 import { formatVi } from '../sim/vitality';
 import type { Recipe } from '../sim/recipes';
 
@@ -15,8 +17,8 @@ export const UNLOCK_SHOW_S = 8;
 const MAX_ROWS = 6;
 
 export interface UnlockPopup {
-  /** Announce blueprints unlocked on reaching `vi`. */
-  show(recipes: Recipe[], vi: number): void;
+  /** Announce blueprints (and Workbench recipes, such as gear upgrades) unlocked on reaching `vi`. */
+  show(recipes: Recipe[], vi: number, crafts?: CraftRecipe[]): void;
   /** Advance the card's clock; `hold` (a menu or pause is open) stops it. */
   update(dt: number, hold: boolean): void;
   readonly isShowing: boolean;
@@ -26,51 +28,76 @@ export function createUnlockPopup(): UnlockPopup {
   const el = document.createElement('div');
   el.id = 'unlock-pop';
   el.innerHTML = `<div class="up-head"><span class="up-spark"></span><span class="up-title"></span></div>
-    <div class="up-vi"></div><ul class="up-list"></ul><div class="up-foot">Press <kbd>Q</kbd> to open the build menu</div>`;
+    <div class="up-vi"></div><ul class="up-list"></ul><div class="up-foot"></div>`;
   document.body.appendChild(el);
   const title = el.querySelector('.up-title') as HTMLElement;
   const viEl = el.querySelector('.up-vi') as HTMLElement;
   const list = el.querySelector('.up-list') as HTMLElement;
+  const foot = el.querySelector('.up-foot') as HTMLElement;
 
   let shown: Recipe[] = [];
+  let crafted: CraftRecipe[] = [];
   let left = 0;
 
+  const row = (label: string, sub: string, icon: Promise<string> | string | null) => {
+    const li = document.createElement('li');
+    const img = document.createElement('img');
+    img.alt = '';
+    img.draggable = false;
+    if (typeof icon === 'string') img.src = icon;
+    else if (icon) icon.then((url) => (img.src = url)).catch(() => img.remove());
+    else img.style.visibility = 'hidden';
+    const txt = document.createElement('div');
+    txt.className = 'up-txt';
+    const nm = document.createElement('b');
+    nm.textContent = label;
+    const s = document.createElement('span');
+    s.textContent = sub;
+    txt.append(nm, s);
+    li.append(img, txt);
+    return li;
+  };
+
   const render = (vi: number) => {
-    title.textContent =
-      shown.length === 1 ? 'New blueprint unlocked' : `${shown.length} new blueprints unlocked`;
+    const n = shown.length + crafted.length;
+    title.textContent = n === 1 ? 'New blueprint unlocked' : `${n} new blueprints unlocked`;
     viEl.textContent = `The basin reached ${formatVi(vi)}`;
     list.replaceChildren();
-    for (const r of shown.slice(0, MAX_ROWS)) {
-      const li = document.createElement('li');
-      const img = document.createElement('img');
-      img.alt = '';
-      img.draggable = false;
-      recipeIcon(r.kind, r.type)
-        .then((url) => (img.src = url))
-        .catch(() => img.remove());
-      const txt = document.createElement('div');
-      txt.className = 'up-txt';
-      const nm = document.createElement('b');
-      nm.textContent = r.label;
-      const sub = document.createElement('span');
-      sub.textContent = r.levels > 1 ? `Level ${r.level} · ${r.group}` : r.group;
-      txt.append(nm, sub);
-      li.append(img, txt);
-      list.appendChild(li);
+    let rows = 0;
+    for (const r of shown) {
+      if (rows++ >= MAX_ROWS) break;
+      list.appendChild(
+        row(r.label, r.levels > 1 ? `Level ${r.level} · ${r.group}` : r.group, recipeIcon(r.kind, r.type)),
+      );
     }
-    if (shown.length > MAX_ROWS) {
+    for (const c of crafted) {
+      if (rows++ >= MAX_ROWS) break;
+      let icon: string | null;
+      try {
+        icon = itemIcon(c.id);
+      } catch {
+        icon = null;
+      }
+      list.appendChild(row(itemMeta(c.id).label, 'Gear · make it at a Workbench', icon));
+    }
+    if (n > MAX_ROWS) {
       const more = document.createElement('li');
       more.className = 'up-more';
-      more.textContent = `and ${shown.length - MAX_ROWS} more in the build menu`;
+      more.textContent = `and ${n - MAX_ROWS} more in the build menu`;
       list.appendChild(more);
     }
+    foot.innerHTML = shown.length
+      ? 'Press <kbd>Q</kbd> to open the build menu'
+      : 'Make it at a Workbench (left click one)';
   };
 
   return {
-    show(recipes, vi) {
-      if (!recipes.length) return;
+    show(recipes, vi, crafts = []) {
+      if (!recipes.length && !crafts.length) return;
       const fresh = recipes.filter((r) => !shown.some((s) => s.key === r.key));
       shown = left > 0 ? [...shown, ...fresh] : recipes.slice();
+      const freshCrafts = crafts.filter((c) => !crafted.some((s) => s.id === c.id));
+      crafted = left > 0 ? [...crafted, ...freshCrafts] : crafts.slice();
       render(vi);
       left = UNLOCK_SHOW_S;
       el.classList.remove('on');
@@ -84,6 +111,7 @@ export function createUnlockPopup(): UnlockPopup {
       if (left <= 0) {
         el.classList.remove('on');
         shown = [];
+        crafted = [];
       }
     },
     get isShowing() {

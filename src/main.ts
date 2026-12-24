@@ -47,7 +47,7 @@ import { BASIN_CENTRE, heightAt, landmarkFloor, worldToLocal } from './sim/terra
 import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
 import { Viewmodel } from './render/viewmodel';
-import { TOOLS, WORKBENCH_RECIPES, starterItems, type ToolId } from './sim/items';
+import { TOOLS, WORKBENCH_RECIPES, craftsUnlockedBetween, starterItems, type ToolId } from './sim/items';
 import { inventorySlots } from './sim/survival';
 import { GroundItems, type GroundTarget } from './render/resources';
 import { createContainerUI } from './ui/container';
@@ -56,7 +56,7 @@ import { itemMeta } from './ui/itemmeta';
 import { slotsUsed } from './sim/inventory';
 import { DIG_SECONDS } from './sim/caches';
 import { LANDMARKS, LANDMARK_BY_ID, SPAWN, inVaultAir } from './sim/landmark-data';
-import { GEAR } from './data/gear';
+import { GEAR, sameGroupSlot } from './data/gear';
 import { getSettings, onSettingsChange } from './settings';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
@@ -120,7 +120,7 @@ import { RadiusRing } from './render/radiusring';
 import { NearbyMarks, type Mark } from './render/nearbymarks';
 import { NEARBY_REACH, floorOf, isStorage, nearbyStorage, servedBy, usesNearby } from './sim/nearby';
 import type { NearInfo } from './ui/nearpanel';
-import { RECIPE_BY_KEY, lockReason, unlockedBetween } from './sim/recipes';
+import { RECIPE_BY_KEY, formatViShort, lockReason, unlockedBetween } from './sim/recipes';
 import { drawScreens } from './render/screens';
 import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
@@ -157,13 +157,14 @@ if (loadedSave) {
 if (!loadedSave && params.has('rich')) {
   world.items = { ...starterItems(), water_flask: 2, oxygen_canister: 1 };
   world.player.gear[1] = 'pack_mk2';
-  world.player.gear[2] = 'pack_mk2';
 }
 if (params.has('tools'))
   for (const t of params.get('tools')!.split(',') as ToolId[])
     if (!world.tools.includes(t)) world.tools.push(t);
 world.growRate = Number(params.get('grow') ?? 1);
 if (params.get('free') === '1') world.free = true; // debug: building costs nothing
+// debug: every recipe unlocked (always re-read from the URL, so it never sticks to a save)
+world.unlockAll = params.get('unlock') === 'all' || undefined;
 if (params.has('time') && !loadedSave)
   applyCommand(world, { type: 'setTime', hour: Number(params.get('time')) });
 const waterWarp = Number(params.get('waterwarp') ?? 1); // debug: speed up the water rise
@@ -579,8 +580,9 @@ function checkUnlocks() {
   const vi = worldVi(world);
   if (viSeen !== null && vi > viSeen && params.get('unlock') !== 'all' && !world.free) {
     const fresh = unlockedBetween(viSeen, vi);
-    if (fresh.length) {
-      unlockPopup.show(fresh, vi);
+    const crafts = craftsUnlockedBetween(viSeen, vi);
+    if (fresh.length || crafts.length) {
+      unlockPopup.show(fresh, vi, crafts);
       audio.play('stage-up', { volume: 0.8 });
     }
   }
@@ -616,7 +618,13 @@ const backpack = createBackpack(document.body, {
   grid: packGrid,
   move: movePack,
   player: () => world.player,
-  equip: (id) => void applyCommand(world, { type: 'equipGear', id }),
+  equip: (id) => {
+    if (applyCommand(world, { type: 'equipGear', id })) audio.play('place-item', { volume: 0.5 });
+    else if (world.player.gear.includes(id)) toast(`You are already wearing a ${GEAR[id].label}`);
+    else if (sameGroupSlot(world.player.gear, id) < 0 && !world.player.gear.includes(null))
+      toast('Every gear slot is full');
+    else toast('That smaller pack would not hold everything you carry');
+  },
   unequip: (slot) => {
     if (!applyCommand(world, { type: 'unequipGear', slot })) toast('Your backpack is full');
   },
@@ -870,7 +878,11 @@ const crafterUI = createCrafterUI(document.body, {
           out: r.id,
           label: itemMeta(r.id).label,
           cost: r.cost,
-          verb: 'Make',
+          verb: GEAR[r.id] ? 'Make · wear' : 'Make',
+          locked:
+            world.free || world.unlockAll || worldVi(world) >= (r.unlock ?? 0)
+              ? undefined
+              : `Unlocks at ${formatViShort(r.unlock!)}`,
         })),
       };
     // a Grow Cell: plant one of the crops, or harvest the ripe one

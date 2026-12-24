@@ -580,6 +580,21 @@ body.ui-modal #pack-meter {
   cursor: default;
   opacity: 0.8;
 }
+/* a gear upgrade the basin has not unlocked yet: costs stay readable so the player can plan the trip */
+.cr-recipe.locked {
+  opacity: 0.6;
+  background: linear-gradient(145deg, rgba(70, 70, 80, 0.4), rgba(50, 50, 60, 0.35));
+}
+.cr-recipe .st .lock {
+  display: inline-block;
+  max-width: 110px;
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: right;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #ffd38a;
+}
 .cr-recipe .out {
   position: relative;
   width: 64px;

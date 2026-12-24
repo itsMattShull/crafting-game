@@ -397,7 +397,7 @@ export function lockReason(
     return `Build a ${MACHINE_DATA[`${r.requires}_1`]?.label ?? r.requires} first`;
   return null;
 }
-const formatViShort = (v: number) =>
+export const formatViShort = (v: number) =>
   v >= 1e6 ? `${+(v / 1e6).toFixed(2)} MVi` : v >= 1e3 ? `${+(v / 1e3).toFixed(1)} kVi` : `${v} Vi`;
 
 /**
