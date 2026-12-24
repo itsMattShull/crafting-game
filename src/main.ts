@@ -43,7 +43,7 @@ import {
   type PieceType,
   type Placement,
 } from './sim/build';
-import { BASIN_CENTRE, heightAt, landmarkFloor } from './sim/terrain';
+import { BASIN_CENTRE, heightAt, landmarkFloor, worldToLocal } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
 import { Viewmodel } from './render/viewmodel';
@@ -55,7 +55,7 @@ import { createCrafterUI } from './ui/crafter';
 import { itemMeta } from './ui/itemmeta';
 import { slotsUsed } from './sim/inventory';
 import { DIG_SECONDS } from './sim/caches';
-import { LANDMARKS, SPAWN, inVaultAir } from './sim/landmark-data';
+import { LANDMARKS, LANDMARK_BY_ID, SPAWN, inVaultAir } from './sim/landmark-data';
 import { GEAR } from './data/gear';
 import { getSettings, onSettingsChange } from './settings';
 import { createBuildMenu } from './ui/buildmenu';
@@ -68,12 +68,19 @@ import { createVitalAlerts } from './ui/alerts';
 import { reachedLandmarks } from './sim/objectives';
 import { viPerSecond } from './sim/vitality';
 import { createBackpack } from './ui/backpack';
+import { createArkConsole, createComingSoon, createLogReader } from './ui/lore';
+import { ARK_COST, LOG_COUNT, WARDEN_KEY, type LogId } from './sim/lore';
+import { ANNEX_DOOR } from './render/landmarks';
+import { SeedArk } from './render/ark';
 import './ui/ui.css';
 import {
   FixedStepper,
   SIM_DT,
   addStarterBase,
   applyCommand,
+  arkState,
+  canBuildArk,
+  hasKey,
   containerAccepts,
   containerSlots,
   createWorld,
@@ -306,6 +313,17 @@ landmarks.onDoor = (open) => {
   audio.play('hatch', { pos: [x, y, z], volume: open ? 0.8 : 0.6 });
 };
 landmarks.onAutoDoor = (open, at) => audio.play('hatch', { pos: at, volume: open ? 0.8 : 0.6 });
+landmarks.onAnnexDoor = (open) =>
+  audio.play('hatch', {
+    pos: landmarks.vaultPoint(ANNEX_DOOR[0], 1.3, ANNEX_DOOR[1]),
+    volume: open ? 0.9 : 0.6,
+    rate: 0.8,
+  });
+landmarks.annexUnlocked = !!world.annexOpen;
+landmarks.setKeyTaken(hasKey(world, WARDEN_KEY));
+const seedArk = new SeedArk(world.seed);
+scene.add(seedArk.group);
+seedArk.setBuilt(!!world.ark?.built);
 await landmarks.load('vault');
 physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
 void landmarks.loadRest();
@@ -597,11 +615,55 @@ const backpack = createBackpack(document.body, {
     }
     return ok;
   },
+  logs: () => world.logs ?? [],
+  keys: () => world.keys ?? [],
+  readLog: (id) => logReader.show(id),
   onOpen: () => {
     keys.clear();
     document.exitPointerLock();
   },
   onClose: relock,
+});
+const overlayHooks = {
+  onOpen: () => {
+    keys.clear();
+    document.exitPointerLock();
+  },
+  onClose: relock,
+};
+const logReader = createLogReader(overlayHooks);
+const comingSoon = createComingSoon(overlayHooks);
+const arkConsole = createArkConsole({
+  ...overlayHooks,
+  view: () => {
+    const ark = arkState(world);
+    const pack: Record<string, number> = {};
+    for (const k of Object.keys(ARK_COST)) pack[k] = world.items[k] ?? 0;
+    return {
+      logs: (world.logs ?? []).length,
+      vi: worldVi(world),
+      unlocked: canBuildArk(world),
+      delivered: ark.delivered,
+      pack,
+      built: ark.built,
+    };
+  },
+  deliver: () => {
+    const ok = applyCommand(world, { type: 'deliverArk' });
+    if (ok) audio.play('place-item', { volume: 0.7 });
+    return ok;
+  },
+  build: () => {
+    const ok = applyCommand(world, { type: 'buildArk' });
+    if (ok) {
+      audio.play('craft-complete', { volume: 1 });
+      audio.play('stage-up', { volume: 0.8 });
+      seedArk.setBuilt(true);
+      toast('The Seed Ark is built and moored on the Launch Platform', 'good');
+    }
+    return ok;
+  },
+  board: () => comingSoon.show(),
 });
 const containerUI = createContainerUI(document.body, {
   pack: packItems,
@@ -839,7 +901,7 @@ const CACHE_NAMES: Record<string, string> = {
   warden_cache: 'Warden Cache',
 };
 let opening = 0;
-function openCache(site: { id: number; kind: string; x: number; y: number; z: number }) {
+function openCache(site: { id: number; kind: string; x: number; y: number; z: number; log?: LogId }) {
   const key = `cache:${site.id}`;
   const name = CACHE_NAMES[site.kind] ?? 'Cache';
   if (world.collected.includes(site.id)) {
@@ -858,8 +920,28 @@ function openCache(site: { id: number; kind: string; x: number; y: number; z: nu
   opening = window.setTimeout(
     () => {
       opening = 0;
+      const hadKey = hasKey(world, WARDEN_KEY);
       if (!applyCommand(world, { type: 'openCache', id: site.id })) return;
       audio.play('cache-open', { pos: at });
+      if (site.log) {
+        // a Warden log: read it first, then the cache's contents
+        const gotKey = !hadKey && hasKey(world, WARDEN_KEY);
+        if (gotKey) landmarks.setKeyTaken(true);
+        audio.play('ui-notify', { volume: 0.8 });
+        logReader.show(site.log, { count: (world.logs ?? []).length, key: gotKey });
+        logReader.onClosed = () => {
+          const n = (world.logs ?? []).length;
+          toast(
+            n >= LOG_COUNT
+              ? 'All three Warden logs found'
+              : gotKey
+                ? `Warden log ${n} of ${LOG_COUNT} found. You have the Warden Key`
+                : `Warden log ${n} of ${LOG_COUNT} found`,
+            'good',
+          );
+        };
+        return;
+      }
       // show what is inside if the player is still here and looking at nothing else
       if (!isMenuOpen() && Math.hypot(player.pos.x - site.x, player.pos.z - site.z) < 5)
         containerUI.open(key, name);
@@ -1066,6 +1148,10 @@ addEventListener('keydown', (e) => {
     } else {
       const g = groundAim();
       if (g && g.kind === 'drop') tryGather(g);
+      else if (onLaunchDeck()) {
+        if (arkState(world).built) comingSoon.show();
+        else arkConsole.open();
+      }
     }
     return;
   }
@@ -1626,9 +1712,57 @@ const vaultDoorBox = (() => {
   const [x, y, z] = landmarks.vaultPoint(0, 1.3, 4.75);
   return { cx: x, cy: y, cz: z, hx: 1.2, hy: 1.4, hz: 0.14 };
 })();
+/** Standing on the Launch Platform deck (lm_launchpad.py: an 18.6 x 22 m deck): the Seed Ark console is here. */
+function onLaunchDeck(): boolean {
+  const [lx, lz] = worldToLocal(LANDMARK_BY_ID.launch_platform, player.pos.x, player.pos.z);
+  return Math.abs(lx) < 9.3 && lz > -9.3 && lz < 12.8;
+}
+/** Close to the Vault Annex blast door, on the hall side. */
+function atAnnexDoor(): boolean {
+  const [lx, lz] = landmarks.vaultLocal(player.pos.x, player.pos.z);
+  return Math.hypot(lx - ANNEX_DOOR[0], lz - ANNEX_DOOR[1]) < 2.8 && lz > ANNEX_DOOR[1];
+}
+let arkWasUnlocked: boolean | null = null;
+/** Once a second or so: unseal the Annex when the key holder walks up, and announce the Seed Ark unlocking. */
+function checkLore() {
+  if (!world.annexOpen && hasKey(world, WARDEN_KEY) && atAnnexDoor()) {
+    if (applyCommand(world, { type: 'openAnnex' })) {
+      landmarks.annexUnlocked = true;
+      audio.play('ui-notify', { volume: 0.8 });
+      toast('The Warden Key turns in the slot. The Annex blast door unseals', 'good');
+    }
+  }
+  const unlocked = canBuildArk(world);
+  if (arkWasUnlocked === false && unlocked && !arkState(world).built) {
+    audio.play('stage-up', { volume: 0.9 });
+    toast(
+      'All the Warden logs found and the basin is half alive: build the Seed Ark at the Launch Platform',
+      'good',
+    );
+  }
+  arkWasUnlocked = unlocked;
+}
+// the Annex blast door: closed it fills the doorway; swung open the slab lies along the Annex's east side
+const annexDoorBox = (() => {
+  const [x, y, z] = landmarks.vaultPoint(ANNEX_DOOR[0], 1.35, ANNEX_DOOR[1]);
+  return { cx: x, cy: y, cz: z, hx: 1.2, hy: 1.35, hz: 0.18 };
+})();
+const annexOpenBox = (() => {
+  const [x, y, z] = landmarks.vaultPoint(-0.85, 1.35, -5.85);
+  return { cx: x, cy: y, cz: z, hx: 0.2, hy: 1.35, hz: 1.1 };
+})();
+// the built Seed Ark is solid: one box round its gondola and crawler legs (lm_seed_ark.py), standing on the deck
+const arkBox = (() => {
+  const g = seedArk.group.position;
+  return { cx: g.x, cy: g.y + 2.0, cz: g.z, hx: 3.6, hy: 2.0, hz: 1.7 };
+})();
 function syncLandmarks(dt: number, t: number) {
   landmarks.update(dt, player.pos.x, player.pos.z, t, env.night);
   physics.setBlock('door:vault', landmarks.airlockBlocked, vaultDoorBox);
+  physics.setBlock('door:annex', landmarks.annexBlocked, annexDoorBox);
+  physics.setBlock('door:annex-open', !landmarks.annexBlocked, annexOpenBox);
+  seedArk.update(t, env.night);
+  physics.setBlock('ark', !!world.ark?.built, arkBox);
   let built = 0;
   for (const l of landmarks.items.values()) {
     if (!l.loaded) continue;
@@ -1740,6 +1874,7 @@ function frame(now: number) {
       if (applyCommand(world, { type: 'visit', id }))
         toast(`You reached ${LANDMARK_NAMES[id] ?? id}`, 'good');
     guide.update(world, viPerSecond(world.machines, worldVi(world)), player.pos.x, player.pos.z, yaw);
+    checkLore();
     // the zone just ran out of energy (or got it back)
     const p = powerState(world.machines);
     if (powerOk !== null && p.ok !== powerOk)
@@ -1802,6 +1937,10 @@ function frame(now: number) {
             ? `${label} · press ${toolKey('reclaimer')} for the Reclaimer`
             : `${label} · craft a Reclaimer (Tab) to collect it`;
       if (g.kind === 'drop') text += ' · E pick up';
+    } else if (!isMenuOpen() && !buildMode && onLaunchDeck()) {
+      text = arkState(world).built ? 'E  Board the Seed Ark' : 'E  Seed Ark console';
+    } else if (!isMenuOpen() && !buildMode && !world.annexOpen && atAnnexDoor()) {
+      text = 'Sealed blast door · the key slot beside it is empty';
     }
     cachePrompt.style.display = text ? 'block' : 'none';
     if (text) cachePrompt.textContent = text;

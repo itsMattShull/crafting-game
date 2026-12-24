@@ -74,9 +74,10 @@ describe('scrap and route boxes', () => {
   });
   it('puts a few boxes along each route, after every older cache id', () => {
     const sites = cacheSites(SEED);
-    const wardens = sites.filter((s) => s.kind === 'warden_cache');
+    // the three Warden log caches (sim/lore.ts) come after the route boxes
+    const wardens = sites.filter((s) => s.kind === 'warden_cache' && !s.log);
     const lastWarden = Math.max(...wardens.map((s) => s.id));
-    const routeBoxes = sites.filter((s) => s.id > lastWarden);
+    const routeBoxes = sites.filter((s) => s.id > lastWarden && !s.log);
     const stops = ROUTES.reduce((n, r) => n + r.stops.length, 0);
     expect(routeBoxes.length).toBeGreaterThanOrEqual(stops - 2);
     expect(routeBoxes.length).toBeLessThanOrEqual(stops);
@@ -100,8 +101,10 @@ describe('Vitality Index and the to-do list', () => {
   });
   it('drops steps as they are done, ending with the landmarks and the Sea Glass and Cobalt trips', () => {
     const w = createWorld();
-    expect(openObjectives(w).map((o) => o.id)).toEqual(OBJECTIVES.map((o) => o.id));
-    expect(OBJECTIVES.slice(-4).map((o) => o.id)).toEqual(['lantern', 'sea_glass', 'pumphouse', 'cobalt']);
+    // later steps (Warden logs, Seed Ark) only appear once their `when` holds
+    const opening = OBJECTIVES.filter((o) => !o.when);
+    expect(openObjectives(w).map((o) => o.id)).toEqual(opening.map((o) => o.id));
+    expect(opening.slice(-4).map((o) => o.id)).toEqual(['lantern', 'sea_glass', 'pumphouse', 'cobalt']);
     w.collected.push(1);
     w.tools.push('reclaimer');
     expect(openObjectives(w)[0].id).toBe('collect');

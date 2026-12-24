@@ -47,6 +47,7 @@ import {
 } from './production';
 import { hash2 } from './rng';
 import { nearbyStorage, usesNearby } from './nearby';
+import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 
 export const SIM_DT = 1 / 60;
 
@@ -87,6 +88,14 @@ export interface WorldState {
   time: number;
   /** Landmarks the player has reached (the opening to-do list). Optional: older saves lack it. */
   visited?: string[];
+  /** Warden logs found (sim/lore.ts LogId). Optional: older saves lack it. */
+  logs?: string[];
+  /** Key items (the Warden Key): kept apart from the pack so they never take a slot or get left in a locker. */
+  keys?: string[];
+  /** The Vault Annex blast door has been unsealed with the Warden Key. */
+  annexOpen?: boolean;
+  /** Seed Ark materials delivered at the Launch Platform, and whether it is built. */
+  ark?: ArkState;
 }
 
 export interface Drop {
@@ -147,7 +156,13 @@ export type Command =
   /** Press a Destroyer's button: everything in its slots is destroyed (needs power). */
   | { type: 'destroyItems'; id: number }
   /** Turn a Destroyer's "Destroy when full" on or off. */
-  | { type: 'setAutoDestroy'; id: number; on: boolean };
+  | { type: 'setAutoDestroy'; id: number; on: boolean }
+  /** Unseal the Vault Annex blast door (needs the Warden Key). */
+  | { type: 'openAnnex' }
+  /** Hand over every Seed Ark material in the pack that the Ark still needs (needs the Ark unlocked). */
+  | { type: 'deliverArk' }
+  /** Put the Seed Ark together once every material is delivered. */
+  | { type: 'buildArk' };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
 /** What planting a Grow Cell takes. */
@@ -310,8 +325,16 @@ export function createWorld(seed = 1337): WorldState {
     nextId: 1,
     time: 10.5,
     visited: [],
+    logs: [],
+    keys: [],
   };
 }
+
+/** Seed Ark progress, created on first use (older saves lack it). */
+export const arkState = (state: WorldState): ArkState => (state.ark ??= { delivered: {}, built: false });
+/** May the Seed Ark be built yet: all three logs found and the Vi gate reached. */
+export const canBuildArk = (state: WorldState): boolean => arkUnlocked(state.logs ?? [], worldVi(state));
+export const hasKey = (state: WorldState, id: string): boolean => (state.keys ?? []).includes(id);
 
 /** Returns false if the command was rejected. */
 export function applyCommand(state: WorldState, cmd: Command): boolean {
@@ -378,6 +401,35 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       if (!site || state.collected.includes(site.id)) return false;
       state.collected.push(site.id);
       state.containers[`cache:${site.id}`] = { ...site.loot };
+      if (site.log) {
+        state.logs ??= [];
+        if (!state.logs.includes(site.log)) state.logs.push(site.log);
+        // Warden 3 left the Annex key in the lockbox with the journal
+        if (site.log === 'bone_orchard' && !hasKey(state, WARDEN_KEY)) (state.keys ??= []).push(WARDEN_KEY);
+      }
+      return true;
+    }
+    case 'openAnnex': {
+      if (state.annexOpen || !hasKey(state, WARDEN_KEY)) return false;
+      state.annexOpen = true;
+      return true;
+    }
+    case 'deliverArk': {
+      const ark = arkState(state);
+      if (ark.built || !canBuildArk(state)) return false;
+      let moved = 0;
+      for (const [k, n] of Object.entries(arkMissing(ark.delivered))) {
+        const got = takeFromPack(state, k, n);
+        if (got > 0) ark.delivered[k] = (ark.delivered[k] ?? 0) + got;
+        moved += got;
+      }
+      prune(state.items);
+      return moved > 0;
+    }
+    case 'buildArk': {
+      const ark = arkState(state);
+      if (ark.built || !canBuildArk(state) || !arkComplete(ark.delivered)) return false;
+      ark.built = true;
       return true;
     }
     case 'transfer': {

@@ -40,7 +40,7 @@ export interface LandmarkInstance {
 /** Placeholder dressing replaced by the shared rock kit. */
 const DROP_MATERIALS = /^lm_concrete_dark_sur$/;
 const NOT_SOLID =
-  /glass|lights|screen|^airlock_door|^lantern_door|^ph_door|lens|rime_plug_rock|bo_char|warden_key|beacons/i;
+  /glass|lights|screen|^airlock_door|^annex_door|^lantern_door|^ph_door|lens|rime_plug_rock|bo_char|warden_key|beacons/i;
 
 /**
  * Doors of the far landmarks open on their own when the player walks up (Matt, 2026-12-17): the Lantern's blast
@@ -56,6 +56,9 @@ interface AutoDoor {
   apply(open: number): void;
 }
 const AUTO_DOOR_RADIUS = 4.5;
+/** Centre of the Vault Annex doorway in vault-model (x, z): the hall's north wall. */
+export const ANNEX_DOOR: [number, number] = [-2.2, -4.7];
+const UP = new THREE.Vector3(0, 1, 0);
 
 function patchFog(mat: THREE.Material, scale: number) {
   const m = mat as THREE.MeshStandardMaterial;
@@ -119,6 +122,17 @@ export class Landmarks {
   private autoDoors: AutoDoor[] = [];
   /** Called when a Lantern or Pumphouse door starts opening (true) or closing (false). */
   onAutoDoor: ((open: boolean, at: [number, number, number]) => void) | null = null;
+  /** The Vault Annex blast door: sealed until the Warden Key unlocks it, then it swings open when the player is near. */
+  private annexDoor: THREE.Object3D | null = null;
+  private annexBaseQ = new THREE.Quaternion();
+  private annexOpen = 0;
+  private annexTarget = 0;
+  /** Set by the game once the Annex is unsealed (world.annexOpen). */
+  annexUnlocked = false;
+  /** Called when the Annex door starts opening (true) or closing (false). */
+  onAnnexDoor: ((open: boolean) => void) | null = null;
+  private wardenKey: THREE.Object3D | null = null;
+  private keyTaken = false;
   private lens: THREE.Object3D | null = null;
   private lensMat: THREE.MeshStandardMaterial | null = null;
 
@@ -177,6 +191,13 @@ export class Landmarks {
     if (id === 'vault') {
       this.airlockDoor = inst.group.getObjectByName('airlock_door') ?? null;
       if (this.airlockDoor) this.airlockBase.copy(this.airlockDoor.position);
+      // its node origin is the hinge (east edge): turning it about y swings the slab north into the Annex
+      this.annexDoor = inst.group.getObjectByName('annex_door') ?? null;
+      if (this.annexDoor) this.annexBaseQ.copy(this.annexDoor.quaternion);
+    }
+    if (id === 'bone_orchard') {
+      this.wardenKey = inst.group.getObjectByName('warden_key') ?? null;
+      if (this.wardenKey) this.wardenKey.visible = !this.keyTaken;
     }
     if (id === 'lantern') this.setupLantern(inst);
     this.setupDoors(id, inst);
@@ -309,6 +330,21 @@ export class Landmarks {
       this.airlockOpen += Math.max(-speed, Math.min(speed, this.airlockTarget - this.airlockOpen));
       this.airlockDoor.position.x = this.airlockBase.x + 2.6 * this.airlockOpen;
     }
+    if (this.annexDoor) {
+      const [lx, lz] = worldToLocal(LANDMARK_BY_ID.vault, px, pz);
+      const near = this.annexUnlocked && Math.hypot(lx - ANNEX_DOOR[0], lz - ANNEX_DOOR[1]) < 3.2;
+      if (near !== (this.annexTarget === 1)) this.onAnnexDoor?.(near);
+      this.annexTarget = near ? 1 : 0;
+      const speed = dt / 1.6;
+      const next = this.annexOpen + Math.max(-speed, Math.min(speed, this.annexTarget - this.annexOpen));
+      if (next !== this.annexOpen) {
+        this.annexOpen = next;
+        const e = next * next * (3 - 2 * next);
+        this.annexDoor.quaternion
+          .copy(this.annexBaseQ)
+          .multiply(new THREE.Quaternion().setFromAxisAngle(UP, THREE.MathUtils.degToRad(-100) * e));
+      }
+    }
     for (const d of this.autoDoors) {
       const near = Math.hypot(d.at[0] - px, d.at[2] - pz) < AUTO_DOOR_RADIUS;
       if (near !== (d.target === 1)) this.onAutoDoor?.(near, d.at);
@@ -333,6 +369,15 @@ export class Landmarks {
   /** The doorway is blocked until the door is mostly open. */
   get airlockBlocked(): boolean {
     return this.airlockOpen < 0.6;
+  }
+  /** The Annex doorway is blocked until its door has swung mostly open; then the open slab blocks instead. */
+  get annexBlocked(): boolean {
+    return this.annexOpen < 0.6;
+  }
+  /** Hide Warden 3's key at the Bone Orchard camp once the player has it. */
+  setKeyTaken(taken: boolean) {
+    this.keyTaken = taken;
+    if (this.wardenKey) this.wardenKey.visible = !taken;
   }
 
   /** World position of a vault-local point. */

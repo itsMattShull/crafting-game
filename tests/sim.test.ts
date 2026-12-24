@@ -159,6 +159,8 @@ describe('world', () => {
       nextId: 1,
       time: 10.5,
       visited: [],
+      logs: [],
+      keys: [],
     });
   });
   it('fixed stepper steps at a constant dt', () => {
