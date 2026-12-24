@@ -87,9 +87,17 @@ export function stepVitals(p: PlayerState, dt: number, ctx: SurvivalContext): vo
   if (v.health <= 0) p.dead = true;
 }
 
+/**
+ * Meters on waking after a death (opening-hour design: half Food and Water; Health doubles as food). Air is full
+ * and hazard cleared, since the player wakes inside the Vault.
+ */
+export const RESPAWN_VITALS: Vitals = { air: 100, health: 50, water: 50, hazard: 0 };
+
+/** Wakes the player after a death: fresh meters, equipped gear kept. */
 export function respawnPlayer(p: PlayerState): void {
   const gear = p.gear;
   Object.assign(p, createPlayerState());
+  p.vitals = { ...RESPAWN_VITALS };
   p.gear = gear;
 }
 

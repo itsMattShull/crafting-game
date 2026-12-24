@@ -15,10 +15,16 @@ import {
   machinesInside,
 } from './machines';
 import { GEAR_RECIPES, TOOL_RECIPES, WORKBENCH_RECIPES, type Items, type ToolId } from './items';
-import { addTo, roomFor, takeFrom } from './inventory';
+import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
 import { findResource } from './resources';
 import { inventorySlots } from './survival';
-import { applyConsumable, createPlayerState, isConsumable, type PlayerState } from './survival';
+import {
+  applyConsumable,
+  createPlayerState,
+  isConsumable,
+  respawnPlayer,
+  type PlayerState,
+} from './survival';
 import { GEAR } from '../data/gear';
 import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
@@ -96,6 +102,22 @@ export interface WorldState {
   annexOpen?: boolean;
   /** Seed Ark materials delivered at the Launch Platform, and whether it is built. */
   ark?: ArkState;
+  /**
+   * Bags dropped where the player died, holding what was in the pack (contents in containers['bag:<id>']). A bag
+   * goes away once it is emptied. Optional: older saves lack it.
+   */
+  bags?: Bag[];
+}
+
+/** What the player dropped on dying: lies where they fell until everything in it is taken back. */
+export interface Bag {
+  id: number;
+  /** feet position where the player fell */
+  x: number;
+  y: number;
+  z: number;
+  /** world tick of the death, so the newest bag can be told apart */
+  tick: number;
 }
 
 export interface Drop {
@@ -162,7 +184,14 @@ export type Command =
   /** Hand over every Seed Ark material in the pack that the Ark still needs (needs the Ark unlocked). */
   | { type: 'deliverArk' }
   /** Put the Seed Ark together once every material is delivered. */
-  | { type: 'buildArk' };
+  | { type: 'buildArk' }
+  /**
+   * The player died at (x, y, z) (feet): everything in the pack goes into a bag left there, and the player wakes
+   * with fresh meters (Health and Water at RESPAWN_VITALS). Gear, hand tools, key items and logs are kept.
+   */
+  | { type: 'die'; x: number; y: number; z: number }
+  /** Take as much out of a dropped bag as fits in the pack. */
+  | { type: 'takeBag'; id: number };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
 /** What planting a Grow Cell takes. */
@@ -195,6 +224,11 @@ function takeFromPack(state: WorldState, id: string, n: number): number {
 }
 /** Slots of a container key (opened cache or storage machine); 0 if it does not exist. */
 export function containerSlots(state: WorldState, key: string): number {
+  if (key.startsWith('bag:')) {
+    // a bag holds just what was in the pack: exactly as many slots as it still has things in
+    if (!(state.bags ?? []).some((b) => b.id === Number(key.slice(4)))) return 0;
+    return Math.max(1, slotsUsed(state.containers[key] ?? {}));
+  }
   if (key.startsWith('cache:')) return state.collected.includes(Number(key.slice(6))) ? CACHE_SLOTS : 0;
   if (key.startsWith('machine:')) {
     const m = state.machines.find((x) => x.id === Number(key.slice(8)));
@@ -206,6 +240,8 @@ export function containerSlots(state: WorldState, key: string): number {
 }
 /** May the player put `id` into container `key`? Caches and storage take anything; machines only their input. */
 export function containerAccepts(state: WorldState, key: string, id: string): boolean {
+  // nothing goes back into a dropped bag: it only empties
+  if (key.startsWith('bag:')) return false;
   if (!key.startsWith('machine:')) return true;
   const m = state.machines.find((x) => x.id === Number(key.slice(8)));
   if (!m) return false;
@@ -283,6 +319,14 @@ export function giveNear(state: WorldState, machine: number, id: string, n: numb
     k += Math.max(0, fit);
   }
   return k;
+}
+
+/** A dropped bag that has been emptied disappears. */
+function dropEmptyBag(state: WorldState, id: number): void {
+  const key = `bag:${id}`;
+  if (slotsUsed(state.containers[key] ?? {}) > 0) return;
+  delete state.containers[key];
+  state.bags = (state.bags ?? []).filter((b) => b.id !== id);
 }
 
 /** The Vitality Index (sum of the factors), adding factors to an older save on first use. */
@@ -445,6 +489,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
         takeFrom(box, cmd.id, 1);
         if (near === null) giveToPack(state, cmd.id, 1);
         else giveNear(state, near, cmd.id, 1);
+        if (cmd.container.startsWith('bag:')) dropEmptyBag(state, Number(cmd.container.slice(4)));
       } else {
         if (!containerAccepts(state, cmd.container, cmd.id) || roomFor(cmd.id, cap, box) < 1) return false;
         if (cmd.from === 'near') {
@@ -518,6 +563,34 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       if (i < 0 || giveToPack(state, state.drops[i].item, 1) < 1) return false;
       state.drops.splice(i, 1);
       return true;
+    }
+    case 'die': {
+      // the pack (resources and food) goes into a bag where the player fell; nothing is lost
+      const contents: Items = {};
+      for (const [k, n] of Object.entries(state.items)) if (n > 0) contents[k] = n;
+      for (const [k, n] of Object.entries(state.inventory)) if (n > 0) contents[k] = (contents[k] ?? 0) + n;
+      state.items = {};
+      for (const k of Object.keys(state.inventory)) (state.inventory as Record<string, number>)[k] = 0;
+      if (Object.keys(contents).length) {
+        const id = state.nextId++;
+        (state.bags ??= []).push({ id, x: cmd.x, y: cmd.y, z: cmd.z, tick: state.tick });
+        state.containers[`bag:${id}`] = contents;
+      }
+      respawnPlayer(state.player);
+      return true;
+    }
+    case 'takeBag': {
+      const key = `bag:${cmd.id}`;
+      const box = state.containers[key];
+      if (!box || !(state.bags ?? []).some((b) => b.id === cmd.id)) return false;
+      let moved = 0;
+      for (const id of Object.keys(box)) {
+        const k = giveToPack(state, id, box[id]);
+        if (k > 0) takeFrom(box, id, k);
+        moved += k;
+      }
+      dropEmptyBag(state, cmd.id);
+      return moved > 0;
     }
     case 'setTime':
       state.time = ((cmd.hour % 24) + 24) % 24;

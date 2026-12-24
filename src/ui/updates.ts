@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'If you black out, your pack drops as a bag where you fell and you wake in the Vault. Follow the amber light to get your things back.',
   'A tidier screen: the to-do list shows the next 3 steps, and only the FPS stays at the top right (F3 for the details).',
   'Find the three Warden logs at the Pumphouse, the Bone Orchard and the Vault Annex, and restore the basin to 4 MVi, to build the Seed Ark on the Launch Platform.',
   'New Destroyer machine: put in things you don\'t need and press Destroy, or turn on "Destroy when full". It needs Cobalt Ore, found only around the Pumphouse.',
