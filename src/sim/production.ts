@@ -15,7 +15,7 @@
 import { BASIC_RESOURCES, type Items } from './items';
 import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
 import { MACHINE_DATA } from './machine-defs';
-import { CROP_STAGE_SECONDS, type Machine } from './machines';
+import { CROP_STAGE_SECONDS, PLANT_POT_GROW, type Machine } from './machines';
 import { hash2 } from './rng';
 import { inCobaltZone, inSeaGlassZone } from './resources';
 
@@ -160,7 +160,9 @@ export function stepProduction(
       continue;
     }
     const fam = family(m);
-    if (fam === 'grass') {
+    if (fam === 'plant_pot') {
+      m.growth = Math.min(PLANT_POT_GROW, (m.growth ?? 0) + dt * growRate);
+    } else if (fam === 'grass') {
       const cap = GRASS_CAP[levelOfMachine(m) - 1] ?? GRASS_CAP[0];
       m.grass = Math.min(cap, (m.grass ?? 0) + dt / GRASS_REGROW_SECONDS);
     } else if (fam === 'extractor') {

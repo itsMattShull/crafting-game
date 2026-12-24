@@ -1,15 +1,15 @@
 /**
  * Modular building. Every piece is a sealed box shell on one shared grid: all heights are `WALL_H`, all
  * footprints are multiples of `GRID`, and every side has a socket at its centre, so any piece meets any other
- * flush with no gaps. Walls have no openings; a Door is its own piece that is placed on a wall socket and cuts
- * a doorway through the wall (or both walls where two pieces touch).
+ * flush with no gaps. Walls have no openings; a Door or a Window is its own piece that is placed on a wall socket
+ * and cuts a doorway or a glazed opening through the wall (a door cuts both walls where two pieces touch).
  * Pure data and math; the renderer and physics both derive their geometry from `pieceBoxes`.
  */
 import { heightAt, makeHeightFn, type HeightFn, type Pad } from './terrain';
 
 export type Side = 'E' | 'W' | 'N' | 'S'; // E=+x, W=-x, S=+z, N=-z
 export type StructureType = 'dome' | 'room' | 'corridor' | 'junction' | 'greenhouse' | 'airlock';
-export type PieceType = StructureType | 'door';
+export type PieceType = StructureType | 'door' | 'window';
 
 export interface PieceDef {
   label: string;
@@ -27,6 +27,10 @@ export const GRID = 2;
 export const WALL_H = 3.2;
 export const HATCH_W = 2;
 export const HATCH_H = 2.4;
+/** Window opening (Matt, 2026-12-24: base extras): 1.4 m wide, from a 0.95 m sill up to 2.25 m. */
+export const WIN_W = 1.4;
+export const WIN_SILL = 0.95;
+export const WIN_TOP = 2.25;
 const WALL_T = 0.3;
 const ALL_SIDES: Side[] = ['E', 'W', 'N', 'S'];
 
@@ -40,9 +44,13 @@ export const PIECES: Record<PieceType, PieceDef> = {
   // The door is not a room: it is added onto a wall side and cuts a doorway there. w is the opening width,
   // d the frame depth (spanning the wall of both pieces where they touch).
   door: { label: 'Door', w: HATCH_W, d: 0.6, h: HATCH_H, ports: [] },
+  // A window is added onto a wall like a door, but cuts a glazed opening between a sill and a header.
+  window: { label: 'Window', w: WIN_W, d: 0.6, h: WIN_TOP - WIN_SILL, ports: [] },
 };
 export const PIECE_ORDER = Object.keys(PIECES) as PieceType[];
 export const isDoorType = (t: PieceType): t is 'door' => t === 'door';
+/** Pieces that go onto a wall (stored with the doors) rather than standing on the ground. */
+export const isWallPiece = (t: PieceType): t is 'door' | 'window' => t === 'door' || t === 'window';
 
 export interface Door {
   id: number;
@@ -52,8 +60,15 @@ export interface Door {
   z: number;
   /** 0: the wall runs along x (normal along z); 1: the wall runs along z (normal along x) */
   rot: 0 | 1;
+  /** windows never open: `open` stays false and the glass always blocks */
   open: boolean;
+  /** a window rather than a door (missing: a door, so older saves load unchanged) */
+  kind?: 'window';
 }
+
+export const isWindow = (d: Pick<Door, 'kind'>) => d.kind === 'window';
+/** Width of the opening a door or window cuts. */
+export const openingWidth = (d: Pick<Door, 'kind'>) => (isWindow(d) ? WIN_W : HATCH_W);
 
 export interface Structure {
   id: number;
@@ -65,7 +80,7 @@ export interface Structure {
 }
 
 export interface Box {
-  kind: 'floor' | 'roof' | 'wall' | 'lintel';
+  kind: 'floor' | 'roof' | 'wall' | 'lintel' | 'sill';
   cx: number;
   cy: number;
   cz: number;
@@ -117,6 +132,8 @@ export interface Cut {
   a1: number;
   /** true: wall removed floor to roof (two pieces joined); false: a door-height doorway with a lintel */
   full: boolean;
+  /** a window: the wall stays up to the sill and above the window's header */
+  window?: boolean;
 }
 export type Cuts = Partial<Record<Side, Cut[]>>;
 
@@ -149,7 +166,10 @@ export function pieceBoxes(type: StructureType, cuts: Cuts = {}): Box[] {
     let cursor = -len / 2;
     for (const c of [...(cuts[side] ?? [])].sort((x, y) => x.a0 - y.a0)) {
       mk(cursor, c.a0, 0, h, 'wall');
-      if (!c.full) mk(c.a0, c.a1, HATCH_H, h, 'lintel');
+      if (c.window) {
+        mk(c.a0, c.a1, 0, WIN_SILL, 'sill');
+        mk(c.a0, c.a1, WIN_TOP, h, 'lintel');
+      } else if (!c.full) mk(c.a0, c.a1, HATCH_H, h, 'lintel');
       cursor = Math.max(cursor, c.a1);
     }
     mk(cursor, len / 2, 0, h, 'wall');
@@ -205,16 +225,19 @@ export function cutsFor(s: Structure, ctx: BuildCtx): Cuts {
       const c1 = (hi - (ws.nx !== 0 ? ws.cz : ws.cx)) * (ws.nx !== 0 ? ws.az : ws.ax);
       list.push({ a0: Math.min(c0, c1), a1: Math.max(c0, c1), full: true });
     }
-    // doors on this wall
+    // doors and windows on this wall
     for (const door of ctx.doors) {
       const normalX = door.rot === 1;
       if (normalX !== (ws.nx !== 0)) continue;
       const n = normalX ? door.x - ws.cx : door.z - ws.cz;
       if (Math.abs(n) > 0.1) continue;
       const a = ((normalX ? door.z - ws.cz : door.x - ws.cx) * (normalX ? ws.az : ws.ax)) as number;
-      if (Math.abs(a) > ws.len / 2 - HATCH_W / 2 - 0.05) continue;
+      const half = openingWidth(door) / 2;
+      if (Math.abs(a) > ws.len / 2 - half - 0.05) continue;
       if (list.some((c) => c.full && a > c.a0 - 0.2 && a < c.a1 + 0.2)) continue;
-      list.push({ a0: a - HATCH_W / 2, a1: a + HATCH_W / 2, full: false });
+      // windows are only cut into solid walls: a greenhouse is glass already
+      if (isWindow(door) && s.type === 'greenhouse') continue;
+      list.push({ a0: a - half, a1: a + half, full: false, ...(isWindow(door) ? { window: true } : {}) });
     }
     if (list.length) cuts[side] = list;
   }
@@ -230,17 +253,19 @@ export function worldBoxes(s: Structure, ctx: BuildCtx = { structures: [], doors
   });
 }
 
-/** Box filling a closed door's opening (world space). */
+/** Box filling a closed door's opening, or a window's glass (world space). */
 export function doorLeafBox(d: Door): Box {
   const alongX = d.rot === 0;
-  const half = HATCH_W / 2;
+  const half = openingWidth(d) / 2;
+  const y0 = isWindow(d) ? WIN_SILL : 0;
+  const y1 = isWindow(d) ? WIN_TOP : HATCH_H;
   return {
     kind: 'wall',
     cx: d.x,
-    cy: d.y + HATCH_H / 2,
+    cy: d.y + (y0 + y1) / 2,
     cz: d.z,
     hx: alongX ? half : 0.1,
-    hy: HATCH_H / 2,
+    hy: (y1 - y0) / 2,
     hz: alongX ? 0.1 : half,
   };
 }
@@ -249,7 +274,9 @@ export function doorLeafBox(d: Door): Box {
 export function cutsKey(s: Structure, ctx: BuildCtx): string {
   const c = cutsFor(s, ctx);
   return ALL_SIDES.map((k) =>
-    (c[k] ?? []).map((v) => `${k}${v.a0.toFixed(2)}:${v.a1.toFixed(2)}${v.full ? 'f' : 'd'}`).join(','),
+    (c[k] ?? [])
+      .map((v) => `${k}${v.a0.toFixed(2)}:${v.a1.toFixed(2)}${v.full ? 'f' : v.window ? 'w' : 'd'}`)
+      .join(','),
   ).join('|');
 }
 
@@ -369,42 +396,68 @@ function validate(state: BuildState, p: Omit<Placement, 'valid'>): boolean {
   return !state.structures.some((s) => overlaps(cand, s));
 }
 
+/** Along-wall offsets (from the wall centre) where a window may go, by wall length. */
+function windowOffsets(len: number): number[] {
+  if (len >= 7.9) return [0, -2.4, 2.4];
+  if (len >= 5.9) return [0, -1.6, 1.6];
+  return [0];
+}
+/** Openings on the same wall must keep this much solid wall between them (room for both frames). */
+const OPENING_GAP = 0.45;
+
 /**
- * Wall sockets where a door may be added: the centre of every exterior wall that has no door yet.
- * Walls already joined to another piece are open, so they take no door.
+ * Wall sockets where a door or window may be added. Doors go on the centre of every exterior wall; windows on the
+ * centre or, on longer walls, either side of it. A socket is free when no other door or window overlaps it.
+ * Walls already joined to another piece are open, so they take neither.
  */
 export function doorSockets(
   state: Pick<BuildState, 'structures' | 'doors'>,
+  kind: 'door' | 'window' = 'door',
 ): { x: number; y: number; z: number; rot: 0 | 1 }[] {
   const out: { x: number; y: number; z: number; rot: 0 | 1 }[] = [];
   const ctx = { structures: state.structures, doors: [] as Door[] };
+  const half = (kind === 'window' ? WIN_W : HATCH_W) / 2;
   for (const s of state.structures) {
+    if (kind === 'window' && s.type === 'greenhouse') continue;
     const cuts = cutsFor(s, ctx);
     for (const side of ALL_SIDES) {
       const ws = worldSide(s, side);
-      // skip if the centre of the wall is inside a joined opening
-      const joined = (cuts[side] ?? []).some((c) => c.full && c.a0 - 0.2 < 0 && c.a1 + 0.2 > 0);
-      if (joined) continue;
       const rot = (ws.nx !== 0 ? 1 : 0) as 0 | 1;
-      if (state.doors.some((d) => d.rot === rot && Math.hypot(d.x - ws.cx, d.z - ws.cz) < 0.8)) continue;
-      out.push({ x: ws.cx, y: s.y, z: ws.cz, rot });
+      for (const a of kind === 'window' ? windowOffsets(ws.len) : [0]) {
+        // skip if the opening would run into a joined opening
+        const joined = (cuts[side] ?? []).some(
+          (c) => c.full && c.a0 - 0.2 < a + half && c.a1 + 0.2 > a - half,
+        );
+        if (joined) continue;
+        const x = ws.cx + ws.ax * a;
+        const z = ws.cz + ws.az * a;
+        const taken = state.doors.some((d) => {
+          if (d.rot !== rot) return false;
+          // same wall plane, overlapping along it
+          const across = rot === 1 ? d.x - x : d.z - z;
+          const along = rot === 1 ? d.z - z : d.x - x;
+          return Math.abs(across) < 0.8 && Math.abs(along) < half + openingWidth(d) / 2 + OPENING_GAP;
+        });
+        if (taken) continue;
+        out.push({ x, y: s.y, z, rot });
+      }
     }
   }
   return out;
 }
 
-function findDoorPlacement(state: BuildState, ax: number, az: number): Placement {
+function findDoorPlacement(state: BuildState, type: 'door' | 'window', ax: number, az: number): Placement {
   let best: { x: number; y: number; z: number; rot: 0 | 1 } | null = null;
   let bestD = 3.5;
-  for (const k of doorSockets(state)) {
+  for (const k of doorSockets(state, type)) {
     const d = Math.hypot(k.x - ax, k.z - az);
     if (d < bestD) {
       bestD = d;
       best = k;
     }
   }
-  if (!best) return { type: 'door', x: ax, y: 0, z: az, rot: 0, snapped: false, valid: false };
-  return { type: 'door', x: best.x, y: best.y, z: best.z, rot: best.rot, snapped: true, valid: true };
+  if (!best) return { type, x: ax, y: 0, z: az, rot: 0, snapped: false, valid: false };
+  return { type, x: best.x, y: best.y, z: best.z, rot: best.rot, snapped: true, valid: true };
 }
 
 /**
@@ -422,7 +475,7 @@ export function findPlacement(
   freeRot: number,
   snapRange = 7,
 ): Placement {
-  if (isDoorType(type)) return findDoorPlacement(state, ax, az);
+  if (isWallPiece(type)) return findDoorPlacement(state, type, ax, az);
   const def = PIECES[type];
   let best: WorldPort | null = null;
   let bestD = snapRange;
@@ -483,8 +536,11 @@ export function doorAtRay(
   let best: Door | null = null;
   let bestT = Infinity;
   for (const d of doors) {
+    const win = isWindow(d);
+    const hw = openingWidth(d) / 2;
+    const hh = (win ? WIN_TOP - WIN_SILL : HATCH_H) / 2;
     const cx = d.x;
-    const cy = d.y + HATCH_H / 2;
+    const cy = d.y + (win ? WIN_SILL : 0) + hh;
     const cz = d.z;
     const t = (cx - origin[0]) * dir[0] + (cy - origin[1]) * dir[1] + (cz - origin[2]) * dir[2];
     if (t < 0.2 || t > reach) continue;
@@ -493,12 +549,7 @@ export function doorAtRay(
     const pz = origin[2] + dir[2] * t - cz;
     const along = d.rot === 0 ? px : pz;
     const across = d.rot === 0 ? pz : px;
-    if (
-      Math.abs(along) < HATCH_W / 2 + 0.15 &&
-      Math.abs(py) < HATCH_H / 2 + 0.15 &&
-      Math.abs(across) < 0.8 &&
-      t < bestT
-    ) {
+    if (Math.abs(along) < hw + 0.15 && Math.abs(py) < hh + 0.15 && Math.abs(across) < 0.8 && t < bestT) {
       bestT = t;
       best = d;
     }
