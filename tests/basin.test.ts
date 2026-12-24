@@ -74,10 +74,11 @@ describe('scrap and route boxes', () => {
   });
   it('puts a few boxes along each route, after every older cache id', () => {
     const sites = cacheSites(SEED);
-    // the three Warden log caches (sim/lore.ts) come after the route boxes
+    // the three Warden log caches (sim/lore.ts) come after the route boxes, then the Terra Scanner's buried caches
+    const firstLog = Math.min(...sites.filter((s) => s.log).map((s) => s.id));
     const wardens = sites.filter((s) => s.kind === 'warden_cache' && !s.log);
     const lastWarden = Math.max(...wardens.map((s) => s.id));
-    const routeBoxes = sites.filter((s) => s.id > lastWarden && !s.log);
+    const routeBoxes = sites.filter((s) => s.id > lastWarden && s.id < firstLog);
     const stops = ROUTES.reduce((n, r) => n + r.stops.length, 0);
     expect(routeBoxes.length).toBeGreaterThanOrEqual(stops - 2);
     expect(routeBoxes.length).toBeLessThanOrEqual(stops);

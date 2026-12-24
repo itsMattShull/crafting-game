@@ -1,5 +1,6 @@
 /**
- * Nearby storage (Matt, 2026-12-22): machines that take materials (the Workbench, the Compost Bin, Grow Cells) also
+ * Nearby storage (Matt, 2026-12-22): machines that take materials (the Workbench, the Mender's
+ * Bench, the Assembler, the Compost Bin, Grow Cells) also
  * use what is in Storage lockers standing right next to them, so a base can keep its materials in lockers and still
  * craft and feed machines without carrying everything.
  *
@@ -16,7 +17,13 @@ import { machineBox, type Machine, type MachineBox } from './machines';
 export const NEARBY_REACH = MACHINE_DATA.storage_1?.w ?? 1.06;
 
 /** Machine families whose screens draw on nearby storage. */
-export const USES_NEARBY: ReadonlySet<string> = new Set(['workbench', 'compost_bin', 'grow_cell']);
+export const USES_NEARBY: ReadonlySet<string> = new Set([
+  'workbench',
+  'menders_bench',
+  'assembler',
+  'compost_bin',
+  'grow_cell',
+]);
 
 export const isStorage = (m: Pick<Machine, 'type'>) => MACHINE_DATA[m.type]?.family === 'storage';
 export const usesNearby = (m: Pick<Machine, 'type'>) => USES_NEARBY.has(MACHINE_DATA[m.type]?.family);
@@ -63,6 +70,21 @@ export function nearbyStorage(
   return machines
     .filter((x) => x.id !== m.id && isStorage(x) && linked(m, x, structures))
     .map((x) => ({ x, d: boxGap(box, machineBox(x)) }))
+    .sort((p, q) => p.d - q.d || p.x.id - q.x.id)
+    .map((p) => p.x);
+}
+
+/**
+ * Extractors within one locker of Assembler `m`, nearest first. A wall in between does not matter: an Assembler in the
+ * base can be fed by an Extractor standing right outside.
+ */
+export function extractorsBeside(m: Placed & { id?: number }, machines: readonly Machine[]): Machine[] {
+  if (MACHINE_DATA[m.type]?.family !== 'assembler') return [];
+  const box = machineBox(m);
+  return machines
+    .filter((x) => x.id !== m.id && MACHINE_DATA[x.type]?.family === 'extractor' && Math.abs(x.y - m.y) < 1.5)
+    .map((x) => ({ x, d: boxGap(box, machineBox(x)) }))
+    .filter((p) => p.d <= NEARBY_REACH + 1e-6)
     .sort((p, q) => p.d - q.d || p.x.id - q.x.id)
     .map((p) => p.x);
 }

@@ -67,6 +67,9 @@ export const CONDENSER_SECONDS = 120;
 /** Slots of the Destroyer. */
 export const DESTROYER_SLOTS = 8;
 
+/** Slots of the Assembler: what it has made waits here (sim/assembler.ts). */
+export const ASSEMBLER_SLOTS = 8;
+
 export const COMPOST_SLOTS = 6;
 export const COMPOST_SECONDS = 45;
 export const FIBER_PER_COMPOST = 2;
@@ -118,6 +121,7 @@ export function pollenAt(hives: readonly Machine[], x: number, z: number): numbe
   for (const h of hives) if (Math.hypot(h.x - x, h.z - z) < HIVE_RADIUS) return POLLEN_BOOST;
   return 1;
 }
+export const isAssembler = (m: Pick<Machine, 'type'>) => family(m) === 'assembler';
 
 /** Slots of a producing machine's container (0 when it has none). */
 export function producerSlots(m: Pick<Machine, 'type'>): number {
@@ -126,10 +130,11 @@ export function producerSlots(m: Pick<Machine, 'type'>): number {
   if (isCondenser(m)) return CONDENSER_SLOTS;
   if (isDestroyer(m)) return DESTROYER_SLOTS;
   if (isHive(m)) return HIVE_SLOTS;
+  if (isAssembler(m)) return ASSEMBLER_SLOTS;
   return 0;
 }
 /**
- * May the player put `id` into this machine? (Extractors and the Condenser are take-only; the Compost Bin takes fiber;
+ * May the player put `id` into this machine? (Extractors, the Condenser and the Assembler are take-only; the Compost Bin takes fiber;
  * the Destroyer takes anything.)
  */
 export function acceptsInput(m: Pick<Machine, 'type'>, id: string): boolean {

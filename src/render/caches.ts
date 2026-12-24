@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { cacheSites, type CacheKind, type CacheSite } from '../sim/caches';
+import { STARTER_ID, cacheSites, type CacheKind, type CacheSite } from '../sim/caches';
+import { cacheRevealed } from '../sim/scanner';
+import { makeRipple } from './ripples';
 
 /** Scavenge cache models (public/models/caches): spawned near the player, opened with their own clips. */
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -15,8 +17,6 @@ const KINDS: CacheKind[] = [
   'warden_cache',
 ];
 const SHOW_RADIUS = 110;
-/** The starter supply locker (cache id 1) gets a waypoint until it has been opened, so a new player finds it. */
-const STARTER_ID = 1;
 
 function spriteTex(draw: (g: CanvasRenderingContext2D, w: number, h: number) => void, w: number, h: number) {
   const c = document.createElement('canvas');
@@ -100,6 +100,8 @@ interface Live {
   clips: Map<string, THREE.AnimationClip>;
   point: THREE.Vector3;
   open: boolean;
+  /** a buried cache's ripple in the sand, until it is dug up */
+  ripple: THREE.Mesh | null;
 }
 
 export class CacheRenderer {
@@ -110,6 +112,8 @@ export class CacheRenderer {
   ready = false;
   private beacon = makeBeacon();
   private beaconT = 0;
+  /** ground height the ripples lie on (the rendered terrain) */
+  height: (x: number, z: number) => number = () => 0;
 
   constructor(seed: number) {
     this.sites = cacheSites(seed);
@@ -139,6 +143,17 @@ export class CacheRenderer {
     const root = t.scene.clone(true);
     root.position.set(site.x, site.y, site.z);
     root.rotation.y = site.rot;
+    if (site.kind === 'dust_mound') {
+      // a mound of sand lies along the slope it is on, instead of standing level with one side in the air
+      const e = 0.9;
+      const h = this.height;
+      const up = new THREE.Vector3(
+        h(site.x - e, site.z) - h(site.x + e, site.z),
+        2 * e,
+        h(site.x, site.z - e) - h(site.x, site.z + e),
+      ).normalize();
+      root.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), up));
+    }
     root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {
@@ -150,7 +165,11 @@ export class CacheRenderer {
     const clips = new Map(t.animations.map((c) => [c.name, c]));
     const ip = (t.scene.children[0]?.userData?.interact_point as number[] | undefined) ?? [0, 0.4, 0.3];
     const point = new THREE.Vector3(ip[0], ip[1], ip[2]);
-    const live: Live = { site, root, mixer, clips, point, open: opened };
+    const live: Live = { site, root, mixer, clips, point, open: opened, ripple: null };
+    if (site.kind === 'dust_mound' && !opened) {
+      live.ripple = makeRipple(site.x, site.z, this.height);
+      this.group.add(live.ripple);
+    }
     // the models' rest pose is open: unopened caches must be posed shut
     this.pose(live, opened ? 'pose_open' : 'pose_closed');
     this.group.add(root);
@@ -168,15 +187,17 @@ export class CacheRenderer {
     l.mixer.update(0.001);
   }
 
-  update(dt: number, px: number, pz: number, collected: readonly number[]) {
+  update(dt: number, px: number, pz: number, world: { collected: number[]; scanned?: number[] }) {
     if (!this.ready) return;
-    const got = new Set(collected);
+    const got = new Set(world.collected);
     for (const s of this.sites) {
       const near = Math.hypot(s.x - px, s.z - pz) < SHOW_RADIUS;
       const l = this.live.get(s.id);
-      if (near && !l) this.spawn(s, got.has(s.id));
+      // buried caches stay hidden until a Terra Scanner has found them
+      if (near && !l && cacheRevealed(world, s)) this.spawn(s, got.has(s.id));
       else if (!near && l) {
         this.group.remove(l.root);
+        this.dropRipple(l);
         l.mixer.stopAllAction();
         this.live.delete(s.id);
       }
@@ -199,6 +220,13 @@ export class CacheRenderer {
       ((dia as THREE.Sprite).material as THREE.SpriteMaterial).opacity =
         0.75 + 0.25 * Math.sin(this.beaconT * 3);
     }
+  }
+
+  private dropRipple(l: Live) {
+    if (!l.ripple) return;
+    this.group.remove(l.ripple);
+    l.ripple.geometry.dispose();
+    l.ripple = null;
   }
 
   /** The cache (opened or not) the ray points at, within `reach` metres of the eye. */
@@ -224,23 +252,26 @@ export class CacheRenderer {
     return !!this.live.get(id)?.open;
   }
 
-  /** Plays the dig (mounds) and open clips; returns the seconds until the lid is up. */
-  open(id: number): number {
+  /** Plays the dig (mounds) and open clips; returns the seconds until the lid is up. `scale`
+   * shortens the dig (0.5: twice as fast). */
+  open(id: number, scale = 1): number {
     const l = this.live.get(id);
     if (!l || l.open) return 0;
     l.open = true;
+    this.dropRipple(l);
     l.mixer.stopAllAction();
-    const play = (name: string, delay = 0) => {
+    const play = (name: string, delay = 0, speed = 1) => {
       const c = l.clips.get(name);
       if (!c) return 0;
       const a = l.mixer.clipAction(c);
       a.reset();
       a.setLoop(THREE.LoopOnce, 1);
       a.clampWhenFinished = true;
+      a.timeScale = speed;
       a.startAt(l.mixer.time + delay).play();
-      return c.duration;
+      return c.duration / speed;
     };
-    const dig = l.site.kind === 'dust_mound' ? play('dig') : 0;
+    const dig = l.site.kind === 'dust_mound' ? play('dig', 0, 1 / scale) : 0;
     return dig + play('open', dig);
   }
 }

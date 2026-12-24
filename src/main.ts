@@ -59,10 +59,23 @@ import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
 import { BagRenderer } from './render/bags';
 import { Viewmodel } from './render/viewmodel';
-import { TOOLS, WORKBENCH_RECIPES, craftsUnlockedBetween, starterItems, type ToolId } from './sim/items';
+import {
+  MENDER_RECIPES,
+  TOOLS,
+  TOOL_UPGRADES,
+  WORKBENCH_RECIPES,
+  craftsUnlockedBetween,
+  starterItems,
+  toolStats,
+  type ToolId,
+} from './sim/items';
+import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from './sim/assembler';
+import { isScanner, scanReport, sweepDone } from './sim/scanner';
+import { createScannerPanel, scanSummary } from './ui/scanner';
+import { updateRipples } from './render/ripples';
 import { inventorySlots, wearsCompass } from './sim/survival';
 import { GroundItems, type GroundTarget } from './render/resources';
-import { createContainerUI } from './ui/container';
+import { createContainerUI, type MachineInfo } from './ui/container';
 import { createCrafterUI } from './ui/crafter';
 import { itemMeta } from './ui/itemmeta';
 import { slotsUsed } from './sim/inventory';
@@ -97,6 +110,7 @@ import {
   containerAccepts,
   containerSlots,
   createWorld,
+  linkedSources,
   linkedStorage,
   nearbyItems,
   packRoom,
@@ -130,6 +144,7 @@ import {
   cuttableGrassAt,
   grassFullness,
   extractorOutput,
+  isAssembler,
   isCompost,
   isExtractor,
   groundRadius,
@@ -137,7 +152,15 @@ import {
 } from './sim/production';
 import { RadiusRing } from './render/radiusring';
 import { NearbyMarks, type Mark } from './render/nearbymarks';
-import { NEARBY_REACH, floorOf, isStorage, nearbyStorage, servedBy, usesNearby } from './sim/nearby';
+import {
+  NEARBY_REACH,
+  extractorsBeside,
+  floorOf,
+  isStorage,
+  nearbyStorage,
+  servedBy,
+  usesNearby,
+} from './sim/nearby';
 import type { NearInfo } from './ui/nearpanel';
 import { RECIPE_BY_KEY, formatViShort, lockReason, unlockedBetween } from './sim/recipes';
 import { drawScreens } from './render/screens';
@@ -349,6 +372,7 @@ await landmarks.load('vault');
 physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
 void landmarks.loadRest();
 const caches = new CacheRenderer(world.seed);
+caches.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
 scene.add(caches.group);
 void caches.load();
 // bags dropped where the player died (sim: world.bags, contents in containers['bag:<id>'])
@@ -697,6 +721,7 @@ const beaconPanel = createBeaconPanel({
     applyCommand(world, { type: 'setBeacon', id, label, color });
   },
 });
+const scannerPanel = createScannerPanel({ ...overlayHooks, world: () => world });
 const comingSoon = createComingSoon(overlayHooks);
 const arkConsole = createArkConsole({
   ...overlayHooks,
@@ -756,6 +781,7 @@ const containerUI = createContainerUI(document.body, {
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
     if (m && isHive(m)) return 'The bees fill the Hive with Seeds: take them out';
     if (m && isDestroyer(m)) return null;
+    if (m && isAssembler(m)) return 'The Assembler takes what it needs from the storage next to it';
     return 'The Extractor fills itself: take things out';
   },
   machineInfo: (k) => {
@@ -771,8 +797,17 @@ const containerUI = createContainerUI(document.body, {
       };
     }
     const m = machineOfKey(k);
-    if (!m || (!isExtractor(m) && !isCompost(m) && !isCondenser(m) && !isDestroyer(m) && !isHive(m)))
+    if (
+      !m ||
+      (!isExtractor(m) &&
+        !isCompost(m) &&
+        !isCondenser(m) &&
+        !isDestroyer(m) &&
+        !isHive(m) &&
+        !isAssembler(m))
+    )
       return null;
+    if (isAssembler(m)) return assemblerInfo(m);
     if (isDestroyer(m)) {
       const n = slotsUsed(world.containers[k] ?? {});
       return {
@@ -830,7 +865,10 @@ const containerUI = createContainerUI(document.body, {
   },
   choose: (k, id) => {
     const m = machineOfKey(k);
-    if (m) applyCommand(world, { type: 'setExtractorChoice', id: m.id, item: id });
+    if (m && isAssembler(m))
+      // picking the part it is already making stops it
+      applyCommand(world, { type: 'setAssembler', id: m.id, item: m.choice === id ? null : id });
+    else if (m) applyCommand(world, { type: 'setExtractorChoice', id: m.id, item: id });
   },
   act: (k, id) => {
     if (k.startsWith('bag:') && id === 'take_all') {
@@ -882,7 +920,8 @@ const opensSlots = (m: Machine) =>
   isExtractor(m) ||
   isCompost(m) ||
   isCondenser(m) ||
-  isDestroyer(m);
+  isDestroyer(m) ||
+  isAssembler(m);
 /** Items each Destroyer had destroyed when last looked at: a rise means it just shredded something. */
 const destroyedSeen = new Map<number, number>();
 function listenForDestroyers() {
@@ -904,13 +943,75 @@ function listenForDestroyers() {
     }
   }
 }
+/** The Assembler's status line and its parts to pick from. */
+function assemblerInfo(m: Machine): MachineInfo {
+  const s = assemblerState(m, world.machines, world.structures, world.containers);
+  const list = (items: Record<string, number>) =>
+    Object.entries(items)
+      .map(([k, n]) => `${n} ${itemMeta(k).label}`)
+      .join(', ');
+  const status =
+    s.kind === 'off'
+      ? "No power: the zone's machines need more energy than its generators make"
+      : s.kind === 'idle'
+        ? 'Pick what it should make'
+        : s.kind === 'full'
+          ? `Full: take something out to make more ${itemMeta(s.recipe.id).label}`
+          : s.kind === 'missing'
+            ? s.sources
+              ? `Waiting: needs ${list(s.missing)} more`
+              : 'Waiting: no Storage locker or Extractor next to it'
+            : `Making ${itemMeta(s.recipe.id).label} · done in ${Math.max(0, Math.ceil(ASSEMBLER_SECONDS - (m.progress ?? 0)))}s`;
+  return {
+    status,
+    choices: ASSEMBLER_RECIPES.map((r) => ({
+      id: r.id,
+      label: itemMeta(r.id).label,
+      on: r.id === m.choice,
+      cost: r.cost,
+    })),
+  };
+}
+/** Assemblers and Scanners as last looked at: a finished part clunks, a finished sweep says what it found. */
+const madeSeen = new Map<number, number>();
+const sweepSeen = new Map<number, boolean>();
+function listenForStations() {
+  for (const m of world.machines) {
+    if (isAssembler(m)) {
+      const was = madeSeen.get(m.id);
+      const n = m.made ?? 0;
+      madeSeen.set(m.id, n);
+      if (was !== undefined && n > was)
+        audio.play('craft-complete', { pos: [m.x, m.y + 1, m.z], volume: 0.35, jitter: 0.04 });
+    } else if (isScanner(m)) {
+      const was = sweepSeen.get(m.id);
+      const done = sweepDone(m);
+      sweepSeen.set(m.id, done);
+      if (was === false && done) {
+        const found = scanSummary(scanReport(world, m));
+        audio.play('ui-notify', { volume: 0.7 });
+        if (!scannerPanel.isOpen)
+          toast(
+            found ? `Terra Scanner found ${found}` : 'Terra Scanner found nothing here',
+            found ? 'good' : 'warn',
+          );
+      }
+    }
+  }
+}
 /** What the "Nearby storage" column of a machine screen shows: the Storage lockers next to machine `m`. */
 function nearInfo(m: Machine): NearInfo {
   const d = MACHINE_DATA[m.type];
+  const from = linkedSources(world, m.id);
+  const items: Record<string, number> = {};
+  for (const s of from)
+    for (const [k, n] of Object.entries(world.containers[`machine:${s.id}`] ?? {}))
+      if (n > 0) items[k] = (items[k] ?? 0) + n;
   return {
     machine: `this ${d.label}`,
-    items: nearbyItems(world, m.id),
-    lockers: linkedStorage(world, m.id).map((s) => ({
+    extractors: isAssembler(m),
+    items,
+    lockers: from.map((s) => ({
       label: `${MACHINE_DATA[s.type].label} · level ${MACHINE_DATA[s.type].level || 1}`,
       used: slotsUsed(world.containers[`machine:${s.id}`] ?? {}),
       slots: containerSlots(world, `machine:${s.id}`),
@@ -930,6 +1031,29 @@ const crafterUI = createCrafterUI(document.body, {
   view: (id) => {
     const m = world.machines.find((x) => x.id === id);
     if (!m) return { hint: '', options: [] };
+    const lockedAt = (unlock = 0) =>
+      world.free || world.unlockAll || worldVi(world) >= unlock
+        ? undefined
+        : `Unlocks at ${formatViShort(unlock)}`;
+    if (MACHINE_DATA[m.type].family === 'menders_bench')
+      return {
+        hint: 'Click an upgrade to fit it',
+        options: MENDER_RECIPES.map((r) => {
+          const fitted = !!r.upgrade && (world.upgrades ?? []).includes(r.id);
+          const tool = TOOL_UPGRADES[r.id]?.tool;
+          return {
+            id: r.id,
+            out: r.id,
+            label: itemMeta(r.id).label,
+            cost: r.from ? { [r.from]: 1, ...r.cost } : r.cost,
+            worn: r.from && world.player.gear.includes(r.from) ? { [r.from]: 1 } : undefined,
+            verb: 'Upgrade',
+            // a fitted upgrade stays on the list, with nothing left to do
+            locked: fitted ? 'Fitted' : lockedAt(r.unlock),
+            blocked: tool && !world.tools.includes(tool) ? `Craft a ${TOOLS[tool].label} first` : undefined,
+          };
+        }),
+      };
     if (m.type !== 'grow_cell')
       return {
         hint: 'Click a recipe to make one',
@@ -939,10 +1063,7 @@ const crafterUI = createCrafterUI(document.body, {
           label: itemMeta(r.id).label,
           cost: r.cost,
           verb: GEAR[r.id] ? 'Make · wear' : 'Make',
-          locked:
-            world.free || world.unlockAll || worldVi(world) >= (r.unlock ?? 0)
-              ? undefined
-              : `Unlocks at ${formatViShort(r.unlock!)}`,
+          locked: lockedAt(r.unlock),
         })),
       };
     // a Grow Cell: plant one of the crops, or harvest the ripe one
@@ -983,6 +1104,8 @@ const crafterUI = createCrafterUI(document.body, {
     if (m.type === 'grow_cell') return what === 'harvest' ? harvestCell(m) : plantCell(m, what as CropKind);
     if (applyCommand(world, { type: 'craftItem', machine: id, id: what })) {
       audio.play('craft-complete', { volume: 0.7 });
+      // the Mender's Bench welds for a moment
+      if (MACHINE_DATA[m.type].family === 'menders_bench') machines.burst(id, 2.7);
       return null;
     }
     return roomNear(world, id, what) < 1
@@ -1018,8 +1141,9 @@ function openCache(site: { id: number; kind: string; x: number; y: number; z: nu
     toast(`Hold the Shovel to dig this up (press ${toolKey('shovel')})`);
     return;
   }
-  const secs = caches.open(site.id);
-  if (site.kind === 'dust_mound') viewmodel.dig(DIG_SECONDS, performance.now() / 1000);
+  const digScale = toolStats(world.upgrades).digScale;
+  const secs = caches.open(site.id, digScale);
+  if (site.kind === 'dust_mound') viewmodel.dig(DIG_SECONDS * digScale, performance.now() / 1000);
   const at: [number, number, number] = [site.x, site.y + 0.4, site.z];
   audio.play(site.kind === 'dust_mound' ? 'dig-stroke' : 'pry', { pos: at });
   opening = window.setTimeout(
@@ -1286,6 +1410,7 @@ addEventListener('keydown', (e) => {
       containerUI.open(`bag:${bag.id}`, 'Your dropped bag');
     } else if (cache) openCache(cache);
     else if (m && isBeacon(m)) beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
+    else if (m && isScanner(m)) scannerPanel.open(m.id);
     else if (m && isBed(m)) {
       if (currentBed(world)?.id === m.id) toast('You already wake up at this bed', 'good');
       else if (applyCommand(world, { type: 'setBed', id: m.id })) {
@@ -1418,14 +1543,12 @@ function deconstruct(aim: ReturnType<typeof currentAim>, door: ReturnType<typeof
 const groundItems = new GroundItems(world.seed);
 scene.add(groundItems.group);
 groundItems.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
-const RECLAIM_SECONDS = 0.75;
-const RECLAIM_REACH = 7;
 let mouseHeld = false;
 let reclaimT = 0;
 let reclaimOn: GroundTarget | null = null;
 const handPos = new THREE.Vector3();
 const beamAim = new THREE.Vector3();
-const groundAim = () => groundItems.aim(camera.position, fwd, RECLAIM_REACH);
+const groundAim = () => groundItems.aim(camera.position, fwd, toolStats(world.upgrades).reach);
 const radiusRing = new RadiusRing((x, z) =>
   terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
 );
@@ -1458,7 +1581,11 @@ function nearbyMarksFor(src: Placed, bad: boolean): Mark[] {
   });
   if (usesNearby(src)) {
     marks.push(zone(src, bad ? 0xff7a6a : ZONE));
-    for (const l of nearbyStorage(src, world.machines, world.structures)) marks.push(tight(l, LOCKER));
+    for (const l of [
+      ...extractorsBeside(src, world.machines),
+      ...nearbyStorage(src, world.machines, world.structures),
+    ])
+      marks.push(tight(l, LOCKER));
   } else if (isStorage(src)) {
     // a locker: the machines it feeds (bright), and others close by that it could feed (dim)
     const fed = new Set(servedBy(src, world.machines, world.structures).map((m) => m.id));
@@ -1488,8 +1615,9 @@ function harvestCell(m: Machine): string | null {
     toast('Harvested, and you saved a seed', 'good');
   return null;
 }
-/** Machines with a make/plant screen (Workbench recipes, Grow Cell crops). */
-const opensCrafter = (m: Machine) => MACHINE_DATA[m.type].family === 'workbench' || m.type === 'grow_cell';
+/** Machines with a make/plant screen (Workbench recipes, Mender's Bench upgrades, Grow Cell crops). */
+const opensCrafter = (m: Machine) =>
+  ['workbench', 'menders_bench'].includes(MACHINE_DATA[m.type].family) || m.type === 'grow_cell';
 function openMachineSlots(m: Machine) {
   containerUI.open(
     `machine:${m.id}`,
@@ -1515,7 +1643,8 @@ function tryCutGrass(): boolean {
     toast('Your backpack is full');
     return true;
   }
-  viewmodel.dig(0.7, performance.now() / 1000);
+  const digScale = toolStats(world.upgrades).digScale;
+  viewmodel.dig(0.7 * digScale, performance.now() / 1000);
   audio.play('dig-stroke', { pos: [hx, hy + 0.1, hz] });
   cutting = window.setTimeout(() => {
     cutting = 0;
@@ -1523,7 +1652,7 @@ function tryCutGrass(): boolean {
       audio.play('pickup-small', { pos: [hx, hy + 0.2, hz] });
       toast('+1 Plant Fiber', 'good');
     }
-  }, 600);
+  }, 600 * digScale);
   return true;
 }
 function tryGather(t: GroundTarget): boolean {
@@ -1549,6 +1678,7 @@ function updateReclaimer(dt: number) {
     .normalize()
     .multiplyScalar(0.8)
     .add(camera.position);
+  const pull = toolStats(world.upgrades).pullSeconds;
   const t = active ? groundAim() : null;
   const same =
     t &&
@@ -1563,11 +1693,11 @@ function updateReclaimer(dt: number) {
   // a soft held buzz while the trigger is down, rising a touch in pitch as the pull completes
   audio.sustain('reclaim-beam', active, {
     volume: 0.42,
-    rate: 1 + (t ? 0.08 * Math.min(1, reclaimT / RECLAIM_SECONDS) : 0),
+    rate: 1 + (t ? 0.08 * Math.min(1, reclaimT / pull) : 0),
   });
   if (t) {
     reclaimT += dt;
-    if (reclaimT >= RECLAIM_SECONDS) {
+    if (reclaimT >= pull) {
       reclaimT = 0;
       if (!tryGather(t)) mouseHeld = false;
     }
@@ -1591,6 +1721,10 @@ addEventListener('mousedown', (e) => {
       }
       if (m && close && opensSlots(m)) {
         openMachineSlots(m);
+        return;
+      }
+      if (m && close && isScanner(m)) {
+        scannerPanel.open(m.id);
         return;
       }
       if (m && close && isBeacon(m)) {
@@ -1741,7 +1875,17 @@ function machineText(m: Machine | null): string {
     }
   }
   if (d.family === 'workbench') parts.push('Left click to craft');
-  if (usesNearby(m)) {
+  if (d.family === 'menders_bench') parts.push('Left click to upgrade');
+  if (isScanner(m)) parts.push(`${sweepDone(m) ? 'sweep complete' : 'sweeping'} · Click or E open`);
+  if (isAssembler(m)) {
+    const s = assemblerState(m, world.machines, world.structures, world.containers);
+    if (s.kind !== 'off')
+      parts.push(
+        s.kind === 'idle'
+          ? 'nothing picked to make'
+          : `${itemMeta(s.recipe.id).label}${s.kind === 'full' ? ': full' : s.kind === 'missing' ? ': waiting for materials' : ''}`,
+      );
+  } else if (usesNearby(m)) {
     const n = linkedStorage(world, m.id).length;
     parts.push(n ? `uses ${n} storage locker${n > 1 ? 's' : ''} next to it` : 'no storage next to it');
   } else if (isStorage(m)) {
@@ -2105,6 +2249,7 @@ function frame(now: number) {
     guide.update(world, viPerSecond(world.machines, worldVi(world)), player.pos.x, player.pos.z, yaw);
     checkLore();
     checkUnlocks();
+    listenForStations();
     // the zone just ran out of energy (or got it back)
     const p = powerState(world.machines);
     if (powerOk !== null && p.ok !== powerOk)
@@ -2123,6 +2268,7 @@ function frame(now: number) {
       drawScreens(world);
     if (containerUI.isOpen && containerUI.key?.startsWith('machine:') && ++containerTick % 5 === 0)
       containerUI.refresh();
+    if (scannerPanel.isOpen) scannerPanel.refresh();
     // a Grow Cell's screen counts its crop down
     const cm = crafterUI.machine;
     if (
@@ -2145,7 +2291,8 @@ function frame(now: number) {
     physics.setProps('grove', grove.solids);
   }
   syncLandmarks(dt, now / 1000);
-  caches.update(dt, player.pos.x, player.pos.z, world.collected);
+  caches.update(dt, player.pos.x, player.pos.z, world);
+  updateRipples(dt, env.night);
   viewmodel.update(
     dt,
     now / 1000,
@@ -2414,6 +2561,7 @@ requestAnimationFrame(frame);
   containerUI,
   crafterUI,
   beaconPanel,
+  scannerPanel,
   backpack,
   buildMenu,
   viewmodel,

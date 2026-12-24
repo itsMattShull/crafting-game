@@ -187,7 +187,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   assembler: {
     cost: { scrap: 14, alloy: 4, circuit: 3 },
     unlock: 50_000,
-    text: 'Builds components on its own from raw resources.',
+    text: 'Pick one part and it keeps making it, using materials from Storage lockers and Extractors right next to it. It stops when its own slots are full.',
   },
   workbench: {
     cost: { scrap: 8, silica: 2 },
@@ -197,7 +197,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   menders_bench: {
     cost: { scrap: 10, alloy: 3, circuit: 2 },
     unlock: 50_000,
-    text: 'Repairs and upgrades your gear.',
+    text: 'Upgrade your gear and tools: bigger Packs, the Breather Mk2, a faster and longer-reaching Reclaimer, a sharper Shovel.',
   },
   compost_bin: {
     cost: { scrap: 5, clay: 3 },
@@ -267,8 +267,8 @@ const FAMILIES: Record<string, FamilyInfo> = {
   },
   terra_scanner: {
     cost: { alloy: 10, circuit: 8, cell: 4 },
-    unlock: 50_000,
-    text: 'Scans the ground for buried caches and the hidden shape of the land.',
+    unlock: 10_000,
+    text: 'Sweeps the ground around it. Buried caches within 150 m show as a ripple you can dig up, and its screen gives the direction of unopened lockers and seed boxes.',
   },
   // ---- Furnishing (Matt, 2026-12-24): the base's furniture, lights and decorations ----
   bed: {

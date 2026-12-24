@@ -38,7 +38,7 @@ export interface Machine {
   progress?: number;
   /** Extractor / Compost Bin: items made so far (drives the Extractor's random picks). Destroyer: items destroyed. */
   made?: number;
-  /** Level 3 Extractor: the basic resource the player chose to dig. */
+  /** Level 3 Extractor: the basic resource the player chose to dig. Assembler: the part it makes. */
   choice?: string;
   /** Grass Spreader: grass ready to cut with the Shovel (fractional while it regrows). */
   grass?: number;
@@ -50,6 +50,8 @@ export interface Machine {
   stuck?: boolean;
   /** Destroyer: "Destroy when full" is on, so it empties itself whenever its slots fill up. */
   autoDestroy?: boolean;
+  /** Assembler: making something right now (not full, short of materials or without a job). Set by the sim. */
+  busy?: boolean;
   /** Beacon: the name the player gave it (missing: "Beacon N") and its colour (index into BEACON_COLORS). */
   label?: string;
   color?: number;

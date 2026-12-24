@@ -1,9 +1,9 @@
 /** Display info (name, description, colour, kind) for anything that can sit in the backpack. */
 import { GEAR } from '../data/gear';
-import { ITEMS, type ItemId } from '../sim/items';
+import { ITEMS, TOOL_UPGRADES, type ItemId } from '../sim/items';
 import { CONSUMABLES } from '../sim/survival';
 
-export type ItemKind = 'gear' | 'consumable' | 'resource';
+export type ItemKind = 'upgrade' | 'gear' | 'consumable' | 'resource';
 export interface ItemMeta {
   id: string;
   label: string;
@@ -64,6 +64,8 @@ function hashColor(id: string): string {
 export function itemMeta(id: string): ItemMeta {
   const g = GEAR[id];
   if (g) return { id, label: g.label, desc: g.desc, color: g.color, kind: 'gear' };
+  const up = TOOL_UPGRADES[id];
+  if (up) return { id, label: up.label, desc: up.desc, color: up.color, kind: 'upgrade' };
   const it = ITEMS[id as ItemId];
   if (it)
     return {
