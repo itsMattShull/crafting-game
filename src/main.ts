@@ -65,6 +65,7 @@ import { stepVitals, respawnPlayer } from './sim/survival';
 import { createHud } from './ui/hud';
 import { createGuide } from './ui/guide';
 import { createVitalAlerts } from './ui/alerts';
+import { createUnlockPopup } from './ui/unlocks';
 import { reachedLandmarks } from './sim/objectives';
 import { viPerSecond } from './sim/vitality';
 import { createBackpack } from './ui/backpack';
@@ -116,7 +117,7 @@ import { RadiusRing } from './render/radiusring';
 import { NearbyMarks, type Mark } from './render/nearbymarks';
 import { NEARBY_REACH, floorOf, isStorage, nearbyStorage, servedBy, usesNearby } from './sim/nearby';
 import type { NearInfo } from './ui/nearpanel';
-import { RECIPE_BY_KEY, lockReason } from './sim/recipes';
+import { RECIPE_BY_KEY, lockReason, unlockedBetween } from './sim/recipes';
 import { drawScreens } from './render/screens';
 import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
@@ -567,6 +568,21 @@ const hud = createHud(document.getElementById('hud')!);
 const guide = createGuide(document.getElementById('hud')!);
 guide.onDone = () => audio.play('ui-notify', { volume: 0.55 });
 const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }));
+const unlockPopup = createUnlockPopup();
+/** Highest Vi already checked for new blueprints; null until the first check, so a loaded game announces nothing. */
+let viSeen: number | null = null;
+/** Announce the blueprints the basin's Vi has just unlocked (nothing in the debug unlock-all or free-build modes). */
+function checkUnlocks() {
+  const vi = worldVi(world);
+  if (viSeen !== null && vi > viSeen && params.get('unlock') !== 'all' && !world.free) {
+    const fresh = unlockedBetween(viSeen, vi);
+    if (fresh.length) {
+      unlockPopup.show(fresh, vi);
+      audio.play('stage-up', { volume: 0.8 });
+    }
+  }
+  viSeen = Math.max(viSeen ?? vi, vi);
+}
 let guideAcc = 1;
 let powerOk: boolean | null = null;
 let containerTick = 0;
@@ -1869,6 +1885,7 @@ function frame(now: number) {
   farTerrain.update(...terrain.completeSquare(player.pos.x, player.pos.z));
   hud.update(world.player.vitals);
   if (!isPaused()) vitalAlerts.update(world.player.vitals);
+  unlockPopup.update(dt, isPaused() || isMenuOpen());
   guideAcc += dt;
   if (guideAcc >= 0.1) {
     guideAcc = 0;
@@ -1877,6 +1894,7 @@ function frame(now: number) {
         toast(`You reached ${LANDMARK_NAMES[id] ?? id}`, 'good');
     guide.update(world, viPerSecond(world.machines, worldVi(world)), player.pos.x, player.pos.z, yaw);
     checkLore();
+    checkUnlocks();
     // the zone just ran out of energy (or got it back)
     const p = powerState(world.machines);
     if (powerOk !== null && p.ok !== powerOk)

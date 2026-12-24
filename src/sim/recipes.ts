@@ -399,3 +399,16 @@ export function lockReason(
 }
 const formatViShort = (v: number) =>
   v >= 1e6 ? `${+(v / 1e6).toFixed(2)} MVi` : v >= 1e3 ? `${+(v / 1e3).toFixed(1)} kVi` : `${v} Vi`;
+
+/**
+ * Blueprints that became buildable as the basin's Vi climbed from `from` to `to`: every menu recipe whose unlock
+ * threshold lies in (from, to]. Things that start unlocked (0 Vi) and later-zone ones (Infinity) never show.
+ * In threshold order, then menu order.
+ */
+export function unlockedBetween(from: number, to: number): Recipe[] {
+  if (!(to > from)) return [];
+  return RECIPES.filter(
+    (r) =>
+      !r.hidden && Number.isFinite(r.unlock) && r.unlock > 0 && !isUnlocked(r, from) && isUnlocked(r, to),
+  ).sort((a, b) => a.unlock - b.unlock);
+}

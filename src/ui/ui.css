@@ -1251,3 +1251,115 @@ body.perf-detail #hud #stats {
   border-color: rgba(201, 146, 58, 0.8);
   color: #f0c27a;
 }
+/* ---- "New blueprint unlocked" card (right side, src/ui/unlocks.ts) ---------------------------------------- */
+#unlock-pop {
+  position: fixed;
+  right: 22px;
+  top: 22%;
+  width: 300px;
+  padding: 12px 14px 11px;
+  border-radius: 10px;
+  background: rgba(10, 20, 18, 0.82);
+  border: 1px solid rgba(150, 230, 170, 0.32);
+  box-shadow:
+    0 6px 22px rgba(0, 0, 0, 0.45),
+    inset 0 0 22px rgba(120, 220, 150, 0.06);
+  color: #e9f1ee;
+  font-family: system-ui, sans-serif;
+  pointer-events: none;
+  z-index: 38;
+  opacity: 0;
+  transform: translateX(30px);
+  transition:
+    opacity 0.6s,
+    transform 0.6s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+#unlock-pop.on {
+  opacity: 1;
+  transform: none;
+}
+#unlock-pop.held,
+body.hud-off #unlock-pop {
+  visibility: hidden;
+}
+#unlock-pop .up-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #9fe3b0;
+  font: 700 12px system-ui;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+#unlock-pop .up-spark {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #9fe3b0;
+  box-shadow: 0 0 8px #9fe3b0;
+  animation: vital-blink 0.7s ease-in-out infinite alternate;
+}
+#unlock-pop .up-vi {
+  margin: 3px 0 8px 17px;
+  font-size: 12px;
+  opacity: 0.7;
+}
+#unlock-pop .up-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#unlock-pop li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+}
+#unlock-pop li img {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.25);
+  object-fit: contain;
+}
+#unlock-pop li img:not([src]) {
+  visibility: hidden;
+}
+#unlock-pop .up-txt {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+#unlock-pop .up-txt b {
+  font: 600 15px system-ui;
+}
+#unlock-pop .up-txt span {
+  font-size: 12px;
+  opacity: 0.7;
+}
+#unlock-pop li.up-more {
+  background: none;
+  font-size: 12px;
+  opacity: 0.75;
+  padding: 0 6px;
+}
+#unlock-pop .up-foot {
+  margin-top: 9px;
+  font-size: 12px;
+  opacity: 0.8;
+}
+#unlock-pop kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  font:
+    700 11px ui-monospace,
+    monospace;
+}
