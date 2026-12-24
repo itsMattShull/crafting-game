@@ -87,6 +87,9 @@ import {
   linkedStorage,
   nearbyItems,
   packRoom,
+  PACK,
+  slotGrid,
+  type SlotRef,
   PLANT_COST,
   roomNear,
   stepWorld,
@@ -584,8 +587,18 @@ const packItems = () => {
   for (const f of foodIds) if (world.inventory[f] > 0) all[f] = (all[f] ?? 0) + world.inventory[f];
   return all;
 };
+/** Drag and drop between slots (sim moveItem); a soft click when it lands. */
+const moveSlot = (from: SlotRef, to: SlotRef): boolean => {
+  const ok = applyCommand(world, { type: 'moveItem', from, to });
+  if (ok) audio.play('place-item', { volume: 0.35, jitter: 0.08 });
+  return ok;
+};
+const packGrid = () => slotGrid(world, PACK) ?? [];
+const movePack = (from: number, to: number) => moveSlot({ inv: PACK, slot: from }, { inv: PACK, slot: to });
 const backpack = createBackpack(document.body, {
   items: packItems,
+  grid: packGrid,
+  move: movePack,
   player: () => world.player,
   equip: (id) => void applyCommand(world, { type: 'equipGear', id }),
   unequip: (slot) => {
@@ -670,6 +683,8 @@ const containerUI = createContainerUI(document.body, {
   packSlots: () => inventorySlots(world.player),
   box: (k) => world.containers[k] ?? {},
   boxSlots: (k) => containerSlots(world, k),
+  grid: (inv) => slotGrid(world, inv) ?? [],
+  move: moveSlot,
   take: (k, id) => {
     const ok = applyCommand(world, { type: 'transfer', container: k, id, dir: 'take' });
     if (ok) audio.play('pickup-small', { volume: 0.5, jitter: 0.06 });
@@ -822,6 +837,8 @@ const CROP_LABEL: Record<CropKind, string> = { berry: 'Berries', potato: 'Potato
 const crafterUI = createCrafterUI(document.body, {
   pack: packItems,
   packSlots: () => inventorySlots(world.player),
+  packGrid,
+  movePack,
   near: (id) => {
     const m = world.machines.find((x) => x.id === id);
     return m ? nearInfo(m) : { machine: 'this machine', items: {}, lockers: [] };
