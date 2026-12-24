@@ -99,3 +99,30 @@ export function inVaultAir(lx: number, lz: number): boolean {
 }
 /** The Vault Annex room behind the blast door in the hall's north wall (model-local metres). */
 export const inAnnex = (lx: number, lz: number): boolean => lx > -5 && lx < 0.6 && lz > -11 && lz <= -4.6;
+
+// Keep a clear lane of sight from the airlock to the Lantern: no trees or big rocks in it, so the lighthouse is the
+// first thing the player sees on stepping out (Matt, 2026-12-17)
+const LANE = (() => {
+  const l = LANDMARK_BY_ID.lantern;
+  const ox = 0;
+  const oz = 12;
+  const len = Math.hypot(l.x - ox, l.z - oz);
+  return { ox, oz, ux: (l.x - ox) / len, uz: (l.z - oz) / len, reach: 320 };
+})();
+export function inLanternLane(x: number, z: number): boolean {
+  const dx = x - LANE.ox;
+  const dz = z - LANE.oz;
+  const along = dx * LANE.ux + dz * LANE.uz;
+  if (along < 4 || along > LANE.reach) return false;
+  return Math.abs(dx * LANE.uz - dz * LANE.ux) < 5 + along * 0.035;
+}
+
+/** True within a landmark's footprint plus 3 m (props, rocks and Nursery trees keep out). */
+export function nearLandmark(x: number, z: number): boolean {
+  return LANDMARKS.some((l) => {
+    const dx = x - l.x;
+    const dz = z - l.z;
+    const r = Math.hypot(l.foot.x1 - l.foot.x0, l.foot.z1 - l.foot.z0) / 2 + 3;
+    return dx * dx + dz * dz < r * r;
+  });
+}

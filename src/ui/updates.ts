@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The Sapling Nursery now plants a grove of up to 12 trees that grow from saplings, and grown trees drop seed pods. Living trees only come from Nurseries, while the old dead trees, shrubs and logs slowly green over as the basin heals.',
   "A card now pops up when the basin's Vi unlocks new blueprints, naming each one and its level. Press Q to build them.",
   'Drag and drop to sort your backpack, caches, lockers and machines: drop an item on any slot to put it there, or on another item to swap them. Your sorting is saved.',
   'A tidier screen: the to-do list shows the next 3 steps, and only the FPS stays at the top right (F3 for the details).',

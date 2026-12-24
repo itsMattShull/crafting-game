@@ -5,7 +5,16 @@ import { hash2 } from '../sim/rng';
 import { injectGrow } from './grow';
 import type { TerraformUniform } from './terrain';
 import { buildRocks, inRocks, planRocks, type PropSolid } from './rocks';
-import { hasVegKit, leafLod, vegMaterial, vegVariants, type VegKind } from './vegkit';
+import {
+  hasVegKit,
+  leafLod,
+  tuftMaterial,
+  vegMaterial,
+  vegVariants,
+  type VegKind,
+  type VegPart,
+} from './vegkit';
+import { healStart } from './healing';
 
 /** Off by design: grass and flowers are machine-grown, not world-scattered. */
 const NATURAL_GROUND_COVER = false;
@@ -233,6 +242,8 @@ export class Vegetation {
   private level = 0;
   /** Cylinders (trunks, rocks, pillars) that physics turns into colliders. */
   readonly solids: PropSolid[] = [];
+  /** Discs (x, z, radius) that Nursery trees keep out of: rocks, the dead trees and the logs. */
+  readonly obstacles: [number, number, number][] = [];
   private tKey = -1;
   private shadows = true;
   private readonly centreX: number;
@@ -264,8 +275,6 @@ export class Vegetation {
     const keep = (l: Scatter[], pad = 0.6) =>
       l.filter((s) => !blocked(s.x, s.z) && !inRocks(discs, s.x, s.z, pad));
     const trees = keep(scatterChunk(cx, cz, seed, 1, Math.round(30 * density), rng, 0.84, hf));
-    const pines = trees.filter((_, i) => i % 2 === 0);
-    const broads = trees.filter((_, i) => i % 2 === 1);
     const grass = NATURAL_GROUND_COVER
       ? keep(scatterChunk(cx, cz, seed, 2, Math.round(1000 * density), rng, 0.8, hf))
       : [];
@@ -274,38 +283,34 @@ export class Vegetation {
       : [];
     const pillars = keep(scatterChunk(cx, cz, seed, 7, Math.round(3 * density), rng, 0.9, hf));
 
-    const treeTint = (s: Scatter) =>
-      new THREE.Color()
-        .setHSL(0.27 + (s.threshold - 0.5) * 0.08, 0.55, 0.62 + s.scale * 0.1)
-        .multiplyScalar(1.5);
     const grassTint = (s: Scatter) =>
       new THREE.Color().setHSL(0.22 + (s.threshold - 0.5) * 0.12, 0.55, 0.52).multiplyScalar(1.1);
     const flowerPalette = [0xffffff, 0xffe066, 0xff8fb8, 0xb892ff, 0xff7a59];
     const flowerTint = (s: Scatter) =>
       new THREE.Color(flowerPalette[Math.floor(s.rot * 10) % 5]).multiplyScalar(1.4);
 
-    const live = material('veg-grow', terraform, { rough: 0.85 });
     const dry = material('veg-dead', terraform, { rough: 1 });
     const solid = material('veg-solid', terraform, { rough: 1, flat: true });
     const leafy = material('veg-grass', terraform, { double: true, rough: 0.8 });
 
     // mode is encoded in the sign/size of aThr (see grow.ts)
     if (hasVegKit()) {
-      // Kit plants. Each live tree grows as a sapling at its threshold, then the mature tree takes over (aSwap).
-      const matureAt = (s: Scatter) => Math.min(1, s.threshold + 0.25);
-      this.addKit('sapling_broad', broads, 1.0, +1, (s) => matureAt(s) * 0.85);
-      this.addKit('sapling_pine', pines, 1.0, +1, (s) => matureAt(s) * 0.85);
-      this.addKit('broad', broads, 1.1, +1, undefined, matureAt);
-      this.addKit('pine', pines, 1.1, +1, undefined, matureAt);
-      this.addKit('dead', trees, 1.0, -1);
+      // Living trees come only from Sapling Nurseries (Matt, 2026-12-24; render/grove.ts). The basin's dead trees,
+      // shrubs and logs stay for good and green over as it heals (render/healing.ts): moss climbs the bark, dead
+      // branches bud and leaf out, dry shrubs turn green, ferns sprout on logs.
+      this.addKit('dead', trees, 1.0, 0, (s, part) =>
+        part.tuft ? healStart.deadTufts(s.threshold) : part.leaf ? 0 : healStart.deadBark(s.threshold),
+      );
       const shrubs = keep(scatterChunk(cx, cz, seed, 8, Math.round(45 * density), rng, 0.8, hf));
-      this.addKit('shrub', shrubs, 1.0, +1);
+      this.addKit('shrub', shrubs, 1.0, 0, (s, part) => (part.leaf ? healStart.shrub(s.threshold) : 0));
       const logs = keep(scatterChunk(cx, cz, seed, 9, Math.round(2 * density), rng, 0.9, hf), 1.8);
-      this.addKit('log', logs, 1.0, 0);
+      this.addKit('log', logs, 1.0, 0, (s, part) =>
+        part.tuft ? healStart.logTufts(s.threshold) : part.leaf ? 0 : healStart.logBark(s.threshold),
+      );
+      for (const t of trees) this.obstacles.push([t.x, t.z, 1.8 * t.scale]);
+      for (const l of logs) this.obstacles.push([l.x, l.z, 2.2]);
     } else {
-      this.add(g.pine, live, pines, 1.15, true, +1, treeTint);
-      this.add(g.broad, live, broads, 1.2, true, +1, treeTint);
-      this.add(g.dead, dry, trees, 1.0, true, -1);
+      this.add(g.dead, dry, trees, 1.0, true, 0);
     }
     // Grass and flowers only exist where the player grows them (Grass / Flower machines, flowers need seeds),
     // so the world no longer scatters them on its own. The ground still turns green via the terrain shader.
@@ -316,6 +321,8 @@ export class Vegetation {
     }
     for (const t of trees) this.solids.push({ x: t.x, y: t.y, z: t.z, r: 0.32 * t.scale * 1.1, h: 4 });
     for (const p of pillars) this.solids.push({ x: p.x, y: p.y, z: p.z, r: 0.45, h: 3.4 });
+    for (const p of pillars) this.obstacles.push([p.x, p.z, 1.2]);
+    for (const [x, z, r] of rockPlan.discs) this.obstacles.push([x, z, r]);
     for (const r of buildRocks(rockPlan, this.solids)) {
       this.rockMeshes.push(r);
       this.group.add(r);
@@ -333,12 +340,21 @@ export class Vegetation {
     tint?: (s: Scatter) => THREE.Color,
     threshold = -1,
     tilt = 0,
-    opts: { swap?: (s: Scatter) => number; leaf?: boolean; thr?: (s: Scatter) => number } = {},
+    opts: {
+      swap?: (s: Scatter) => number;
+      leaf?: boolean;
+      thr?: (s: Scatter) => number;
+      /** restoration level at which this plant starts to heal (render/healing.ts); 0 or absent = never */
+      heal?: (s: Scatter) => number;
+      /** leaf sprigs that only unfold once healing starts: the mesh is hidden until then */
+      tuft?: boolean;
+    } = {},
   ): THREE.InstancedMesh | undefined {
     if (!items.length) return undefined;
     const g = geo.clone();
     const thr = new Float32Array(items.length);
     const swp = new Float32Array(items.length);
+    const heal = new Float32Array(items.length);
     const mesh = new THREE.InstancedMesh(g, mat, items.length);
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
@@ -356,10 +372,13 @@ export class Vegetation {
       if (tint) mesh.setColorAt(i, tint(s));
       const t = threshold >= 0 ? threshold : (opts.thr?.(s) ?? s.threshold);
       swp[i] = opts.swap ? opts.swap(s) : 0;
+      heal[i] = opts.heal ? opts.heal(s) : 0;
       thr[i] = mode === 0 ? 2 : mode < 0 ? -(t + 0.001) : t;
     });
     g.setAttribute('aThr', new THREE.InstancedBufferAttribute(thr, 1));
     g.setAttribute('aSwap', new THREE.InstancedBufferAttribute(swp, 1));
+    g.setAttribute('aHeal', new THREE.InstancedBufferAttribute(heal, 1));
+    if (opts.tuft) mesh.userData.visRange = [Math.min(...heal), 9];
     if (opts.leaf) mesh.userData.noAO = true;
     // terraform range in which any instance has a non-zero scale (mirrors injectGrow); outside it the whole mesh is hidden
     if (mode !== 0) {
@@ -389,6 +408,7 @@ export class Vegetation {
     items: Scatter[],
     sizeMul: number,
     mode: -1 | 0 | 1,
+    heal?: (s: Scatter, part: VegPart) => number,
     swap?: (s: Scatter) => number,
     thr?: (s: Scatter) => number,
   ) {
@@ -405,7 +425,7 @@ export class Vegetation {
         for (let lv = 0; lv < levels; lv++) {
           const mesh = this.add(
             leafLod(part, lv),
-            vegMaterial(part.leaf, this.terraform!),
+            part.tuft ? tuftMaterial(this.terraform!) : vegMaterial(part.leaf, this.terraform!),
             groups[vi],
             sizeMul,
             true,
@@ -413,7 +433,7 @@ export class Vegetation {
             tint,
             -1,
             0,
-            { swap, leaf: part.leaf, thr },
+            { swap, leaf: part.leaf, thr, heal: heal && ((s) => heal(s, part)), tuft: part.tuft },
           );
           if (mesh && levels > 1) {
             mesh.visible = lv === 0;

@@ -212,7 +212,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   sapling_nursery: {
     cost: { scrap: 8, fiber: 8, seed: 3 },
     unlock: 250_000,
-    text: 'Raises saplings ready to be planted out.',
+    text: 'Plants saplings within 16 m of itself that grow into trees: up to 12, one every 50 s. Grown trees drop seed pods now and then.',
   },
   pollinator_hive: {
     cost: { scrap: 8, fiber: 10, polymer: 3 },

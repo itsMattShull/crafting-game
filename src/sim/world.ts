@@ -47,6 +47,7 @@ import {
   stepProduction,
 } from './production';
 import { hash2 } from './rng';
+import { pruneTrees, stepGroves, type GroveTree } from './grove';
 import { nearbyStorage, usesNearby } from './nearby';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 
@@ -102,6 +103,8 @@ export interface WorldState {
    * (sim/layout.ts). Only an arrangement of the counts above; optional, older saves lack it.
    */
   layouts?: Record<string, (string | null)[]>;
+  /** Trees Sapling Nurseries planted (sim/grove.ts); grown ones outlive their Nursery. Optional: older saves lack it. */
+  trees?: GroveTree[];
 }
 
 /** The layout key of the backpack grid (containers use their own keys, `cache:<id>` / `machine:<id>`). */
@@ -493,6 +496,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       }
       state.structures.push({ id: state.nextId++, type: p.type, x: p.x, y: p.y, z: p.z, rot: p.rot });
       pruneDoors(state);
+      // a building placed on a Nursery tree clears it
+      pruneTrees(state);
       return true;
     }
     case 'equipGear': {
@@ -701,6 +706,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         rot: p.rot,
         working: true,
       });
+      pruneTrees(state);
       return true;
     }
     case 'removeMachine': {
@@ -715,6 +721,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         delete state.containers[`machine:${m.id}`];
       }
       state.machines.splice(i, 1);
+      // its saplings go with it; grown trees stay
+      pruneTrees(state);
       return true;
     }
     case 'levelMachine': {
@@ -835,6 +843,7 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   // the zone's energy budget decides which machines run (all or none of the energy users)
   applyPower(state.machines);
   stepProduction(state.machines, state.containers, SIM_DT, state.growRate, state.seed);
+  stepGroves(state, SIM_DT * (state.growRate || 1));
   // Vi grows only from working machines, factor by factor
   const f = ensureFactors(state);
   const rates = factorRates(state.machines);

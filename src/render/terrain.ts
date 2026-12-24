@@ -354,6 +354,22 @@ export class TerrainRenderer {
     }
   }
 
+  /** True if (x, z) is within `pad` m of a rock, dead tree, log or pillar of a loaded chunk (Nursery trees keep out). */
+  propAt(x: number, z: number, pad = 0.8): boolean {
+    const pcx = Math.floor(x / CHUNK_SIZE);
+    const pcz = Math.floor(z / CHUNK_SIZE);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dz = -1; dz <= 1; dz++) {
+        const veg = this.chunks.get(this.key(pcx + dx, pcz + dz))?.veg;
+        if (!veg) continue;
+        for (const [ox, oz, r] of veg.obstacles) {
+          const d = r + pad;
+          if ((x - ox) * (x - ox) + (z - oz) * (z - oz) < d * d) return true;
+        }
+      }
+    return false;
+  }
+
   /** Called when a chunk's props appear (solids) or go away (null), so physics can mirror them. */
   onProps: (key: string, solids: PropSolid[] | null) => void = () => {};
 
