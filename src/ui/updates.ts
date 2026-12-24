@@ -5,6 +5,7 @@
  */
 export const UPDATES: string[] = [
   'Craft a Compass at the Workbench to get a heading strip showing home, places you have been and your beacons. Build Beacons (Q, Logistics) and press E on one to name it and pick its colour.',
+  'If you black out, your pack drops as a bag where you fell and you wake in the Vault. Follow the amber light to get your things back.',
   "Gear upgrades: make a bigger Pack, a Cooling Canteen and the Breather Mk2 at the Workbench as the basin's Vi rises, and look for gear in the Warden caches outside each landmark.",
   "A card now pops up when the basin's Vi unlocks new blueprints, naming each one and its level. Press Q to build them.",
   'Drag and drop to sort your backpack, caches, lockers and machines: drop an item on any slot to put it there, or on another item to swap them. Your sorting is saved.',

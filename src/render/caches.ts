@@ -28,15 +28,18 @@ function spriteTex(draw: (g: CanvasRenderingContext2D, w: number, h: number) => 
   return t;
 }
 
-/** A soft light column with a floating diamond over it (additive, unlit, drawn through dust). */
-function makeBeacon(): THREE.Group {
+/**
+ * A soft light column with a floating diamond over it (additive, unlit, drawn through dust). `rgb` is the glow
+ * colour ("r,g,b"); the default is the starter locker's cyan.
+ */
+export function makeBeacon(rgb = '120,230,255', mid = '160,240,255', core = '225,250,255'): THREE.Group {
   const g = new THREE.Group();
   const beamTex = spriteTex(
     (c, w, h) => {
       const gx = c.createLinearGradient(0, 0, w, 0);
-      gx.addColorStop(0, 'rgba(120,230,255,0)');
-      gx.addColorStop(0.5, 'rgba(160,240,255,1)');
-      gx.addColorStop(1, 'rgba(120,230,255,0)');
+      gx.addColorStop(0, `rgba(${rgb},0)`);
+      gx.addColorStop(0.5, `rgba(${mid},1)`);
+      gx.addColorStop(1, `rgba(${rgb},0)`);
       c.fillStyle = gx;
       c.fillRect(0, 0, w, h);
       c.globalCompositeOperation = 'destination-in';
@@ -66,8 +69,8 @@ function makeBeacon(): THREE.Group {
   const diaTex = spriteTex(
     (c, w, h) => {
       const glow = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
-      glow.addColorStop(0, 'rgba(140,235,255,0.55)');
-      glow.addColorStop(1, 'rgba(140,235,255,0)');
+      glow.addColorStop(0, `rgba(${mid},0.55)`);
+      glow.addColorStop(1, `rgba(${mid},0)`);
       c.fillStyle = glow;
       c.fillRect(0, 0, w, h);
       c.beginPath();
@@ -76,7 +79,7 @@ function makeBeacon(): THREE.Group {
       c.lineTo(w / 2, h * 0.8);
       c.lineTo(w * 0.28, h / 2);
       c.closePath();
-      c.fillStyle = 'rgba(225,250,255,1)';
+      c.fillStyle = `rgba(${core},1)`;
       c.fill();
     },
     128,

@@ -21,7 +21,7 @@ FPS = 24
 # ------------------------------------------------------------------------------------------------
 # materials: base colour / rough / metal + a bake style (see _cgraph and lm_common._aged_graph)
 # ------------------------------------------------------------------------------------------------
-CUSTOM = ("paint", "coldpaint", "canvas", "sand", "foam", "brass", "timber")
+CUSTOM = ("paint", "coldpaint", "canvas", "canvas_dark", "sand", "foam", "brass", "timber")
 BUILTIN = ("clean", "ice", "wood", "gloss")
 PALETTE = {
     # key: (colour, rough, metal, style)   None = full rust/dirt/streak ageing
@@ -122,17 +122,20 @@ def _cgraph(m, color, rough, metal, mode, seed, style):
         rf = mth('MINIMUM', rf, 1.0)
         metal_v = mth('MULTIPLY', chip, 0.8)
         bump_h = mth('SUBTRACT', 1.0, chip); bump_s = 0.5
-    elif style == 'canvas':
+    elif style in ('canvas', 'canvas_dark'):  # canvas_dark: dyed webbing/panels, keeps its colour under the dust
         wv = n.new("ShaderNodeTexWave"); wv.wave_type = 'BANDS'; wv.inputs["Scale"].default_value = 260.0; wv.inputs["Distortion"].default_value = 1.2
         L.new(tc.outputs["Object"], wv.inputs["Vector"])
         wv2 = n.new("ShaderNodeTexWave"); wv2.wave_type = 'BANDS'; wv2.bands_direction = 'Y' if hasattr(wv2, "bands_direction") else 'X'
         wv2.inputs["Scale"].default_value = 240.0; wv2.inputs["Distortion"].default_value = 1.2; L.new(tc.outputs["Object"], wv2.inputs["Vector"])
         weave = mth('MULTIPLY', mth('ADD', wv.outputs["Fac"], wv2.outputs["Fac"]), 0.5)
         stain = ramp(noise(2.2, 8, (1, 1, 1), 4.0), 0.4, 0.8)
-        c = mix(mth('MULTIPLY', weave, 0.25), tuple(color), (0.3, 0.27, 0.2))
-        c = mix(mth('MULTIPLY', stain, 0.7), c, (0.18, 0.15, 0.11))
+        dk = style == 'canvas_dark'
+        # dyed canvas keeps its own hue: weave, stains and worn edges are shades of its colour, not of bone canvas
+        tint = lambda f: tuple(min(1.0, v * f) for v in color)
+        c = mix(mth('MULTIPLY', weave, 0.25), tuple(color), tint(0.6) if dk else (0.3, 0.27, 0.2))
+        c = mix(mth('MULTIPLY', stain, 0.7), c, tint(0.75) if dk else (0.18, 0.15, 0.11))
         c = mix(mth('MULTIPLY', mth('MAXIMUM', cav, ramp(sepp.outputs["Z"], 0.25, 0.0)), 0.6), c, (0.05, 0.04, 0.03))
-        c = mix(mth('MULTIPLY', edge, 0.3), c, (0.7, 0.66, 0.55))
+        c = mix(mth('MULTIPLY', edge, 0.3), c, tint(1.7) if dk else (0.7, 0.66, 0.55))
         rf = mth('MINIMUM', mth('ADD', rough, mth('MULTIPLY', stain, 0.05)), 1.0); bump_h = weave; bump_s = 0.6
     elif style == 'timber':
         nax = n.new("ShaderNodeMath"); nax.operation = 'ABSOLUTE'; L.new(sepn.outputs["Y"], nax.inputs[0])
@@ -170,7 +173,7 @@ def _cgraph(m, color, rough, metal, mode, seed, style):
         c = mix(mth('MULTIPLY', edge, 0.7), c, (0.78, 0.60, 0.26))
         c = mix(mth('MULTIPLY', cav, 0.6), c, (0.05, 0.04, 0.02))
         rf = mth('ADD', 0.32, mth('MULTIPLY', wear, 0.4)); bump_h = wear; bump_s = 0.2
-    dustk = {'paint': 0.6, 'coldpaint': 0.18, 'timber': 0.5, 'canvas': 0.45, 'foam': 0.2}.get(style, 0.0)
+    dustk = {'paint': 0.6, 'coldpaint': 0.18, 'timber': 0.5, 'canvas': 0.45, 'canvas_dark': 0.12, 'foam': 0.2}.get(style, 0.0)
     if dustk:
         up = ramp(sepn.outputs["Z"], 0.5, 0.97)
         dm = mth('MULTIPLY', up, ramp(noise(3.5, 7, (1, 1, 1), 15.0), 0.3, 0.68))
