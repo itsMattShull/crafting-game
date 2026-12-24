@@ -100,6 +100,27 @@ describe('Vitality Index and the to-do list', () => {
     const w = createWorld();
     expect(viPerSecond(w.machines)).toBe(0);
   });
+  it('teaches the Q build menu: Workbench, then a Solar Panel, then the first Extractor', () => {
+    const w = createWorld();
+    const ids = () => openObjectives(w).map((o) => o.id);
+    const all = OBJECTIVES.map((o) => o.id);
+    expect(all.slice(all.indexOf('breather'), all.indexOf('breather') + 4)).toEqual([
+      'breather',
+      'workbench',
+      'solar',
+      'extractor',
+    ]);
+    expect(OBJECTIVES.find((o) => o.id === 'workbench')!.text).toContain('Press Q');
+    const put = (type: string) =>
+      w.machines.push({ id: w.nextId++, type, x: 0, y: 0, z: 0, rot: 0, working: true });
+    put('workbench');
+    expect(ids()).not.toContain('workbench');
+    expect(ids()).toContain('solar');
+    put('solar_panel');
+    expect(ids()).not.toContain('solar');
+    put('extractor_2');
+    expect(ids()).not.toContain('extractor');
+  });
   it('drops steps as they are done, ending with the landmarks and the Sea Glass and Cobalt trips', () => {
     const w = createWorld();
     // later steps (Warden logs, Seed Ark) only appear once their `when` holds

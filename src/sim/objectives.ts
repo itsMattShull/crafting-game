@@ -12,6 +12,8 @@ import { formatVi } from './vitality';
 import { REACHABLE_LANDMARKS } from './beacons';
 import { craftUnlock } from './items';
 import { arkState, canBuildArk, worldVi } from './world';
+import { MACHINE_DATA } from './machine-defs';
+import { powerState } from './energy';
 
 const SEA_GLASS_FOR_CONDENSER = SEA_GLASS_COST.water_condenser;
 const COBALT_FOR_DESTROYER = COBALT_COST.destroyer;
@@ -34,6 +36,10 @@ export interface Objective {
 export const COLLECT_GOAL = 8;
 /** Coming within this many metres of a landmark's centre counts as reaching it. */
 export const VISIT_RADIUS = 40;
+
+/** Some machine of this family (any level) stands in the world. */
+const hasBuilt = (w: WorldState, family: string) =>
+  w.machines.some((m) => MACHINE_DATA[m.type]?.family === family);
 
 const lm = (id: LandmarkId) => ({ x: LANDMARK_BY_ID[id].x, z: LANDMARK_BY_ID[id].z, landmark: id });
 /** Worn or carried, this piece or a better tier of it. */
@@ -63,7 +69,7 @@ export const OBJECTIVES: Objective[] = [
   },
   {
     id: 'reclaimer',
-    text: 'Craft a Reclaimer in your backpack (Tab)',
+    text: 'Press Tab to open your backpack and craft a Reclaimer',
     done: (w) => w.tools.includes('reclaimer'),
   },
   {
@@ -74,8 +80,25 @@ export const OBJECTIVES: Objective[] = [
   },
   {
     id: 'breather',
-    text: 'Craft a Breather in your backpack to stay out longer',
+    text: 'Press Tab and craft a Breather to stay out longer',
     done: (w) => hasGear(w, 'breather'),
+  },
+  {
+    // the build menu was easy to miss, so the next steps name its key (Matt, 2026-12-24)
+    id: 'workbench',
+    text: 'Press Q to open the build menu and place a Workbench',
+    done: (w) => hasBuilt(w, 'workbench'),
+  },
+  {
+    // the Solar Panel and the Extractor each need a Circuit Board, which only the Workbench makes
+    id: 'solar',
+    text: 'Make a Circuit Board at the Workbench (E), then build a Solar Panel (Q) for power',
+    done: (w) => powerState(w.machines).budget > 0,
+  },
+  {
+    id: 'extractor',
+    text: 'Build your first Extractor (Q): it digs up resources for you',
+    done: (w) => hasBuilt(w, 'extractor'),
   },
   {
     // the first gear upgrade, once the basin's Vi unlocks it (or the Lantern's Warden cache gives one early)
