@@ -16,6 +16,7 @@ import {
 } from './machines';
 import { GEAR_RECIPES, TOOL_RECIPES, WORKBENCH_RECIPES, type Items, type ToolId } from './items';
 import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
+import { arrange, layoutOf, type Slot } from './layout';
 import { findResource } from './resources';
 import { inventorySlots } from './survival';
 import { applyConsumable, createPlayerState, isConsumable, type PlayerState } from './survival';
@@ -98,6 +99,19 @@ export interface WorldState {
   annexOpen?: boolean;
   /** Seed Ark materials delivered at the Launch Platform, and whether it is built. */
   ark?: ArkState;
+  /**
+   * How the player sorted each slot grid by drag and drop: item id per slot, keyed `pack` or a container key
+   * (sim/layout.ts). Only an arrangement of the counts above; optional, older saves lack it.
+   */
+  layouts?: Record<string, (string | null)[]>;
+}
+
+/** The layout key of the backpack grid (containers use their own keys, `cache:<id>` / `machine:<id>`). */
+export const PACK = 'pack';
+/** A slot in a grid: `inv` is PACK or a container key. */
+export interface SlotRef {
+  inv: string;
+  slot: number;
 }
 
 export interface Drop {
@@ -138,6 +152,12 @@ export type Command =
    * not fit in the pack goes into a linked locker.
    */
   | { type: 'transfer'; container: string; id: string; dir: 'take' | 'put'; from?: 'near' }
+  /**
+   * Drag and drop: move what is in slot `from` to slot `to`. In the same grid the two slots swap. Between the pack
+   * and a container the item moves over, and if `to` holds a different item the two swap sides (when the container
+   * would not take that item, the dragged one goes to the first empty slot instead).
+   */
+  | { type: 'moveItem'; from: SlotRef; to: SlotRef }
   | { type: 'craftTool'; tool: ToolId }
   /** Craft passive gear in the backpack: equipped at once when a gear slot is free, else put in the pack. */
   | { type: 'craftGear'; id: string }
@@ -316,6 +336,108 @@ function wearNew(state: WorldState, machine: number, id: string): boolean {
   return true;
 }
 
+/** The pack's contents as one list: carried items plus harvested food (both share the pack's slots). */
+export function packCounts(state: WorldState): Items {
+  const all: Items = {};
+  for (const [k, n] of Object.entries(state.items)) if (n > 0) all[k] = n;
+  for (const [k, n] of Object.entries(state.inventory as Record<string, number>)) if (n > 0) addTo(all, k, n);
+  return all;
+}
+const invCounts = (state: WorldState, inv: string): Items =>
+  inv === PACK ? packCounts(state) : (state.containers[inv] ?? {});
+const invSlots = (state: WorldState, inv: string): number =>
+  inv === PACK ? inventorySlots(state.player) : containerSlots(state, inv);
+/** A grid as the player sees it: what sits in each slot, in their sorted order. Null if the grid does not exist. */
+export function slotGrid(state: WorldState, inv: string): Slot[] | null {
+  const slots = invSlots(state, inv);
+  if (inv !== PACK && !slots) return null;
+  return arrange(invCounts(state, inv), slots, state.layouts?.[inv]);
+}
+function setLayout(state: WorldState, inv: string, layout: (string | null)[]): void {
+  let end = layout.length;
+  while (end > 0 && layout[end - 1] === null) end--;
+  const layouts = (state.layouts ??= {});
+  if (end === 0) delete layouts[inv];
+  else layouts[inv] = layout.slice(0, end);
+}
+/** Rewrites every stored layout from what is really there, so an item that left frees its spot for the next one. */
+export function syncLayouts(state: WorldState): void {
+  for (const inv of Object.keys(state.layouts ?? {})) {
+    const grid = slotGrid(state, inv);
+    if (grid) setLayout(state, inv, layoutOf(grid));
+    else delete state.layouts![inv];
+  }
+}
+/** Room for `n` of `id` in a grid, and putting it there / taking it out (the pack keeps food apart). */
+function roomIn(state: WorldState, inv: string, id: string): number {
+  return inv === PACK
+    ? packRoom(state, id)
+    : roomFor(id, containerSlots(state, inv), state.containers[inv] ?? {});
+}
+function putIn(state: WorldState, inv: string, id: string, n: number): void {
+  if (inv === PACK) giveToPack(state, id, n);
+  else addTo((state.containers[inv] ??= {}), id, n);
+}
+function takeOut(state: WorldState, inv: string, id: string, n: number): number {
+  return inv === PACK ? takeFromPack(state, id, n) : takeFrom(state.containers[inv] ?? {}, id, n);
+}
+function moveItem(state: WorldState, from: SlotRef, to: SlotRef): boolean {
+  const src = slotGrid(state, from.inv);
+  const a = src?.[from.slot];
+  if (!src || !a) return false;
+  if (from.inv === to.inv) {
+    if (from.slot === to.slot || to.slot < 0 || to.slot >= src.length || !Number.isInteger(to.slot))
+      return false;
+    const lay = layoutOf(src);
+    [lay[from.slot], lay[to.slot]] = [lay[to.slot], lay[from.slot]];
+    setLayout(state, from.inv, lay);
+    return true;
+  }
+  // only between the pack and one container
+  if (from.inv !== PACK && to.inv !== PACK) return false;
+  const box = from.inv === PACK ? to.inv : from.inv;
+  const dst = slotGrid(state, to.inv);
+  if (
+    !dst ||
+    !containerSlots(state, box) ||
+    !Number.isInteger(to.slot) ||
+    to.slot < 0 ||
+    to.slot >= dst.length
+  )
+    return false;
+  if (to.inv === box && !containerAccepts(state, box, a.id)) return false;
+  let b = dst[to.slot];
+  if (b && b.id === a.id) return false;
+  let at = to.slot;
+  // the container will not take the item it would get back: drop the dragged one in the first empty slot instead
+  if (b && from.inv === box && !containerAccepts(state, box, b.id)) {
+    at = dst.findIndex((s) => s === null);
+    if (at < 0) return false;
+    b = null;
+  }
+  // take both out first so a swap fits even when both grids are full, then put them back if it still does not
+  const gotA = takeOut(state, from.inv, a.id, a.n);
+  const gotB = b ? takeOut(state, to.inv, b.id, b.n) : 0;
+  if (roomIn(state, to.inv, a.id) < gotA || (b && roomIn(state, from.inv, b.id) < gotB)) {
+    putIn(state, from.inv, a.id, gotA);
+    if (b) putIn(state, to.inv, b.id, gotB);
+    return false;
+  }
+  putIn(state, to.inv, a.id, gotA);
+  if (b) putIn(state, from.inv, b.id, gotB);
+  const dl = layoutOf(dst);
+  dl[at] = a.id;
+  const sl = layoutOf(src);
+  sl[from.slot] = b ? b.id : null;
+  setLayout(state, to.inv, dl);
+  setLayout(state, from.inv, sl);
+  // a Destroyer set to "Destroy when full" empties itself the moment its last slot is filled
+  const host = state.machines.find((x) => `machine:${x.id}` === box);
+  if (host?.autoDestroy && isDestroyer(host) && destroyerFull(host, state.containers))
+    destroyContents(host, state.containers);
+  return true;
+}
+
 /** The Vitality Index (sum of the factors), adding factors to an older save on first use. */
 export function ensureFactors(state: WorldState): Factors {
   return (state.factors ??= factorsForTerraform(state.terraform));
@@ -369,6 +491,12 @@ export const hasKey = (state: WorldState, id: string): boolean => (state.keys ??
 
 /** Returns false if the command was rejected. */
 export function applyCommand(state: WorldState, cmd: Command): boolean {
+  const ok = runCommand(state, cmd);
+  if (ok && state.layouts) syncLayouts(state);
+  return ok;
+}
+
+function runCommand(state: WorldState, cmd: Command): boolean {
   switch (cmd.type) {
     case 'setTerraform':
       state.terraform = Math.min(1, Math.max(0, cmd.value));
@@ -506,6 +634,8 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       }
       return true;
     }
+    case 'moveItem':
+      return moveItem(state, cmd.from, cmd.to);
     case 'craftTool': {
       const cost = TOOL_RECIPES[cmd.tool];
       if (!cost || state.tools.includes(cmd.tool)) return false;
@@ -756,6 +886,8 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   const rates = factorRates(state.machines);
   for (const k of FACTORS) f[k] += rates[k] * SIM_DT;
   state.terraform = terraformFromVi(viTotal(f));
+  // machines fill and empty their own slots: forget sorted spots whose item has gone, twice a second
+  if (state.layouts && state.tick % 30 === 0) syncLayouts(state);
   if (advanceTime) state.time = (state.time + (SIM_DT * 24) / DAY_SECONDS) % 24;
 }
 

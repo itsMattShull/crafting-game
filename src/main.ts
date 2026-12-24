@@ -47,7 +47,7 @@ import { BASIN_CENTRE, heightAt, landmarkFloor, worldToLocal } from './sim/terra
 import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
 import { Viewmodel } from './render/viewmodel';
-import { TOOLS, WORKBENCH_RECIPES, starterItems, type ToolId } from './sim/items';
+import { TOOLS, WORKBENCH_RECIPES, craftsUnlockedBetween, starterItems, type ToolId } from './sim/items';
 import { inventorySlots } from './sim/survival';
 import { GroundItems, type GroundTarget } from './render/resources';
 import { createContainerUI } from './ui/container';
@@ -65,6 +65,7 @@ import { stepVitals, respawnPlayer } from './sim/survival';
 import { createHud } from './ui/hud';
 import { createGuide } from './ui/guide';
 import { createVitalAlerts } from './ui/alerts';
+import { createUnlockPopup } from './ui/unlocks';
 import { reachedLandmarks } from './sim/objectives';
 import { viPerSecond } from './sim/vitality';
 import { createBackpack } from './ui/backpack';
@@ -87,6 +88,9 @@ import {
   linkedStorage,
   nearbyItems,
   packRoom,
+  PACK,
+  slotGrid,
+  type SlotRef,
   PLANT_COST,
   roomNear,
   stepWorld,
@@ -116,7 +120,7 @@ import { RadiusRing } from './render/radiusring';
 import { NearbyMarks, type Mark } from './render/nearbymarks';
 import { NEARBY_REACH, floorOf, isStorage, nearbyStorage, servedBy, usesNearby } from './sim/nearby';
 import type { NearInfo } from './ui/nearpanel';
-import { RECIPE_BY_KEY, formatViShort, lockReason } from './sim/recipes';
+import { RECIPE_BY_KEY, formatViShort, lockReason, unlockedBetween } from './sim/recipes';
 import { drawScreens } from './render/screens';
 import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
@@ -568,6 +572,22 @@ const hud = createHud(document.getElementById('hud')!);
 const guide = createGuide(document.getElementById('hud')!);
 guide.onDone = () => audio.play('ui-notify', { volume: 0.55 });
 const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }));
+const unlockPopup = createUnlockPopup();
+/** Highest Vi already checked for new blueprints; null until the first check, so a loaded game announces nothing. */
+let viSeen: number | null = null;
+/** Announce the blueprints the basin's Vi has just unlocked (nothing in the debug unlock-all or free-build modes). */
+function checkUnlocks() {
+  const vi = worldVi(world);
+  if (viSeen !== null && vi > viSeen && params.get('unlock') !== 'all' && !world.free) {
+    const fresh = unlockedBetween(viSeen, vi);
+    const crafts = craftsUnlockedBetween(viSeen, vi);
+    if (fresh.length || crafts.length) {
+      unlockPopup.show(fresh, vi, crafts);
+      audio.play('stage-up', { volume: 0.8 });
+    }
+  }
+  viSeen = Math.max(viSeen ?? vi, vi);
+}
 let guideAcc = 1;
 let powerOk: boolean | null = null;
 let containerTick = 0;
@@ -585,8 +605,18 @@ const packItems = () => {
   for (const f of foodIds) if (world.inventory[f] > 0) all[f] = (all[f] ?? 0) + world.inventory[f];
   return all;
 };
+/** Drag and drop between slots (sim moveItem); a soft click when it lands. */
+const moveSlot = (from: SlotRef, to: SlotRef): boolean => {
+  const ok = applyCommand(world, { type: 'moveItem', from, to });
+  if (ok) audio.play('place-item', { volume: 0.35, jitter: 0.08 });
+  return ok;
+};
+const packGrid = () => slotGrid(world, PACK) ?? [];
+const movePack = (from: number, to: number) => moveSlot({ inv: PACK, slot: from }, { inv: PACK, slot: to });
 const backpack = createBackpack(document.body, {
   items: packItems,
+  grid: packGrid,
+  move: movePack,
   player: () => world.player,
   equip: (id) => {
     if (applyCommand(world, { type: 'equipGear', id })) audio.play('place-item', { volume: 0.5 });
@@ -677,6 +707,8 @@ const containerUI = createContainerUI(document.body, {
   packSlots: () => inventorySlots(world.player),
   box: (k) => world.containers[k] ?? {},
   boxSlots: (k) => containerSlots(world, k),
+  grid: (inv) => slotGrid(world, inv) ?? [],
+  move: moveSlot,
   take: (k, id) => {
     const ok = applyCommand(world, { type: 'transfer', container: k, id, dir: 'take' });
     if (ok) audio.play('pickup-small', { volume: 0.5, jitter: 0.06 });
@@ -829,6 +861,8 @@ const CROP_LABEL: Record<CropKind, string> = { berry: 'Berries', potato: 'Potato
 const crafterUI = createCrafterUI(document.body, {
   pack: packItems,
   packSlots: () => inventorySlots(world.player),
+  packGrid,
+  movePack,
   near: (id) => {
     const m = world.machines.find((x) => x.id === id);
     return m ? nearInfo(m) : { machine: 'this machine', items: {}, lockers: [] };
@@ -1880,6 +1914,7 @@ function frame(now: number) {
   farTerrain.update(...terrain.completeSquare(player.pos.x, player.pos.z));
   hud.update(world.player.vitals);
   if (!isPaused()) vitalAlerts.update(world.player.vitals);
+  unlockPopup.update(dt, isPaused() || isMenuOpen());
   guideAcc += dt;
   if (guideAcc >= 0.1) {
     guideAcc = 0;
@@ -1888,6 +1923,7 @@ function frame(now: number) {
         toast(`You reached ${LANDMARK_NAMES[id] ?? id}`, 'good');
     guide.update(world, viPerSecond(world.machines, worldVi(world)), player.pos.x, player.pos.z, yaw);
     checkLore();
+    checkUnlocks();
     // the zone just ran out of energy (or got it back)
     const p = powerState(world.machines);
     if (powerOk !== null && p.ok !== powerOk)

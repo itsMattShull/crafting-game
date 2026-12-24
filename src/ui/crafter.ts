@@ -4,8 +4,9 @@
  * make. Costs come from the pack first, then the nearby lockers; what is made goes in the pack, or a nearby locker
  * when the pack is full. Esc, Tab, E or a click on the machine again closes it and play resumes.
  */
-import { MAX_STACK } from '../sim/items';
 import { slotsUsed } from '../sim/inventory';
+import type { Slot } from '../sim/layout';
+import { slotDrag, tagSlot } from './drag';
 import { itemMeta } from './itemmeta';
 import { NEAR_SECTION, nearPanel, type NearInfo } from './nearpanel';
 import { iconHtml, makeTip, slotEl } from './slots';
@@ -36,6 +37,9 @@ export interface CrafterView {
 export interface CrafterHooks {
   pack(): Record<string, number>;
   packSlots(): number;
+  /** The pack grid as the player sorted it, and moving one of its slots onto another (drag to sort). */
+  packGrid(): Slot[];
+  movePack(from: number, to: number): boolean;
   near(machine: number): NearInfo;
   view(machine: number): CrafterView;
   /** do option `id` at `machine`; returns an error to show, or null when it worked */
@@ -50,7 +54,7 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
   root.hidden = true;
   root.innerHTML = `
     <div class="bp-frame three">
-      <section class="bp-inv pack"><h2>Backpack<small>What you are carrying</small></h2><div class="bp-grid"></div><div class="bp-count"></div></section>
+      <section class="bp-inv pack"><h2>Backpack<small>What you are carrying · drag to sort</small></h2><div class="bp-grid"></div><div class="bp-count"></div></section>
       ${NEAR_SECTION}
       <section class="bp-inv bench"><h2><span class="title">Workbench</span><small class="hint"></small></h2><div class="cr-status"></div><div class="cr-list"></div><div class="bp-full"></div></section>
       <div class="bp-hint">Materials come from your backpack first, then the storage next to the machine · Esc, Tab or E to close</div>
@@ -67,6 +71,14 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
   const near = nearPanel(root, tip);
   let bench: number | null = null;
   let flash = 0;
+  const drag = slotDrag(
+    root,
+    (from, to) => {
+      if (from.inv === 'pack' && to.inv === 'pack') hooks.movePack(from.slot, to.slot);
+      render();
+    },
+    () => tip.hide(),
+  );
 
   function say(text: string) {
     full.textContent = text;
@@ -83,17 +95,31 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
     const view = hooks.view(bench);
     statusEl.textContent = view.status ?? '';
     statusEl.hidden = !view.status;
-    const sig = JSON.stringify([bench, items, hooks.packSlots(), nearInfo, view.hint, view.options]);
-    if (sig === lastSig) return;
+    const packGrid = hooks.packGrid();
+    const sig = JSON.stringify([
+      bench,
+      items,
+      hooks.packSlots(),
+      nearInfo,
+      view.hint,
+      view.options,
+      packGrid,
+    ]);
+    // a rebuild under a held item would drop it: wait until it is let go
+    if (sig === lastSig || drag.active) return;
     lastSig = sig;
     grid.innerHTML = '';
-    const cells: HTMLElement[] = [];
-    for (const [id, qty] of Object.entries(items))
-      for (let left = qty; left > 0; left -= MAX_STACK)
-        cells.push(slotEl(tip, id, Math.min(MAX_STACK, left), '', () => {}));
     const slots = hooks.packSlots();
-    for (let i = 0; i < Math.max(slots, cells.length); i++)
-      grid.appendChild(cells[i] ?? slotEl(tip, null, 0, ''));
+    packGrid.forEach((c, i) =>
+      grid.appendChild(
+        tagSlot(
+          c ? slotEl(tip, c.id, c.n, 'Drag to sort', () => {}) : slotEl(tip, null, 0, ''),
+          'pack',
+          i,
+          c?.id,
+        ),
+      ),
+    );
     count.textContent = `${slotsUsed(items)} / ${slots} slots`;
     near.render(nearInfo, 'Stored next to this machine: it uses this when your backpack runs short');
     const stored = nearInfo.items;
@@ -156,6 +182,7 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
     },
     close() {
       if (bench === null) return;
+      drag.cancel();
       bench = null;
       root.hidden = true;
       tip.hide();

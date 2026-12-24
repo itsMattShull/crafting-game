@@ -136,3 +136,13 @@ describe('gear upgrades', () => {
     expect(openObjectives(w).some((o) => o.id === 'pack')).toBe(false);
   });
 });
+
+describe('gear unlock announcements', () => {
+  it('names the gear recipes whose Vi was just passed, never the starting ones', async () => {
+    const { craftsUnlockedBetween } = await import('../src/sim/items');
+    expect(craftsUnlockedBetween(1_000, 2_500).map((r) => r.id)).toEqual(['pack_mk1']);
+    expect(craftsUnlockedBetween(5_000, 60_000).map((r) => r.id)).toEqual(['canteen', 'pack_mk2']);
+    expect(craftsUnlockedBetween(0, 1_000)).toEqual([]);
+    expect(craftsUnlockedBetween(2_000, 2_000)).toEqual([]);
+  });
+});

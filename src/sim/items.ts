@@ -129,6 +129,14 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
 /** What the Workbench makes (left click it). */
 export const WORKBENCH_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'workbench');
 
+/** Station recipes whose Vi unlock lies in (from, to], in unlock order (for the "new blueprint" card). */
+export function craftsUnlockedBetween(from: number, to: number): CraftRecipe[] {
+  if (!(to > from)) return [];
+  return CRAFT_RECIPES.filter((r) => (r.unlock ?? 0) > from + 1e-9 && (r.unlock ?? 0) <= to + 1e-9).sort(
+    (a, b) => a.unlock! - b.unlock!,
+  );
+}
+
 /** Vi a station recipe needs, 0 when it is there from the start. */
 export const craftUnlock = (id: string): number => CRAFT_RECIPES.find((r) => r.id === id)?.unlock ?? 0;
 

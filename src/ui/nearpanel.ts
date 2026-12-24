@@ -3,6 +3,7 @@
  * added up by item (one tile per item with its count), and a line per linked locker. With no locker linked it says
  * how to link one. See sim/nearby.ts for the one-locker-wide rule.
  */
+import { tagSlot } from './drag';
 import { slotEl, type Tip } from './slots';
 
 export interface NearInfo {
@@ -28,8 +29,11 @@ export function nearPanel(root: HTMLElement, tip: Tip) {
         : `No Storage locker next to ${info.machine}`;
       grid.innerHTML = '';
       const ids = Object.keys(info.items).filter((k) => info.items[k] > 0);
-      for (const id of ids)
-        grid.appendChild(slotEl(tip, id, info.items[id], extra, onClick ? () => onClick(id) : () => {}));
+      // with a click action the tiles can also be dragged into the machine (as inv 'near', by item)
+      ids.forEach((id, i) => {
+        const el = slotEl(tip, id, info.items[id], extra, onClick ? () => onClick(id) : () => {});
+        grid.appendChild(onClick ? tagSlot(el, 'near', i, id) : el);
+      });
       grid.hidden = ids.length === 0;
       empty.textContent = !n
         ? `Place a Storage locker within one locker's width of ${info.machine} and it can use what is inside. Both have to be indoors, or both outdoors.`

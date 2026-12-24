@@ -4,6 +4,8 @@ import { inventorySlots, isConsumable, type PlayerState } from '../sim/survival'
 import { GEAR_RECIPES, MAX_STACK, TOOLS, TOOL_RECIPES, type ToolId } from '../sim/items';
 import { itemMeta } from './itemmeta';
 import { iconHtml, makeTip, slotEl } from './slots';
+import { slotDrag, tagSlot, type DragRef } from './drag';
+import type { Slot } from '../sim/layout';
 import { closeMenu, openMenu } from './uistate';
 import { LOG_COUNT, WARDEN_LOGS, type LogId } from '../sim/lore';
 
@@ -11,6 +13,10 @@ export const STACK = MAX_STACK;
 
 export interface BackpackHooks {
   items(): Record<string, number>;
+  /** The pack grid as the player sorted it. */
+  grid(): Slot[];
+  /** Drag and drop inside the pack: move slot `from` to slot `to`, swapping with what is there. */
+  move(from: number, to: number): boolean;
   player(): PlayerState;
   /** Run a command through the world; the backpack re-renders afterwards. */
   equip(id: string): void;
@@ -68,7 +74,7 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
           <div class="bp-craft"><h3>Craft</h3><div class="bp-craft-list"></div></div>
         </div>
       </section>
-      <div class="bp-hint">Click an item to use or equip it · Click gear to unequip · Tab or Esc to close</div>
+      <div class="bp-hint">Click an item to use or equip it · Drag items to sort them, or onto your gear to equip · Click gear to unequip · Tab or Esc to close</div>
     </div>`;
   parent.appendChild(root);
   const grid = root.querySelector<HTMLElement>('.bp-grid')!;
@@ -166,39 +172,52 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
     }
   }
 
+  /** Drag and drop: sort the pack, drag gear onto the Warden to equip it, or a gear slot back into the pack. */
+  function dropped(from: DragRef, to: DragRef) {
+    if (from.inv === 'pack' && to.inv === 'pack') hooks.move(from.slot, to.slot);
+    else if (from.inv === 'pack' && to.inv === 'gear' && from.item && isGear(from.item))
+      hooks.equip(from.item);
+    else if (from.inv === 'gear' && to.inv === 'pack') {
+      // it comes off into the first empty slot; then on to the one it was dropped on, if that one is free
+      const free = hooks.grid().findIndex((c) => c === null);
+      hooks.unequip(from.slot);
+      if (free >= 0 && !to.item && free !== to.slot && hooks.grid()[free]) hooks.move(free, to.slot);
+    }
+    tip.hide();
+    render();
+  }
+  const drag = slotDrag(root, dropped, () => tip.hide());
+
   function render() {
-    const items = hooks.items();
     const p = hooks.player();
     const total = inventorySlots(p);
     grid.innerHTML = '';
     let used = 0;
-    const cells: HTMLElement[] = [];
-    for (const [id, qty] of Object.entries(items)) {
-      if (!(qty > 0)) continue;
-      const kind = itemMeta(id).kind;
+    hooks.grid().forEach((c, i) => {
+      if (!c) return grid.appendChild(tagSlot(slot(null, 0, ''), 'pack', i));
+      used++;
+      const id = c.id;
       const swap = isGear(id) ? sameGroupSlot(p.gear, id) : -1;
       const extra = isGear(id)
         ? swap >= 0 && p.gear[swap] !== id
-          ? `Click to wear instead of your ${GEAR[p.gear[swap]!].label}`
-          : 'Click to equip'
+          ? `Click to wear instead of your ${GEAR[p.gear[swap]!].label} · drag to sort`
+          : 'Click to equip · drag to sort'
         : isConsumable(id)
-          ? 'Click to use'
-          : kind === 'resource'
-            ? ''
-            : '';
-      for (let left = qty; left > 0; left -= STACK) {
-        used++;
-        cells.push(
-          slot(id, Math.min(STACK, left), extra, () => {
+          ? 'Click to use · drag to sort'
+          : 'Drag to sort';
+      grid.appendChild(
+        tagSlot(
+          slot(id, c.n, extra, () => {
             if (isGear(id)) hooks.equip(id);
             else if (isConsumable(id)) hooks.use(id);
             render();
           }),
-        );
-      }
-    }
-    const shown = Math.max(total, cells.length);
-    for (let i = 0; i < shown; i++) grid.appendChild(cells[i] ?? slot(null, 0, ''));
+          'pack',
+          i,
+          id,
+        ),
+      );
+    });
     count.textContent = `${used} / ${total} slots` + (total > BASE_INVENTORY_SLOTS ? ' (pack bonus)' : '');
     renderCraft();
     renderLogs();
@@ -206,11 +225,16 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
     for (let i = 0; i < GEAR_SLOTS; i++) {
       const id = p.gear[i] ?? null;
       gearGrid.appendChild(
-        slot(id, 1, 'Click to unequip', () => {
-          hooks.unequip(i);
-          tip.hide();
-          render();
-        }),
+        tagSlot(
+          slot(id, 1, 'Click to unequip · drag into your pack', () => {
+            hooks.unequip(i);
+            tip.hide();
+            render();
+          }),
+          'gear',
+          i,
+          id,
+        ),
       );
     }
   }
@@ -230,6 +254,7 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
     },
     close() {
       if (!isOpen) return;
+      drag.cancel();
       isOpen = false;
       root.hidden = true;
       closeMenu('backpack');
@@ -240,7 +265,7 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
       else api.open();
     },
     refresh() {
-      if (isOpen) render();
+      if (isOpen && !drag.active) render();
     },
   };
   root.querySelector('.bp-close')!.addEventListener('click', () => api.close());
