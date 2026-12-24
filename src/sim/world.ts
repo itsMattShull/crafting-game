@@ -61,6 +61,7 @@ import {
   stepProduction,
 } from './production';
 import { hash2 } from './rng';
+import { pruneTrees, stepGroves, type GroveTree } from './grove';
 import { BEACON_COLORS, BEACON_TYPE, cleanBeaconName, isBeacon, nextBeaconColor } from './beacons';
 import { nearbyStorage, usesNearby } from './nearby';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
@@ -127,6 +128,8 @@ export interface WorldState {
   layouts?: Record<string, (string | null)[]>;
   /** The Bed (a machine id) the player wakes at after blacking out; missing: bay 7 in the Vault. */
   bed?: number;
+  /** Trees Sapling Nurseries planted (sim/grove.ts); grown ones outlive their Nursery. Optional: older saves lack it. */
+  trees?: GroveTree[];
 }
 
 /** What the player dropped on dying: lies where they fell until everything in it is taken back. */
@@ -606,6 +609,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       }
       state.structures.push({ id: state.nextId++, type: p.type, x: p.x, y: p.y, z: p.z, rot: p.rot });
       pruneDoors(state);
+      // a building placed on a Nursery tree clears it
+      pruneTrees(state);
       return true;
     }
     case 'equipGear': {
@@ -863,6 +868,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         working: true,
         ...(p.type === BEACON_TYPE ? { color: nextBeaconColor(state.machines) } : {}),
       });
+      pruneTrees(state);
       // the first bed built is where the player wakes (E on another bed picks that one)
       if (p.type === BED_TYPE && !currentBed(state)) state.bed = state.machines[state.machines.length - 1].id;
       return true;
@@ -908,6 +914,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       }
       state.machines.splice(i, 1);
       if (state.bed === m.id) delete state.bed;
+      // its saplings go with it; grown trees stay
+      pruneTrees(state);
       return true;
     }
     case 'levelMachine': {
@@ -1028,6 +1036,7 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   // the zone's energy budget decides which machines run (all or none of the energy users)
   applyPower(state.machines);
   stepProduction(state.machines, state.containers, SIM_DT, state.growRate, state.seed);
+  stepGroves(state, SIM_DT * (state.growRate || 1));
   // Vi grows only from working machines, factor by factor
   const f = ensureFactors(state);
   const rates = factorRates(state.machines);

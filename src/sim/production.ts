@@ -18,6 +18,7 @@ import { MACHINE_DATA } from './machine-defs';
 import { CROP_STAGE_SECONDS, PLANT_POT_GROW, type Machine } from './machines';
 import { hash2 } from './rng';
 import { inCobaltZone, inSeaGlassZone } from './resources';
+import { NURSERY_RADIUS } from './grove';
 
 export const EXTRACTOR_SLOTS = [4, 8, 12];
 /** Seconds per item by level. */
@@ -231,11 +232,12 @@ export function grassFullness(m: Machine): number {
   return Math.min(1, Math.max(0, (m.grass ?? 0) / cap));
 }
 
-/** Radius to draw on the ground for a machine type (Breather air, Grass Spreader cover), or 0. */
+/** Radius to draw on the ground for a machine type (Breather air, Grass Spreader cover, Nursery grove), or 0. */
 export function groundRadius(type: string): number {
   const d = MACHINE_DATA[type];
   if (!d) return 0;
   if (d.family === 'breather') return BREATHER_RADIUS;
   if (d.family === 'grass') return GRASS_RADIUS[Math.max(1, d.level) - 1] ?? 0;
+  if (d.family === 'sapling_nursery') return NURSERY_RADIUS;
   return 0;
 }

@@ -42,6 +42,10 @@ export interface Machine {
   choice?: string;
   /** Grass Spreader: grass ready to cut with the Shovel (fractional while it regrows). */
   grass?: number;
+  /** Sapling Nursery: seconds towards its next seed pod (sim/grove.ts); `progress` times the next sapling. */
+  pod?: number;
+  /** Sapling Nursery: its last try found no open, flat ground above the lake line to plant on. */
+  stuck?: boolean;
   /** Destroyer: "Destroy when full" is on, so it empties itself whenever its slots fill up. */
   autoDestroy?: boolean;
   /** Beacon: the name the player gave it (missing: "Beacon N") and its colour (index into BEACON_COLORS). */
