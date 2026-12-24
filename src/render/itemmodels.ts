@@ -282,6 +282,16 @@ function materials() {
     maskBlack: std({ color: 0x232327, roughness: 0.55, metalness: 0.15 }),
     cobaltPaint: std({ color: 0x3a5aa8, roughness: 0.32, metalness: 0.7 }),
     canteenBody: std({ color: 0x5aa7c8, roughness: 0.4, metalness: 0.55 }),
+    // the wrist Compass: brass case, pale dial, red north needle
+    brass: std({ color: 0xc9a45a, roughness: 0.3, metalness: 0.85 }),
+    dial: std({ color: 0xece4cf, roughness: 0.6, metalness: 0, emissive: 0x3a3424, emissiveIntensity: 0.25 }),
+    needleRed: std({
+      color: 0xe0452e,
+      roughness: 0.4,
+      metalness: 0.1,
+      emissive: 0x7a1a0c,
+      emissiveIntensity: 0.4,
+    }),
   };
   return mats;
 }
@@ -680,6 +690,23 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
       'twine',
       xf(new THREE.TorusGeometry(0.15, 0.008, 6, 32, Math.PI * 1.2), [0, 0.13, 0], [0, 0, -0.1 * Math.PI]),
     ],
+  ],
+  compass: () => [
+    // a wrist compass lying flat on its strap
+    [
+      'rubber',
+      xf(
+        new THREE.TorusGeometry(0.1, 0.018, 6, 28, Math.PI * 1.25),
+        [0, 0.1, -0.02],
+        [0, 0, Math.PI * 0.875],
+      ),
+    ],
+    ['brass', new THREE.CylinderGeometry(0.085, 0.09, 0.035, 32).translate(0, 0.02, 0.02)],
+    ['brass', xf(new THREE.TorusGeometry(0.082, 0.008, 8, 32), [0, 0.04, 0.02], [Math.PI / 2, 0, 0])],
+    ['dial', new THREE.CylinderGeometry(0.074, 0.074, 0.006, 32).translate(0, 0.039, 0.02)],
+    ['needleRed', xf(new THREE.ConeGeometry(0.012, 0.06, 4), [0, 0.045, -0.01], [-Math.PI / 2, 0, 0])],
+    ['darkMetal', xf(new THREE.ConeGeometry(0.012, 0.06, 4), [0, 0.045, 0.05], [Math.PI / 2, 0, 0])],
+    ['darkMetal', new THREE.CylinderGeometry(0.008, 0.008, 0.01, 10).translate(0, 0.048, 0.02)],
   ],
   pack_mk1: () => packParts(1),
   pack_mk2: () => packParts(2),

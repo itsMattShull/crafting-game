@@ -4,7 +4,7 @@
  * Gear of one group does the same job at different tiers (Breather, Breather Mk2). Only one of a group is worn at
  * a time, like Planet Crafter's backpack and oxygen tank: equipping a better tier swaps the old one into the pack.
  */
-export type GearGroup = 'breather' | 'filter' | 'canteen' | 'pack';
+export type GearGroup = 'breather' | 'filter' | 'canteen' | 'pack' | 'compass';
 
 export interface GearDef {
   id: string;
@@ -58,6 +58,15 @@ export const GEAR: Record<string, GearDef> = {
     tier: 1,
     waterMult: 0.65,
     color: '#6fb8d6',
+  },
+  // crafted gear, not on from the start (Matt, 2026-12-24): worn, it shows the heading strip at the top of the view
+  compass: {
+    id: 'compass',
+    label: 'Compass',
+    desc: 'A wrist compass wired to your visor. Shows a heading strip at the top of your view with your home, the places you have visited, your beacons and any bag you dropped.',
+    group: 'compass',
+    tier: 1,
+    color: '#c9a45a',
   },
   pack_mk1: {
     id: 'pack_mk1',

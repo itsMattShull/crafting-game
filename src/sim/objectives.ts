@@ -8,6 +8,7 @@ import type { Bag, WorldState } from './world';
 import { COBALT_COST, SEA_GLASS_COST } from './recipes';
 import { ARK_VI_GATE, LOG_COUNT } from './lore';
 import { formatVi } from './vitality';
+import { REACHABLE_LANDMARKS } from './beacons';
 import { craftUnlock } from './items';
 import { arkState, canBuildArk, worldVi } from './world';
 
@@ -142,11 +143,11 @@ export const openObjectives = (w: WorldState): Objective[] =>
 
 /** Landmarks the player is close enough to count as reached and has not been credited with yet. */
 export function reachedLandmarks(w: WorldState, x: number, z: number): LandmarkId[] {
+  // every landmark counts, not only the to-do goals: the Compass marks the places the player has been
   const out: LandmarkId[] = [];
-  for (const o of OBJECTIVES) {
-    if (!o.goal || o.goal.landmark === 'vault') continue;
-    if ((w.visited ?? []).includes(o.goal.landmark) || out.includes(o.goal.landmark)) continue;
-    if (Math.hypot(x - o.goal.x, z - o.goal.z) < VISIT_RADIUS) out.push(o.goal.landmark);
+  for (const l of REACHABLE_LANDMARKS) {
+    if ((w.visited ?? []).includes(l.id)) continue;
+    if (Math.hypot(x - l.x, z - l.z) < VISIT_RADIUS) out.push(l.id);
   }
   return out;
 }

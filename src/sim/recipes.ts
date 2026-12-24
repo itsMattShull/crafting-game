@@ -146,6 +146,11 @@ const FAMILIES: Record<string, FamilyInfo> = {
     unlock: LATER_ZONE,
     text: 'A dense battery that holds far more charge.',
   },
+  beacon: {
+    cost: { scrap: 7, alloy: 3 },
+    unlock: 0,
+    text: 'A light post you can name and colour (E). Worn, the Compass shows it on its strip. Needs no power.',
+  },
   pylon: {
     cost: { scrap: 3, alloy: 1 },
     unlock: LATER_ZONE,

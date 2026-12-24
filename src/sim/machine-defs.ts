@@ -11,7 +11,7 @@ export interface MachineDef extends MachineData {
   /** uniform scale applied to the model (and already folded into w/d/h/cx/cz) */
   scale?: number;
   /** built in code instead of loaded from a GLB */
-  procedural?: 'vi_screen' | 'energy_screen';
+  procedural?: 'vi_screen' | 'energy_screen' | 'beacon';
 }
 
 function scaled(base: MachineData, level: number, s: number): MachineDef {
@@ -57,6 +57,23 @@ for (const [id, d] of Object.entries(GEN)) {
 }
 out.vi_screen = screen('vi_screen', 'Vitality Screen');
 out.energy_screen = screen('energy_screen', 'Energy Screen');
+// a slim post with a coloured lamp, built in code (render/beacons.ts); outdoor only, needs no power
+out.beacon = {
+  glb: 'proc_beacon',
+  family: 'beacon',
+  level: 0,
+  label: 'Beacon',
+  category: 'logistics',
+  w: 0.56,
+  d: 0.56,
+  h: 2.3,
+  cx: 0,
+  cz: 0,
+  tris: 900,
+  clips: [],
+  emitters: [],
+  procedural: 'beacon',
+};
 
 export const MACHINE_DATA: Record<string, MachineDef> = out;
 export type { MachineData };

@@ -53,6 +53,7 @@ import {
   stepProduction,
 } from './production';
 import { hash2 } from './rng';
+import { BEACON_COLORS, BEACON_TYPE, cleanBeaconName, isBeacon, nextBeaconColor } from './beacons';
 import { nearbyStorage, usesNearby } from './nearby';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 
@@ -201,6 +202,8 @@ export type Command =
   | { type: 'destroyItems'; id: number }
   /** Turn a Destroyer's "Destroy when full" on or off. */
   | { type: 'setAutoDestroy'; id: number; on: boolean }
+  /** Name and colour a beacon (an empty name goes back to "Beacon N"). */
+  | { type: 'setBeacon'; id: number; label?: string; color?: number }
   /** Unseal the Vault Annex blast door (needs the Warden Key). */
   | { type: 'openAnnex' }
   /** Hand over every Seed Ark material in the pack that the Ark still needs (needs the Ark unlocked). */
@@ -823,7 +826,22 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         z: p.z,
         rot: p.rot,
         working: true,
+        ...(p.type === BEACON_TYPE ? { color: nextBeaconColor(state.machines) } : {}),
       });
+      return true;
+    }
+    case 'setBeacon': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !isBeacon(m)) return false;
+      if (cmd.label !== undefined) {
+        const name = cleanBeaconName(String(cmd.label));
+        if (name) m.label = name;
+        else delete m.label;
+      }
+      if (cmd.color !== undefined) {
+        if (!Number.isInteger(cmd.color) || cmd.color < 0 || cmd.color >= BEACON_COLORS.length) return false;
+        m.color = cmd.color;
+      }
       return true;
     }
     case 'removeMachine': {
