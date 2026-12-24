@@ -733,6 +733,41 @@ function cacheOpen(): Buf {
  * (a gentle 0.5 Hz beat), rolled off above ~1.4 kHz so it never fizzes, with a slow swell and a faint airy hiss.
  * Every rate is a whole number of cycles in the 2 s loop, so it loops without a seam.
  */
+/**
+ * A few bees around a Hive: each a buzzy wing tone near 220-260 Hz that drifts in pitch and swells as it passes,
+ * band-limited so it stays soft. Every LFO runs a whole number of cycles per loop, so the loop has no seam.
+ */
+function beeBuzz(): Buf {
+  const len = 8;
+  const span = len * 2;
+  const out = D.buf(span);
+  const bees = [
+    { f: 232, a: 0.9, p: 0.0, swell: 1 / len, drift: 2 / len },
+    { f: 247, a: 0.7, p: 1.7, swell: 2 / len, drift: 3 / len },
+    { f: 219, a: 0.6, p: 3.1, swell: 3 / len, drift: 1 / len },
+    { f: 262, a: 0.45, p: 4.4, swell: 1 / len, drift: 4 / len },
+    { f: 241, a: 0.5, p: 5.3, swell: 4 / len, drift: 2 / len },
+  ];
+  for (const b of bees) {
+    let ph = b.p;
+    const v = D.gen(span, (t) => {
+      // pitch wanders and rises a touch while the bee is near (louder), like a fly-by
+      const near = 0.5 + 0.5 * Math.sin(TAU * b.swell * t + b.p);
+      const f = b.f * (1 + 0.025 * Math.sin(TAU * b.drift * t + b.p * 2) + 0.02 * (near - 0.5));
+      ph += (TAU * f) / D.SR;
+      let s = 0;
+      for (let h = 1; h <= 10; h++) s += Math.sin(ph * h) / (h * 0.9);
+      // wing-beat flutter
+      const flutter = 0.8 + 0.2 * Math.sin(((TAU * (len * 3.5)) / len) * t + b.p);
+      return s * flutter * (0.15 + 0.85 * near * near) * b.a;
+    });
+    D.mixInto(out, v, 0, 1);
+  }
+  const tone = D.hp(D.lp(D.lp(out, 1900, 0.6), 2600, 0.6), 160);
+  const n = Math.round(len * D.SR);
+  return D.dcBlock(tone).slice(n, 2 * n);
+}
+
 function reclaimBuzz(): Buf {
   const len = 2;
   // everything is rendered over two loop lengths and the second one is kept, so the filters are settled at both ends
@@ -944,6 +979,14 @@ const interaction: SoundDef[] = [
     title: 'Destroyer shreds its load',
     desc: 'About two seconds: the motor winds up, the toothed rollers bite and grind through the load with crunches and snaps, a heavy rumble runs under it, and the motor winds down. Plays when the Destroyer button is pressed or it empties itself when full.',
     make: () => finishShot(D.mono(D.reverb(destroyerShred(), 0.08, 0.65, 0.5, 0.3)), 0.75, 0.15),
+  },
+  {
+    id: 'bee-buzz',
+    category: 'Regrowth moments',
+    title: 'Pollinator Hive bees (loop)',
+    desc: 'A handful of bees working the flowers near a Hive: soft, buzzy wing tones around 220-260 Hz that drift in pitch and swell as one passes close, nothing harsh above about 2 kHz. Loops without a seam; fades in within about 11 m of a Hive with bees out.',
+    loop: true,
+    make: () => D.normalize([beeBuzz()], 0.45),
   },
   {
     id: 'reclaim-beam',

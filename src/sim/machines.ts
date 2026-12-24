@@ -44,6 +44,8 @@ export interface Machine {
   grass?: number;
   /** Sapling Nursery: seconds towards its next seed pod (sim/grove.ts); `progress` times the next sapling. */
   pod?: number;
+  /** Pollinator Hive: seconds its bees have spread wildflowers (up to MEADOW_SECONDS, sim/production.ts). */
+  meadow?: number;
   /** Sapling Nursery: its last try found no open, flat ground above the lake line to plant on. */
   stuck?: boolean;
   /** Destroyer: "Destroy when full" is on, so it empties itself whenever its slots fill up. */
