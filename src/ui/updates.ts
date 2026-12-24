@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'New Take all button on caches, lockers and machines moves everything into your backpack. Items now close up with no empty gaps between them, and the game no longer goes full screen when you start (turn it back on in Settings).',
   'The to-do list now walks you through building: press Q for the build menu to place a Workbench, then a Solar Panel for power and your first Extractor.',
   'Build a Pollinator Hive within 20 m of a Flower Bloomer and its bees spread wildflowers across the ground around it. The Hive fills with Seeds you can take out, and crops and Nursery trees near it grow a quarter faster.',
   "Three machines now do their job. The Terra Scanner finds buried caches (they stay hidden until it does), the Assembler keeps making the part you pick from the storage next to it, and the Mender's Bench upgrades your Pack, Breather, Reclaimer and Shovel.",

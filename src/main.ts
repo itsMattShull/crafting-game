@@ -773,6 +773,14 @@ const containerUI = createContainerUI(document.body, {
     if (ok) audio.play('place-item', { volume: 0.45, jitter: 0.06 });
     return ok;
   },
+  takeAll: (k) => {
+    const before = slotsUsed(world.containers[k] ?? {});
+    if (!applyCommand(world, { type: 'takeAll', container: k })) return 0;
+    audio.play('pickup-heavy', { volume: 0.6 });
+    const moved = before - slotsUsed(world.containers[k] ?? {});
+    bagEmptied(k);
+    return moved;
+  },
   refusePut: (k, id) => {
     if (containerAccepts(world, k, id)) return null;
     if (k.startsWith('bag:')) return 'Nothing goes back in: take your things out of the bag';
@@ -793,7 +801,6 @@ const containerUI = createContainerUI(document.body, {
           room > 0
             ? `What you were carrying when you blacked out · ${n} item${n === 1 ? '' : 's'} left`
             : `Your backpack is full · ${n} item${n === 1 ? '' : 's'} still in the bag`,
-        actions: [{ id: 'take_all', label: 'Take all', disabled: room <= 0 }],
       };
     }
     const m = machineOfKey(k);
@@ -871,12 +878,6 @@ const containerUI = createContainerUI(document.body, {
     else if (m) applyCommand(world, { type: 'setExtractorChoice', id: m.id, item: id });
   },
   act: (k, id) => {
-    if (k.startsWith('bag:') && id === 'take_all') {
-      if (applyCommand(world, { type: 'takeBag', id: Number(k.slice(4)) }))
-        audio.play('pickup-heavy', { volume: 0.6 });
-      bagEmptied(k);
-      return;
-    }
     const m = machineOfKey(k);
     if (m && id === 'destroy') applyCommand(world, { type: 'destroyItems', id: m.id });
   },

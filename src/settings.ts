@@ -11,17 +11,22 @@ export interface Settings {
   /**
    * Play in full screen with the keyboard locked. Browsers always take the mouse back on Esc in a window; in
    * full screen with the keyboard lock, Esc reaches the game, so closing a menu keeps the mouse captured.
+   * Off by default (Matt, 2026-12-24: starting to play must not go full screen); an opt-in in Settings.
    */
   fullscreen: boolean;
 }
 
-const KEY = 'regrowth.settings.v1';
-const DEFAULTS: Settings = { master: 0.8, music: 0.7, sfx: 0.9, fullscreen: true };
+const KEY = 'regrowth.settings.v2';
+/** v1 stored full screen on for everyone (the old default); v2 keeps its volumes but starts full screen off. */
+const OLD_KEY = 'regrowth.settings.v1';
+const DEFAULTS: Settings = { master: 0.8, music: 0.7, sfx: 0.9, fullscreen: false };
 const listeners = new Set<(s: Settings) => void>();
 
 function load(): Settings {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
+    const saved = localStorage.getItem(KEY);
+    const raw = JSON.parse(saved ?? localStorage.getItem(OLD_KEY) ?? '{}') as Partial<Settings>;
+    if (saved === null) delete raw.fullscreen;
     const num = (v: unknown, d: number) => (typeof v === 'number' && v >= 0 && v <= 1 ? v : d);
     return {
       master: num(raw.master, DEFAULTS.master),
