@@ -1790,6 +1790,7 @@ const benchEl = document.getElementById('bench')!;
 const profiler = new Profiler(renderer, stats, document.getElementById('fps')!);
 profiler.instrument(post.composer);
 if (params.get('perf') === '2') profiler.mode = 2;
+document.body.classList.toggle('perf-detail', profiler.mode === 2);
 const bench = new Benchmark(
   profiler,
   applyQuality,
@@ -1812,6 +1813,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'F3') {
     e.preventDefault();
     profiler.mode = profiler.mode === 1 ? 2 : 1;
+    document.body.classList.toggle('perf-detail', profiler.mode === 2);
   }
   if (e.code === 'F4') {
     e.preventDefault();
@@ -2114,7 +2116,7 @@ function frame(now: number) {
     profiler.render(
       `${QUALITY[quality].label} quality · ${terrain.loadedChunks} chunks · ${world.structures.length} pieces` +
         (benchStatus ? `\n${benchStatus}` : '') +
-        (profiler.mode === 1 ? '\nF3 details · F4 benchmark · Q build' : ''),
+        '\nF3 hide details · F4 benchmark',
     );
   }
 }

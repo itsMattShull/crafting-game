@@ -1,12 +1,14 @@
 /**
- * Top-left HUD: the Vitality Index (total and rate) and, under it, the opening to-do list. Finished steps tick,
- * fade and drop off; when the list is empty it goes away.
+ * Top-left HUD: the Vitality Index (total and rate) and, under it, the opening to-do list (the next three
+ * steps). Finished steps tick, fade and drop off, and the next one moves up; when the list is empty it goes away.
  */
 import { formatVi } from '../sim/vitality';
 import { formatKw, powerState } from '../sim/energy';
 import { OBJECTIVES, openObjectives, type Objective } from '../sim/objectives';
 import { worldVi, type WorldState } from '../sim/world';
 
+/** How many to-do steps are listed at once. */
+export const MAX_TODO = 3;
 const OBJ_BY_ID = new Map(OBJECTIVES.map((o) => [o.id, o]));
 const LEAF =
   '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M5 19 13 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
@@ -66,17 +68,25 @@ export function createGuide(parent: HTMLElement): GuideView {
         energyEl.classList.toggle('over', !p.ok);
       }
 
-      const open = openObjectives(w);
+      // only the first few open steps are listed; the rest move up as these are done
+      const all = openObjectives(w);
+      const allIds = all.map((o) => o.id);
+      const open = all.slice(0, MAX_TODO);
       const ids = open.map((o) => o.id);
       if (shown === null) {
         // first frame (or a loaded save): build the rows without celebrating anything
         shown = ids;
         for (const o of open) addRow(o);
-      } else {
+      } else if (ids.join() !== shown.join()) {
         for (const id of shown)
           if (!ids.includes(id)) {
             const row = rows.get(id);
             rows.delete(id);
+            if (allIds.includes(id)) {
+              // still to do, just pushed down the list by an earlier step that opened up
+              row?.li.remove();
+              continue;
+            }
             if (row) {
               row.li.classList.add('done');
               setTimeout(() => row.li.classList.add('gone'), 900);
@@ -86,6 +96,8 @@ export function createGuide(parent: HTMLElement): GuideView {
             if (o) view.onDone(o);
           }
         for (const o of open) if (!rows.has(o.id)) addRow(o);
+        // keep the rows in to-do order (a step that opens later can belong above the others)
+        for (const o of open) list.appendChild(rows.get(o.id)!.li);
         shown = ids;
       }
       todo.classList.toggle('empty', open.length === 0);

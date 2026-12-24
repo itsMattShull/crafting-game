@@ -778,17 +778,24 @@ body.ui-modal #guide {
   padding: 0;
 }
 
-/* the frame-rate badge and stats moved to the top right, under the food line, to make room for the Vi */
+/* top right: the frame-rate badge first, the food line under it. The frame stats only show with F3 (details). */
 #fps {
   left: auto;
   right: 16px;
+  top: 14px;
+}
+#machine-hud {
   top: 46px;
 }
 #hud #stats {
+  display: none;
   left: auto;
   right: 18px;
-  top: 74px;
+  top: 78px;
   text-align: right;
+}
+body.perf-detail #hud #stats {
+  display: block;
 }
 
 /* ---- low-vitals warning: centre of the screen, fades in and out ------------------------------------ */
