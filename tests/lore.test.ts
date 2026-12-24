@@ -30,7 +30,8 @@ describe('Warden logs', () => {
     expect(logs).toHaveLength(3);
     expect(logs.every((c) => c.kind === 'warden_cache')).toBe(true);
     // ids stay stable for older saves: the log caches are the last three
-    expect(logs.map((c) => c.id)).toEqual([sites.length - 2, sites.length - 1, sites.length]);
+    expect(logs.map((c) => c.id)).toEqual([50, 51, 52]);
+    expect(sites.slice(52).every((c) => c.kind === 'dust_mound')).toBe(true);
   });
 
   it('places each log cache at its landmark', () => {

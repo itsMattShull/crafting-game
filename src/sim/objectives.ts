@@ -7,6 +7,7 @@ import { STARTER_CACHE } from './caches';
 import type { Bag, WorldState } from './world';
 import { COBALT_COST, SEA_GLASS_COST } from './recipes';
 import { ARK_VI_GATE, LOG_COUNT } from './lore';
+import { GEAR } from '../data/gear';
 import { formatVi } from './vitality';
 import { REACHABLE_LANDMARKS } from './beacons';
 import { craftUnlock } from './items';
@@ -35,7 +36,11 @@ export const COLLECT_GOAL = 8;
 export const VISIT_RADIUS = 40;
 
 const lm = (id: LandmarkId) => ({ x: LANDMARK_BY_ID[id].x, z: LANDMARK_BY_ID[id].z, landmark: id });
-const hasGear = (w: WorldState, id: string) => w.player.gear.includes(id) || (w.items[id] ?? 0) > 0;
+/** Worn or carried, this piece or a better tier of it. */
+const hasGear = (w: WorldState, id: string) =>
+  [...w.player.gear, ...Object.keys(w.items).filter((k) => w.items[k] > 0)].some(
+    (g) => !!g && GEAR[g]?.group === GEAR[id].group && GEAR[g].tier >= GEAR[id].tier,
+  );
 
 /** The newest dropped bag, if any. */
 const newestBag = (w: WorldState) =>
@@ -77,7 +82,7 @@ export const OBJECTIVES: Objective[] = [
     id: 'pack',
     text: 'Make a Pack Mk1 at a Workbench for 4 more slots',
     when: (w) => worldVi(w) >= craftUnlock('pack_mk1'),
-    done: (w) => ['pack_mk1', 'pack_mk2', 'pack_mk3'].some((id) => hasGear(w, id)),
+    done: (w) => hasGear(w, 'pack_mk1'),
   },
   {
     id: 'lantern',

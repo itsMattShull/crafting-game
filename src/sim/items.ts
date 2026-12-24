@@ -62,7 +62,7 @@ export const TOOLS: Record<ToolId, { label: string; desc: string }> = {
   },
   shovel: {
     label: 'Shovel',
-    desc: 'Digs up buried mounds, and cuts plant fiber from the grass around a Grass Spreader.',
+    desc: 'Digs up the buried caches a Terra Scanner finds, and cuts plant fiber from the grass around a Grass Spreader.',
   },
 };
 /** What crafting a hand tool costs (from the backpack). */
@@ -75,8 +75,52 @@ export const GEAR_RECIPES: Record<string, Items> = {
   breather: { scrap: 2, silica: 2, alloy: 1 },
 };
 
-/** Where a recipe is made. Only the Workbench for now; later gear tiers may move to another station. */
-export type CraftStation = 'workbench';
+/** Where a recipe is made: parts and early gear at the Workbench, later tiers and tool upgrades at the Mender's Bench. */
+export type CraftStation = 'workbench' | 'menders_bench';
+
+/** Permanent improvements to a hand tool, fitted at the Mender's Bench (Matt, 2026-12-24). */
+export interface ToolUpgradeDef {
+  label: string;
+  desc: string;
+  tool: ToolId;
+  color: string;
+}
+export const TOOL_UPGRADES: Record<string, ToolUpgradeDef> = {
+  fast_coil: {
+    label: 'Reclaimer: Fast Coil',
+    desc: 'A cobalt-wound coil. The Reclaimer pulls resources in nearly twice as fast.',
+    tool: 'reclaimer',
+    color: '#4f74d9',
+  },
+  cobalt_blade: {
+    label: 'Shovel: Cobalt Blade',
+    desc: 'A hard, sharp edge. Digging up buried caches and cutting grass takes half the time.',
+    tool: 'shovel',
+    color: '#7f95c9',
+  },
+  long_lens: {
+    label: 'Reclaimer: Long Lens',
+    desc: 'A sea glass lens that keeps the beam tight. The Reclaimer reaches 11 m instead of 7 m.',
+    tool: 'reclaimer',
+    color: '#86d8c4',
+  },
+};
+/** What the hand tools can do with the upgrades the player has fitted. */
+export interface ToolStats {
+  /** seconds the Reclaimer takes to pull one resource in */
+  pullSeconds: number;
+  /** metres the Reclaimer reaches */
+  reach: number;
+  /** how long digging and grass cutting take, against the plain Shovel */
+  digScale: number;
+}
+export function toolStats(upgrades: readonly string[] = []): ToolStats {
+  return {
+    pullSeconds: upgrades.includes('fast_coil') ? 0.42 : 0.75,
+    reach: upgrades.includes('long_lens') ? 11 : 7,
+    digScale: upgrades.includes('cobalt_blade') ? 0.5 : 1,
+  };
+}
 
 export interface CraftRecipe {
   id: string;
@@ -84,13 +128,21 @@ export interface CraftRecipe {
   station: CraftStation;
   /** Vi the basin needs before it can be made (0 or missing: from the start). Same scale as the build menu. */
   unlock?: number;
+  /**
+   * The piece of gear this one is built out of: it is used up and the new tier takes its place, on the player if it
+   * was worn (Matt, 2026-12-24: a Pack Mk1 becomes a Mk2 and keeps what is in it).
+   */
+  from?: string;
+  /** Fits an upgrade to a hand tool (TOOL_UPGRADES) instead of making an item. Once per upgrade. */
+  upgrade?: true;
 }
 
 /**
  * Everything made at a crafting station, one of the output per craft, from what the Reclaimer gathers. Costs are
  * already sized for 1 item per slot. Gear upgrades unlock with Vi, like Planet Crafter's backpacks and oxygen tanks,
  * and the later tiers need the zone's rare finds (Sea Glass round the Lantern, Cobalt Ore round the Pumphouse), so
- * each upgrade is also a reason to go out exploring. To move a tier to another station, change its `station`.
+ * each upgrade is also a reason to go out exploring. The tiers from 50 kVi on are upgrades made at the Mender's Bench,
+ * which unlocks at the same point.
  */
 export const CRAFT_RECIPES: CraftRecipe[] = [
   // alloy is rare on the ground, so the bench smelts it from dust silica and scrap metal (Matt, 2026-12-22)
@@ -110,25 +162,51 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   {
     id: 'pack_mk2',
     cost: { cobalt: 2, alloy: 2, polymer: 2, fiber: 2 },
-    station: 'workbench',
+    station: 'menders_bench',
     unlock: 50_000,
+    from: 'pack_mk1',
+  },
+  {
+    id: 'fast_coil',
+    cost: { cobalt: 1, alloy: 1, circuit: 1 },
+    station: 'menders_bench',
+    unlock: 50_000,
+    upgrade: true,
+  },
+  {
+    id: 'cobalt_blade',
+    cost: { cobalt: 2, alloy: 1 },
+    station: 'menders_bench',
+    unlock: 50_000,
+    upgrade: true,
+  },
+  {
+    id: 'long_lens',
+    cost: { sea_glass: 2, polymer: 1, circuit: 1 },
+    station: 'menders_bench',
+    unlock: 250_000,
+    upgrade: true,
   },
   {
     id: 'breather_mk2',
     cost: { cobalt: 2, sea_glass: 1, alloy: 1, circuit: 1 },
-    station: 'workbench',
+    station: 'menders_bench',
     unlock: 250_000,
+    from: 'breather',
   },
   {
     id: 'pack_mk3',
     cost: { cobalt: 3, sea_glass: 2, polymer: 2, circuit: 1, cell: 1 },
-    station: 'workbench',
+    station: 'menders_bench',
     unlock: 1_200_000,
+    from: 'pack_mk2',
   },
 ];
 
 /** What the Workbench makes (left click it). */
 export const WORKBENCH_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'workbench');
+/** What the Mender's Bench upgrades. */
+export const MENDER_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'menders_bench');
 
 /** Station recipes whose Vi unlock lies in (from, to], in unlock order (for the "new blueprint" card). */
 export function craftsUnlockedBetween(from: number, to: number): CraftRecipe[] {

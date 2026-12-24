@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  "Three machines now do their job. The Terra Scanner finds buried caches (they stay hidden until it does), the Assembler keeps making the part you pick from the storage next to it, and the Mender's Bench upgrades your Pack, Breather, Reclaimer and Shovel.",
   'Furnish your base (Q, Furnishing) with a Bed you wake up at after blacking out, lamps and light posts (E switches them), a table, chair, shelf, rug, plant pot, banner and log frame, and add Windows to outside walls. Nights are shorter too, about 5 minutes.',
   'The Sapling Nursery now plants a grove of up to 12 trees that grow from saplings, and grown trees drop seed pods. Living trees only come from Nurseries, while the old dead trees, shrubs and logs slowly green over as the basin heals.',
   'Craft a Compass at the Workbench to get a heading strip showing home, places you have been and your beacons. Build Beacons (Q, Logistics) and press E on one to name it and pick its colour.',

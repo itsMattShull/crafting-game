@@ -8,8 +8,8 @@ import { LANDMARK_BY_ID } from '../src/sim/landmark-data';
 import { openObjectives } from '../src/sim/objectives';
 import type { Machine } from '../src/sim/machines';
 
-function bench(w: WorldState): Machine {
-  const m: Machine = { id: w.nextId++, type: 'workbench', x: 0, y: 0, z: 0, rot: 0, working: true };
+function bench(w: WorldState, type = 'workbench'): Machine {
+  const m: Machine = { id: w.nextId++, type, x: 0, y: 0, z: 0, rot: 0, working: true };
   w.machines.push(m);
   return m;
 }
@@ -40,18 +40,24 @@ describe('gear upgrades', () => {
     expect(inventorySlots(w.player)).toBe(BASE_INVENTORY_SLOTS + 4);
   });
 
-  it('a better tier swaps in and the old one goes in the pack; packs never stack', () => {
+  it("the Mender's Bench turns a worn Pack Mk1 into a Mk2; packs never stack", () => {
     const w = createWorld(3);
     const b = bench(w);
+    const mender = bench(w, 'menders_bench');
     setVi(w, 60_000);
     w.items = { ...costOf('pack_mk1') };
     make(w, b, 'pack_mk1');
-    w.items = { ...costOf('pack_mk2') };
-    expect(make(w, b, 'pack_mk2')).toBe(true);
+    w.items = { ...costOf('pack_mk2'), clay: 3 };
+    // not a Workbench job any more
+    expect(make(w, b, 'pack_mk2')).toBe(false);
+    expect(make(w, mender, 'pack_mk2')).toBe(true);
     expect(w.player.gear.filter((g) => g?.startsWith('pack_'))).toEqual(['pack_mk2']);
-    expect(w.items.pack_mk1).toBe(1);
+    // the Mk1 is used up, everything carried stays
+    expect(w.items.pack_mk1 ?? 0).toBe(0);
+    expect(w.items.clay).toBe(3);
     expect(inventorySlots(w.player)).toBe(BASE_INVENTORY_SLOTS + 8);
-    // wearing the Mk1 again swaps the Mk2 back out
+    // wearing a spare Mk1 swaps the Mk2 back out
+    w.items.pack_mk1 = 1;
     expect(applyCommand(w, { type: 'equipGear', id: 'pack_mk1' })).toBe(true);
     expect(w.items.pack_mk2).toBe(1);
     expect(w.player.gear.filter((g) => g?.startsWith('pack_'))).toEqual(['pack_mk1']);
@@ -141,7 +147,12 @@ describe('gear unlock announcements', () => {
   it('names the gear recipes whose Vi was just passed, never the starting ones', async () => {
     const { craftsUnlockedBetween } = await import('../src/sim/items');
     expect(craftsUnlockedBetween(1_000, 2_500).map((r) => r.id)).toEqual(['pack_mk1']);
-    expect(craftsUnlockedBetween(5_000, 60_000).map((r) => r.id)).toEqual(['canteen', 'pack_mk2']);
+    expect(craftsUnlockedBetween(5_000, 60_000).map((r) => r.id)).toEqual([
+      'canteen',
+      'pack_mk2',
+      'fast_coil',
+      'cobalt_blade',
+    ]);
     expect(craftsUnlockedBetween(0, 1_000)).toEqual([]);
     expect(craftsUnlockedBetween(2_000, 2_000)).toEqual([]);
   });

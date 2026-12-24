@@ -6,6 +6,7 @@
 import { hash2 } from './rng';
 import { LANDMARKS, LANDMARK_BY_ID } from './landmark-data';
 import { heightAt, landmarkFloor, localToWorld, normalAt } from './terrain';
+import { LAKE_TOP } from './grove';
 import { LOG_SITES, type LogId } from './lore';
 import type { Items } from './items';
 
@@ -65,9 +66,12 @@ const LOOT: Record<CacheKind, [string, number, number][]> = {
     ['compost', 0, 2],
   ],
   dust_mound: [
-    ['silica', 2, 4],
-    ['clay', 2, 3],
-    ['scrap', 0, 1],
+    // found only with a Terra Scanner, so they pay better than the crates lying in plain sight (Matt, 2026-12-24)
+    ['alloy', 1, 2],
+    ['polymer', 1, 2],
+    ['circuit', 1, 1],
+    ['cell', 0, 1],
+    ['seed', 0, 2],
   ],
   warden_cache: [
     ['alloy', 2, 3],
@@ -127,6 +131,14 @@ export const STARTER_CACHE = {
     berry: 2,
   } as Items,
 };
+
+/** The supply locker's cache id. */
+export const STARTER_ID = 1;
+/** Extra buried caches for the Terra Scanner to find: a few in reach of one by the Vault, some
+ * further out, and some round each other landmark. */
+const HOME_MOUNDS = 5;
+const OUTER_MOUNDS = 4;
+const LANDMARK_MOUNDS = 2;
 
 const cache = new Map<number, CacheSite[]>();
 
@@ -228,6 +240,25 @@ export function cacheSites(seed: number): CacheSite[] {
       log: s.log,
     });
   }
+  // 7. more buried caches, so a Terra Scanner has something to find near home and at every landmark (Matt,
+  //    2026-12-24). Kept above the lake line, and appended last again.
+  const mounds = (cx: number, cz: number, r0: number, r1: number, count: number, salt: number) => {
+    for (let i = 0, n = 0; i < 400 && n < count; i++) {
+      const a = hash2(i, salt, seed + 501) * Math.PI * 2;
+      const r = r0 + hash2(i, salt, seed + 502) * (r1 - r0);
+      const x = cx + Math.sin(a) * r;
+      const z = cz + Math.cos(a) * r;
+      if (heightAt(x, z, seed) < LAKE_TOP + 0.3) continue;
+      const before = out.length;
+      tryPlace('dust_mound', x, z, 22);
+      if (out.length > before) n++;
+    }
+  };
+  mounds(0, 0, 45, 145, HOME_MOUNDS, 1);
+  mounds(0, 0, 150, 280, OUTER_MOUNDS, 2);
+  LANDMARKS.forEach((l, i) => {
+    if (l.id !== 'vault' && !l.sameAs) mounds(l.x, l.z, 45, 130, LANDMARK_MOUNDS, 10 + i);
+  });
   cache.set(seed, out);
   return out;
 }

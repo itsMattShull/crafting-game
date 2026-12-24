@@ -4,6 +4,9 @@ import { itemMeta, type ItemMeta } from './itemmeta';
 
 function svgIcon(m: ItemMeta): string {
   const c = m.color;
+  if (m.kind === 'upgrade')
+    // a tool head with an arrow up: fitted to the tool, not carried
+    return `<svg viewBox="0 0 32 32"><path d="M4 28 15 17" stroke="#a8875a" stroke-width="3.4" stroke-linecap="round"/><path d="M14 9l9 9-4.6 4.6-9-9z" fill="${c}" stroke="#10181c" stroke-width="1"/><path d="M25 14V5M21 8.6 25 4.4l4 4.2" fill="none" stroke="#9fe0b0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   if (m.kind === 'gear')
     return `<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="9" fill="none" stroke="${c}" stroke-width="5" stroke-dasharray="5 3.2"/><circle cx="16" cy="16" r="5.2" fill="${c}"/><circle cx="16" cy="16" r="2" fill="#10181c"/></svg>`;
   if (m.kind === 'consumable')

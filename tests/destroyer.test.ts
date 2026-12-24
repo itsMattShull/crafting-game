@@ -80,7 +80,7 @@ describe('Cobalt Ore', () => {
   });
   it('the Destroyer and later-tier machines need it, early machines do not', () => {
     expect(machineCost('destroyer').cobalt).toBe(3);
-    for (const t of ['extractor_3', 'grass_3', 'terra_scanner', 'weather_engine', 'storage_3'])
+    for (const t of ['extractor_3', 'grass_3', 'assembler', 'weather_engine', 'storage_3'])
       expect(machineCost(t).cobalt ?? 0).toBeGreaterThan(0);
     for (const t of ['solar_panel', 'extractor', 'extractor_2', 'workbench', 'water_condenser', 'grass_1'])
       expect(machineCost(t).cobalt).toBeUndefined();

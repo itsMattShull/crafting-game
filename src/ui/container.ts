@@ -7,7 +7,8 @@ import { slotsUsed } from '../sim/inventory';
 import type { Slot } from '../sim/layout';
 import { slotDrag, tagSlot, type DragRef } from './drag';
 import { NEAR_SECTION, nearPanel, type NearInfo } from './nearpanel';
-import { makeTip, slotEl } from './slots';
+import { itemMeta } from './itemmeta';
+import { iconHtml, makeTip, slotEl } from './slots';
 import { closeMenu, openMenu } from './uistate';
 
 /** The layout key of the backpack grid (sim/world.ts PACK). */
@@ -48,7 +49,7 @@ export interface ContainerHooks {
 
 export interface MachineInfo {
   status: string;
-  choices?: { id: string; label: string; on: boolean }[];
+  choices?: { id: string; label: string; on: boolean; cost?: Record<string, number> }[];
   actions?: { id: string; label: string; disabled?: boolean; danger?: boolean }[];
   toggles?: { id: string; label: string; on: boolean }[];
 }
@@ -219,6 +220,14 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
           const b = document.createElement('button');
           b.textContent = c.label;
           b.className = c.on ? 'on' : '';
+          b.dataset.id = c.id;
+          if (c.cost) {
+            // a recipe (the Assembler): its picture, name and what one takes
+            b.classList.add('recipe');
+            const needs = Object.entries(c.cost);
+            b.title = `${c.label}: ${needs.map(([k, n]) => `${n} ${itemMeta(k).label}`).join(', ')}`;
+            b.innerHTML = `<span class="pic">${iconHtml(c.id)}</span><span class="nm">${c.label}</span><span class="cost">${needs.map(([k, n]) => `<span>${iconHtml(k)}<i>${n}</i></span>`).join('')}</span>`;
+          }
           b.addEventListener('click', () => {
             hooks.choose?.(k, c.id);
             render();
