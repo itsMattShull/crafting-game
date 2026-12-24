@@ -100,3 +100,25 @@ describe('bag to-do step', () => {
     expect(openObjectives(w).some((o) => o.id === 'bag')).toBe(false);
   });
 });
+
+describe('bag and drag and drop', () => {
+  it('dragging the last item out empties and removes the bag; dragging in is refused', () => {
+    const w = createWorld(7);
+    w.items = { scrap: 2 };
+    applyCommand(w, { type: 'die', x: 0, y: 0, z: 0 });
+    const key = `bag:${w.bags![0].id}`;
+    w.items = { clay: 1 };
+    expect(
+      applyCommand(w, { type: 'moveItem', from: { inv: 'pack', slot: 0 }, to: { inv: key, slot: 0 } }),
+    ).toBe(false);
+    expect(
+      applyCommand(w, { type: 'moveItem', from: { inv: key, slot: 0 }, to: { inv: 'pack', slot: 5 } }),
+    ).toBe(true);
+    expect(w.bags).toHaveLength(1);
+    expect(
+      applyCommand(w, { type: 'moveItem', from: { inv: key, slot: 0 }, to: { inv: 'pack', slot: 6 } }),
+    ).toBe(true);
+    expect(w.bags).toHaveLength(0);
+    expect(w.items).toEqual({ clay: 1, scrap: 2 });
+  });
+});

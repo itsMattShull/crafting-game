@@ -5,6 +5,8 @@
  */
 export const UPDATES: string[] = [
   'If you black out, your pack drops as a bag where you fell and you wake in the Vault. Follow the amber light to get your things back.',
+  "A card now pops up when the basin's Vi unlocks new blueprints, naming each one and its level. Press Q to build them.",
+  'Drag and drop to sort your backpack, caches, lockers and machines: drop an item on any slot to put it there, or on another item to swap them. Your sorting is saved.',
   'A tidier screen: the to-do list shows the next 3 steps, and only the FPS stays at the top right (F3 for the details).',
   'Find the three Warden logs at the Pumphouse, the Bone Orchard and the Vault Annex, and restore the basin to 4 MVi, to build the Seed Ark on the Launch Platform.',
   'New Destroyer machine: put in things you don\'t need and press Destroy, or turn on "Destroy when full". It needs Cobalt Ore, found only around the Pumphouse.',
