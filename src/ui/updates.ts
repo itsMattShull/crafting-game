@@ -5,6 +5,7 @@
  */
 export const UPDATES: string[] = [
   'If you black out, your pack drops as a bag where you fell and you wake in the Vault. Follow the amber light to get your things back.',
+  "Gear upgrades: make a bigger Pack, a Cooling Canteen and the Breather Mk2 at the Workbench as the basin's Vi rises, and look for gear in the Warden caches outside each landmark.",
   "A card now pops up when the basin's Vi unlocks new blueprints, naming each one and its level. Press Q to build them.",
   'Drag and drop to sort your backpack, caches, lockers and machines: drop an item on any slot to put it there, or on another item to swap them. Your sorting is saved.',
   'A tidier screen: the to-do list shows the next 3 steps, and only the FPS stays at the top right (F3 for the details).',

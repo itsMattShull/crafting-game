@@ -8,6 +8,7 @@ import type { Bag, WorldState } from './world';
 import { COBALT_COST, SEA_GLASS_COST } from './recipes';
 import { ARK_VI_GATE, LOG_COUNT } from './lore';
 import { formatVi } from './vitality';
+import { craftUnlock } from './items';
 import { arkState, canBuildArk, worldVi } from './world';
 
 const SEA_GLASS_FOR_CONDENSER = SEA_GLASS_COST.water_condenser;
@@ -69,6 +70,13 @@ export const OBJECTIVES: Objective[] = [
     id: 'breather',
     text: 'Craft a Breather in your backpack to stay out longer',
     done: (w) => hasGear(w, 'breather'),
+  },
+  {
+    // the first gear upgrade, once the basin's Vi unlocks it (or the Lantern's Warden cache gives one early)
+    id: 'pack',
+    text: 'Make a Pack Mk1 at a Workbench for 4 more slots',
+    when: (w) => worldVi(w) >= craftUnlock('pack_mk1'),
+    done: (w) => ['pack_mk1', 'pack_mk2', 'pack_mk3'].some((id) => hasGear(w, id)),
   },
   {
     id: 'lantern',
