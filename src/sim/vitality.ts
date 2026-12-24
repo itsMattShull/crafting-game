@@ -33,6 +33,8 @@ const FAMILY_RATES: Record<string, Rates[]> = {
   well_pump: [{ water: 1.8 }],
   compost_bin: [{ soil: 0.2 }],
   grow_cell: [{ life: 0.3 }],
+  grow_cell_mk2: [{ life: 0.8 }],
+  farm_plot: [{ life: 1.6 }],
   algae_tower: [{ air: 2.4 }],
   fungal_bed: [{ soil: 1.8, life: 0.6 }],
   sapling_nursery: [{ life: 2.4, air: 1.6 }],

@@ -21,9 +21,12 @@ export const USES_NEARBY: ReadonlySet<string> = new Set([
   'workbench',
   'menders_bench',
   'kitchen',
+  'science_bench',
   'assembler',
   'compost_bin',
   'grow_cell',
+  'grow_cell_mk2',
+  'farm_plot',
 ]);
 
 export const isStorage = (m: Pick<Machine, 'type'>) => MACHINE_DATA[m.type]?.family === 'storage';

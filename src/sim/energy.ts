@@ -39,6 +39,8 @@ const FAMILY_KW: Record<string, number[]> = {
   assembler: [6],
   compost_bin: [1],
   grow_cell: [2],
+  grow_cell_mk2: [3],
+  farm_plot: [4],
   algae_tower: [5],
   fungal_bed: [4],
   sapling_nursery: [6],

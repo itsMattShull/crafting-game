@@ -56,9 +56,15 @@ const ITEM_DESC: Record<string, string> = {
   alloy:
     'A light, strong metal. Found now and then on the ground, or made at a Workbench from dust silica and scrap metal.',
   fiber: 'Tough plant fiber, cut from Grass Spreader grass with the Shovel. Feeds the Compost Bin.',
-  seed: 'Plant one in a Grow Cell with one compost to grow food.',
-  compost: 'Rich soil from the Compost Bin. A Grow Cell needs one with every seed.',
-  algae: 'Wet, green-teal algae grown by an Algae Tower. Take it out of the tower.',
+  seed: 'Plant one in a Grow Cell with one compost to grow food, or in a Grow Cell Mk2 or Farm Plot with one Fertilizer.',
+  compost:
+    'Rich soil from the Compost Bin. A Grow Cell needs one with every seed, and the Science Bench mixes it into Fertilizer.',
+  algae:
+    'Wet, green-teal algae grown by an Algae Tower. Take it out of the tower; a Science Bench cultures it into Bacteria.',
+  bacteria:
+    'A living culture grown from Algae and clean water at a Science Bench. Mix it with plant fiber and compost into Fertilizer.',
+  fertilizer:
+    'Rich, living Fertilizer from a Science Bench. The Grow Cell Mk2 and the Farm Plot need one with every seed instead of compost.',
   honey:
     'A jar of wildflower honey from a Pollinator Hive. Cook it with berries, potatoes or gourds at a Kitchen for food that fills you up more.',
   sea_glass:

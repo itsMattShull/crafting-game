@@ -14,7 +14,9 @@ DREG = {
     "roast": (0, .25, .25, .5), "gourd": (.25, .25, .5, .5), "mash": (.5, .25, .75, .5), "herb": (.75, .25, 1, .5),
     "label": (0, .5, .25, .75), "cloth": (.25, .5, .5, .75), "wood": (.5, .5, .75, .75), "glass": (.75, .5, .875, .75),
     "slab": (.875, .5, 1, .75),
-    "flesh": (0, .75, .25, 1), "twine": (.25, .75, .5, 1), "iron": (.5, .75, .75, 1), "stem": (.75, .75, 1, 1),
+    "flesh": (0, .75, .125, 1), "agar": (.125, .75, .25, .875), "colony": (.125, .875, .25, 1),
+    "twine": (.25, .75, .375, 1), "stopper": (.375, .75, .5, .875), "granule": (.375, .875, .5, 1),
+    "iron": (.5, .75, .625, 1), "fzlabel": (.625, .75, .75, 1), "stem": (.75, .75, .875, 1), "sack": (.875, .75, 1, 1),
 }
 MATS = ("matte", "glossy", "glass")
 
@@ -110,6 +112,30 @@ def food_atlas(path, N=1024):
     # gourd flesh: bright yellow-orange, paler towards the cut
     s, V, U, sh = sub("flesh"); nz = smooth_noise(sh, 6, 36)
     A[s[0]:s[1], s[2]:s[3]] = mix(C(0.96, 0.62, 0.16), C(1.0, 0.84, 0.42), np.clip(0.3 + 0.5 * nz + 0.2 * V, 0, 1))
+    # agar: pale amber jelly; colonies: golden-cream with darker cores
+    s, V, U, sh = sub("agar"); nz = smooth_noise(sh, 6, 40)
+    A[s[0]:s[1], s[2]:s[3]] = mix(C(0.78, 0.62, 0.30), C(0.88, 0.74, 0.42), nz)
+    s, V, U, sh = sub("colony"); nz = smooth_noise(sh, 4, 41)
+    A[s[0]:s[1], s[2]:s[3]] = mix(C(0.62, 0.66, 0.18), C(0.95, 0.80, 0.35), np.clip(nz * 0.8 + V * 0.4, 0, 1))
+    s, V, U, sh = sub("stopper")
+    A[s[0]:s[1], s[2]:s[3]] = mix(C(0.45, 0.10, 0.08), C(0.62, 0.16, 0.12), smooth_noise(sh, 4, 42))
+    s, V, U, sh = sub("granule"); nz = smooth_noise(sh, 3, 43)
+    c = mix(C(0.22, 0.16, 0.08), C(0.40, 0.30, 0.14), nz)
+    c = mix(c, C(0.40, 0.52, 0.18), (np.random.default_rng(44).random(sh) > 0.8) * 0.8)
+    A[s[0]:s[1], s[2]:s[3]] = c
+    # burlap sack: woven weave
+    s, V, U, sh = sub("sack"); nz = smooth_noise(sh, 8, 45)
+    wv = (np.sin(U * 140) * np.sin(V * 140) * 0.5 + 0.5)
+    A[s[0]:s[1], s[2]:s[3]] = mix(C(0.50, 0.38, 0.22), C(0.70, 0.57, 0.36), np.clip(wv * 0.5 + nz * 0.5, 0, 1))
+    # fertilizer band: green with a pale leaf repeated around it
+    s, V, U, sh = sub("fzlabel")
+    c = mix(C(0.16, 0.36, 0.14), C(0.22, 0.44, 0.18), smooth_noise(sh, 5, 46))
+    lu = (U * 3) % 1; lv = V
+    leaf = ((lu - 0.5) ** 2 / 0.05 + (lv - 0.5) ** 2 / 0.09) < 1
+    vein = (np.abs(lu - 0.5) < 0.012) & leaf
+    c = mix(c, C(0.90, 0.88, 0.62), leaf * 0.95)
+    c = mix(c, C(0.28, 0.48, 0.20), vein * 1.0)
+    A[s[0]:s[1], s[2]:s[3]] = c
     # twine
     s, V, U, sh = sub("twine")
     A[s[0]:s[1], s[2]:s[3]] = mix(C(0.55, 0.42, 0.24), C(0.80, 0.66, 0.44), (np.sin((U * 30 + V * 8) * math.pi) * .5 + .5))
@@ -368,7 +394,52 @@ def food_stuffed_gourd(B):
            "stem", 6)
 
 
-FOOD = {"food_honey": food_honey, "food_honey_tart": food_honey_tart, "food_roast_potatoes": food_roast_potatoes,
+# ---------------- Science Bench products ----------------
+def item_bacteria(B):
+    # a petri dish with golden colonies, and a stoppered culture vial lying across it
+    B.lathe([(0, 0.0), (0.055, 0.0), (0.056, 0.012), (0.053, 0.012), (0.052, 0.002), (0, 0.002)], "glass", "glass", 40)
+    B.lathe([(0, 0.0025), (0.05, 0.0025), (0.051, 0.006), (0, 0.0062)], "agar", "glossy", 40)
+    rnd = random.Random(5)
+    for k in range(22):
+        a = rnd.random() * 6.28; r = 0.044 * math.sqrt(rnd.random()); R = rnd.uniform(0.003, 0.0075)
+        B.blob(Matrix.Translation((math.cos(a) * r, math.sin(a) * r, 0.0062)), R, reg="colony", mat="glossy", nu=10, nv=5,
+               scale=(1, 1, 0.45), noise=0.1, seed=k)
+    # the vial, tilted on the rim of the dish
+    Mv = Matrix.Translation((0.012, -0.02, 0.026)) @ Matrix.Rotation(1.25, 4, 'Y') @ Matrix.Rotation(0.5, 4, 'X')
+    B.lathe(smooth_prof([(0, -0.045), (0.009, -0.044), (0.0125, -0.038), (0.0125, 0.04), (0.0135, 0.042)], 3), "glass",
+            "glass", 24, M=Mv)
+    B.lathe([(0, -0.042), (0.0105, -0.038), (0.011, 0.012), (0, 0.013)], "colony", "glossy", 24, M=Mv)
+    B.lathe([(0.012, 0.034), (0.0145, 0.036), (0.0145, 0.056), (0.012, 0.058), (0, 0.058)], "stopper", "matte", 24, M=Mv)
+    B.lathe([(0.0128, -0.02), (0.0128, 0.016)], "label", "matte", 24, M=Mv, vmap=lambda t: 1 - t)
+
+
+def item_fertilizer(B):
+    # a plump tied sack of fertilizer with a leaf mark, a scoop and spilled granules
+    sack = lambda th, t: (1 + 0.05 * math.sin(th * 3 + 1)) * (1 - 0.06 * math.cos(th * 2))
+    B.lathe(smooth_prof([(0, 0.0), (0.05, 0.002), (0.066, 0.02), (0.07, 0.06), (0.064, 0.095), (0.04, 0.115),
+                         (0.018, 0.122), (0.014, 0.13)]), "sack", "matte", 40, rmod=sack)
+    # the gathered neck and its flare
+    B.lathe(smooth_prof([(0.014, 0.13), (0.02, 0.142), (0.032, 0.152), (0.036, 0.158), (0.02, 0.157), (0, 0.155)], 3),
+            "sack", "matte", 32, rmod=lambda th, t: 1 + 0.18 * t * math.sin(th * 7))
+    ring = [Vector((math.cos(a) * 0.0165, math.sin(a) * 0.0165, 0.133)) for a in np.linspace(0, 2 * math.pi, 25)]
+    B.tube(ring, 0.0025, 0.0025, "twine", 6)
+    # printed band with a leaf
+    B.lathe([(0.0712, 0.035), (0.0712, 0.07)], "fzlabel", "matte", 40, rmod=lambda th, t: sack(th, t) * 1.002,
+            vmap=lambda t: 1 - t)
+    # spilled granules and a little scoop
+    rnd = random.Random(9)
+    for k in range(26):
+        a = rnd.uniform(-1.2, 0.4); r = rnd.uniform(0.075, 0.11)
+        B.blob(Matrix.Translation((math.cos(a) * r, math.sin(a) * r, 0.003)), rnd.uniform(0.003, 0.005), reg="granule",
+               mat="matte", nu=6, nv=4, noise=0.2, seed=k)
+    Ms = Matrix.Translation((0.095, -0.06, 0.012)) @ Matrix.Rotation(-0.7, 4, 'Z') @ Matrix.Rotation(0.12, 4, 'Y')
+    B.lathe([(0, 0.0), (0.022, 0.003), (0.026, 0.018), (0.024, 0.019), (0.02, 0.005), (0, 0.003)], "iron", "matte", 24, M=Ms)
+    B.blob(Ms @ Matrix.Translation((0, 0, 0.012)), 0.019, reg="granule", mat="matte", nu=14, nv=6, noise=0.15, seed=3,
+           scale=(1, 1, 0.35))
+    B.tube([Ms @ Vector((0.024 + t, 0, 0.012)) for t in np.linspace(0, 0.05, 4)], 0.004, 0.0035, "wood", 6)
+
+
+FOOD = {"item_bacteria": item_bacteria, "item_fertilizer": item_fertilizer, "food_honey": food_honey, "food_honey_tart": food_honey_tart, "food_roast_potatoes": food_roast_potatoes,
         "food_stuffed_gourd": food_stuffed_gourd}
 
 

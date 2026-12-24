@@ -20,6 +20,7 @@ const STATION_NAME: Record<CraftRecipe['station'], string> = {
   workbench: 'Workbench',
   menders_bench: "Mender's Bench",
   kitchen: 'Kitchen',
+  science_bench: 'Science Bench',
 };
 const station = (c: CraftRecipe) => STATION_NAME[c.station];
 

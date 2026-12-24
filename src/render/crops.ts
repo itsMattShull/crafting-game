@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { CROP_MODELS, CROP_TRIS } from '../sim/machine-data.gen';
-import { cropStage, type CropKind, type Machine } from '../sim/machines';
+import { MACHINE_DATA } from '../sim/machine-defs';
+import { bedsOf, cropStage, growerOf, type Crop, type CropKind, type Machine } from '../sim/machines';
 import type { MachineInstance } from './machines';
 
 /**
@@ -60,6 +61,32 @@ const TRAY: [number, number, number][] = [
 ];
 const FOOD_SCALE = 1.6;
 
+/**
+ * Where each grower's beds are, in its model space: soil height, bed centres (x, z) and how much the Grow Cell's plant
+ * layout is scaled to fit one bed (mach_science.py builds the Grow Cell Mk2 and the Farm Plot to these numbers).
+ */
+const LAYOUT: Record<string, { y: number; beds: [number, number][]; scale: number }> = {
+  grow_cell: { y: BED_Y, beds: [[0, 0]], scale: 1 },
+  grow_cell_mk2: {
+    y: BED_Y,
+    beds: [
+      [-0.66, 0],
+      [0.66, 0],
+    ],
+    scale: 0.82,
+  },
+  farm_plot: {
+    y: 0.44,
+    beds: [
+      [-0.82, 0.68],
+      [0.82, 0.68],
+      [-0.82, -0.68],
+      [0.82, -0.68],
+    ],
+    scale: 0.95,
+  },
+};
+
 interface Shown {
   key: string;
   group: THREE.Group;
@@ -80,15 +107,21 @@ export class CropVisuals {
   ) {
     const live = new Set<number>();
     for (const m of machines) {
-      if (m.type !== 'grow_cell') continue;
+      if (!growerOf(m.type)) continue;
       const inst = instances.get(m.id);
       if (!inst) continue;
       live.add(m.id);
+      const beds = bedsOf(m);
       const stock = inst.group.getObjectByName('anim_plants');
-      if (stock) stock.visible = !m.crop;
+      if (stock) stock.visible = beds.every((c) => !c);
       const near = inst.visible && inst.center.distanceTo(camera.position) < range;
-      const st = m.crop ? cropStage(m.crop.growth) : null;
-      const key = m.crop ? `${m.crop.kind}:${st!.stage}:${st!.ripe ? 1 : 0}` : 'none';
+      const key = beds
+        .map((c) => {
+          if (!c) return 'none';
+          const st = cropStage(c.growth);
+          return `${c.kind}:${st.stage}:${st.ripe ? 1 : 0}`;
+        })
+        .join('|');
       const cur = this.shown.get(m.id);
       if (
         near &&
@@ -112,7 +145,6 @@ export class CropVisuals {
 
   private build(m: Machine, inst: MachineInstance, key: string) {
     this.building.add(m.id);
-    const crop = m.crop;
     const done = (group: THREE.Group, plants: THREE.Object3D[]) => {
       this.building.delete(m.id);
       this.shown.get(m.id)?.group.removeFromParent();
@@ -121,33 +153,46 @@ export class CropVisuals {
       model.add(group);
       this.shown.set(m.id, { key, group, plants });
     };
-    if (!crop) return done(new THREE.Group(), []);
+    const lay = LAYOUT[MACHINE_DATA[m.type].family] ?? LAYOUT.grow_cell;
+    const beds = bedsOf(m);
+    const group = new THREE.Group();
+    group.name = 'crops';
+    const plants: THREE.Object3D[] = [];
+    void Promise.all(
+      beds.map((c, b) => (c ? this.bed(c, lay.beds[b], lay.y, lay.scale, group, plants) : Promise.resolve())),
+    ).then(() => done(group, plants));
+  }
+
+  /** One bed's plants (and its harvest on the bed's front edge when ripe), added to `group`. */
+  private async bed(
+    crop: Crop,
+    [bx, bz]: [number, number],
+    y: number,
+    s: number,
+    group: THREE.Group,
+    plants: THREE.Object3D[],
+  ): Promise<void> {
     const { stage, ripe } = cropStage(crop.growth);
     const models = CROP_MODELS[crop.kind];
     const names = [models.stages[stage - 1], ...(ripe ? [models.food] : [])];
-    void Promise.all(names.map(loadCropModel)).then(([plantSrc, foodSrc]) => {
-      const group = new THREE.Group();
-      group.name = 'crops';
-      const plants: THREE.Object3D[] = [];
-      const w = CROP_TRIS[models.stages[stage - 1]]?.w ?? 0.4;
-      const scale = Math.min(1.15, MAX_WIDTH[crop.kind] / w);
-      SLOTS[crop.kind].forEach(([x, z], i) => {
-        const p = plantSrc.clone(true);
-        p.position.set(x, BED_Y, z);
-        p.rotation.y = i * 2.1;
-        p.scale.setScalar(scale);
-        group.add(p);
-        plants.push(p);
-      });
-      if (ripe && foodSrc)
-        TRAY.forEach(([x, y, z], i) => {
-          const f = foodSrc.clone(true);
-          f.position.set(x, y + BED_Y - 0.3, z);
-          f.rotation.y = i * 1.3;
-          f.scale.setScalar(FOOD_SCALE);
-          group.add(f);
-        });
-      done(group, plants);
+    const [plantSrc, foodSrc] = await Promise.all(names.map(loadCropModel));
+    const w = CROP_TRIS[models.stages[stage - 1]]?.w ?? 0.4;
+    const scale = Math.min(1.15, MAX_WIDTH[crop.kind] / w) * s;
+    SLOTS[crop.kind].forEach(([x, z], i) => {
+      const p = plantSrc.clone(true);
+      p.position.set(bx + x * s, y, bz + z * s);
+      p.rotation.y = i * 2.1 + bx;
+      p.scale.setScalar(scale);
+      group.add(p);
+      plants.push(p);
     });
+    if (ripe && foodSrc)
+      TRAY.forEach(([x, ty, z], i) => {
+        const f = foodSrc.clone(true);
+        f.position.set(bx + x * s, ty + y - 0.3, bz + z * s);
+        f.rotation.y = i * 1.3;
+        f.scale.setScalar(FOOD_SCALE * Math.max(0.85, s));
+        group.add(f);
+      });
   }
 }

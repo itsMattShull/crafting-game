@@ -14,7 +14,9 @@ export type ItemId =
   | 'seed'
   | 'compost'
   | 'algae'
-  | 'honey';
+  | 'honey'
+  | 'bacteria'
+  | 'fertilizer';
 
 export interface ItemDef {
   label: string;
@@ -44,6 +46,9 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   algae: { label: 'Algae', color: '#2f8a5c', glyph: 'Ag' },
   // made by the Pollinator Hive's bees; the Kitchen cooks it into better food (Matt, 2026-12-24)
   honey: { label: 'Honey', color: '#e7a22c', glyph: 'Hn' },
+  // the Science Bench cultures Algae into Bacteria and mixes it into Fertilizer for the later growers (Matt, 2026-12-24)
+  bacteria: { label: 'Bacteria Culture', color: '#c9a63a', glyph: 'Bc' },
+  fertilizer: { label: 'Fertilizer', color: '#6a7a2c', glyph: 'Fz' },
 };
 export const ITEM_ORDER = Object.keys(ITEMS) as ItemId[];
 
@@ -83,9 +88,9 @@ export const GEAR_RECIPES: Record<string, Items> = {
 
 /**
  * Where a recipe is made: parts and early gear at the Workbench, later tiers and tool upgrades at the Mender's Bench,
- * honey foods at the Kitchen.
+ * honey foods at the Kitchen, Bacteria and Fertilizer at the Science Bench.
  */
-export type CraftStation = 'workbench' | 'menders_bench' | 'kitchen';
+export type CraftStation = 'workbench' | 'menders_bench' | 'kitchen' | 'science_bench';
 
 /** Permanent improvements to a hand tool, fitted at the Mender's Bench (Matt, 2026-12-24). */
 export interface ToolUpgradeDef {
@@ -214,6 +219,10 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   { id: 'honey_tart', cost: { honey: 1, berry: 2 }, station: 'kitchen' },
   { id: 'roast_potatoes', cost: { honey: 1, potato: 2 }, station: 'kitchen' },
   { id: 'stuffed_gourd', cost: { honey: 1, gourd: 1, potato: 1 }, station: 'kitchen' },
+  // the Science Bench (Matt, 2026-12-24): Algae + water grow a Bacteria Culture; Bacteria, fiber and compost make
+  // Fertilizer, which the Grow Cell Mk2 and the Farm Plot plant with instead of compost
+  { id: 'bacteria', cost: { algae: 1, water_flask: 1 }, station: 'science_bench' },
+  { id: 'fertilizer', cost: { bacteria: 1, fiber: 2, compost: 1 }, station: 'science_bench' },
 ];
 
 /** What the Workbench makes (left click it). */
@@ -222,6 +231,8 @@ export const WORKBENCH_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.st
 export const MENDER_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'menders_bench');
 /** What the Kitchen cooks. */
 export const KITCHEN_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'kitchen');
+/** What the Science Bench makes. */
+export const SCIENCE_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'science_bench');
 
 /** Station recipes whose Vi unlock lies in (from, to], in unlock order (for the "new blueprint" card). */
 export function craftsUnlockedBetween(from: number, to: number): CraftRecipe[] {

@@ -32,8 +32,10 @@ export interface Machine {
   rot: 0 | 1 | 2 | 3;
   /** Running: set every tick from the zone's energy budget (sim/energy.ts). Working machines animate. */
   working: boolean;
-  /** Grow Cell only: the crop in the bed and how many seconds it has grown. */
-  crop?: { kind: CropKind; growth: number };
+  /** Growers: the crop in the first bed and how many seconds it has grown. */
+  crop?: Crop;
+  /** Growers with more than one bed (Grow Cell Mk2, Farm Plot): beds 2 and on, null when empty. */
+  beds?: (Crop | null)[];
   /** Extractor / Compost Bin: seconds into the current item (sim/production.ts). */
   progress?: number;
   /** Extractor / Compost Bin: items made so far (drives the Extractor's random picks). Destroyer: items destroyed. */
@@ -80,10 +82,54 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
 export const MAX_MACHINES = 400;
 /** Ground under a machine may vary by at most this many metres across its footprint. */
 export const MACHINE_MAX_DEV = 1.0;
+/**
+ * Low, wide machines sit at the lowest ground under them, so on a slope the high side would bury them: their raised
+ * beds need flatter ground (a Farm Plot's beds are only 0.42 m tall).
+ */
+const FLAT_DEV: Record<string, number> = { farm_plot: 0.3, grow_cell_mk2: 0.45 };
 /** Seconds a crop spends in each of its three growth stages. */
 export const CROP_STAGE_SECONDS = 40;
 
-export const isGrowCell = (t: MachineType) => t === 'grow_cell';
+export interface Crop {
+  kind: CropKind;
+  growth: number;
+}
+
+/**
+ * Machines that grow crops (Matt, 2026-12-24): the Grow Cell plants on compost; the later Grow Cell Mk2 and Farm Plot
+ * have more beds, grow faster and give more per harvest, but each planting needs Fertilizer from the Science Bench.
+ */
+export interface GrowerDef {
+  beds: number;
+  /** growth speed against the Grow Cell */
+  speed: number;
+  /** what each planting takes besides a seed */
+  feed: 'compost' | 'fertilizer';
+  /** food per harvest of one bed, lowest and highest */
+  yield: [number, number];
+}
+export const GROWERS: Record<string, GrowerDef> = {
+  grow_cell: { beds: 1, speed: 1, feed: 'compost', yield: [1, 1] },
+  grow_cell_mk2: { beds: 2, speed: 1.3, feed: 'fertilizer', yield: [2, 3] },
+  farm_plot: { beds: 4, speed: 1.3, feed: 'fertilizer', yield: [2, 3] },
+};
+export const growerOf = (t: MachineType): GrowerDef | undefined => GROWERS[MACHINE_DATA[t]?.family];
+export const isGrowCell = (t: MachineType) => !!growerOf(t);
+/** The crop in each bed of a grower (undefined when empty), first bed first. */
+export function bedsOf(m: Pick<Machine, 'type' | 'crop' | 'beds'>): (Crop | undefined)[] {
+  const n = growerOf(m.type)?.beds ?? 0;
+  return Array.from({ length: n }, (_, i) => (i === 0 ? m.crop : (m.beds?.[i - 1] ?? undefined)));
+}
+export function setBed(m: Machine, i: number, c: Crop | undefined): void {
+  if (i === 0) {
+    if (c) m.crop = c;
+    else delete m.crop;
+    return;
+  }
+  const n = (growerOf(m.type)?.beds ?? 1) - 1;
+  const beds = (m.beds ??= Array.from({ length: n }, () => null));
+  beds[i - 1] = c ?? null;
+}
 export const isStatic = (t: MachineType) => MACHINE_DATA[t].clips.length === 0;
 
 export function machineDef(t: MachineType): MachineData {
@@ -147,6 +193,8 @@ export const INDOOR_FAMILIES: ReadonlySet<string> = new Set([
   'menders_bench',
   // the Kitchen stands in the base beside its storage (Matt, 2026-12-24)
   'kitchen',
+  // a lab bench belongs indoors too (Matt, 2026-12-24)
+  'science_bench',
   'assembler',
   'storage',
   'vi_screen',
@@ -336,7 +384,11 @@ export function findMachinePlacement(
     }
   // sit on the lowest corner so nothing floats; the uphill side is buried a little
   const p: MachinePlacement = { type, x, y: lo, z, rot, valid: false };
-  if (state.machines.length >= MAX_MACHINES || hi - lo > MACHINE_MAX_DEV) return p;
+  if (
+    state.machines.length >= MAX_MACHINES ||
+    hi - lo > (FLAT_DEV[MACHINE_DATA[type].family] ?? MACHINE_MAX_DEV)
+  )
+    return p;
   // beds, rugs and things hung on walls belong inside a building
   if (d.place === 'indoor') return p;
   for (const s of state.structures) {

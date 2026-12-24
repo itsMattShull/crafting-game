@@ -16,7 +16,7 @@
 import { BASIC_RESOURCES, type Items } from './items';
 import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
 import { MACHINE_DATA } from './machine-defs';
-import { CROP_STAGE_SECONDS, PLANT_POT_GROW, type Machine } from './machines';
+import { CROP_STAGE_SECONDS, PLANT_POT_GROW, growerOf, bedsOf, type Machine } from './machines';
 import { hash2 } from './rng';
 import { inCobaltZone, inSeaGlassZone } from './resources';
 import { NURSERY_RADIUS } from './grove';
@@ -210,10 +210,12 @@ export function stepProduction(
   const hives = busyHives(machines);
   for (const m of machines) {
     if (!m.working) continue;
-    if (m.crop) {
-      // bees from a Hive nearby speed the crop up
-      const boost = hives.length ? pollenAt(hives, m.x, m.z) : 1;
-      m.crop.growth = Math.min(CROP_STAGE_SECONDS * 3, m.crop.growth + dt * growRate * boost); // ripe crops wait
+    const grower = growerOf(m.type);
+    if (grower) {
+      // bees from a Hive nearby speed the crops up; the later growers are faster on their own too
+      const boost = (hives.length ? pollenAt(hives, m.x, m.z) : 1) * grower.speed;
+      for (const c of bedsOf(m))
+        if (c) c.growth = Math.min(CROP_STAGE_SECONDS * 3, c.growth + dt * growRate * boost); // ripe crops wait
       continue;
     }
     const fam = family(m);

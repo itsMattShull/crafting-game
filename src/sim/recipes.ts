@@ -204,6 +204,11 @@ const FAMILIES: Record<string, FamilyInfo> = {
     unlock: 1_200_000,
     text: 'Cooks Honey from a Pollinator Hive with your crops into better food: Honey Berry Tarts, Honey-Roast Potatoes and Stuffed Gourds. They fill you up more, and leave you Well Fed: health drains half as fast for 10 minutes. Uses the storage right next to it.',
   },
+  science_bench: {
+    cost: { scrap: 10, alloy: 3, silica: 4, circuit: 2 },
+    unlock: 50_000,
+    text: 'A lab bench. Cultures Bacteria from Algae and a Water Flask, and mixes Fertilizer from Bacteria, plant fiber and compost for the Grow Cell Mk2 and the Farm Plot. Uses the storage right next to it.',
+  },
   compost_bin: {
     cost: { scrap: 5, clay: 3 },
     unlock: 0,
@@ -214,6 +219,16 @@ const FAMILIES: Record<string, FamilyInfo> = {
     cost: { scrap: 8, silica: 6, fiber: 2 },
     unlock: 0,
     text: 'A sheltered bed that grows berries, potatoes and gourds. Plant 1 seed with 1 compost; harvests can return a seed.',
+  },
+  grow_cell_mk2: {
+    cost: { scrap: 12, silica: 8, alloy: 3, circuit: 2 },
+    unlock: 250_000,
+    text: 'Two beds under one canopy that grow 30% faster than a Grow Cell and give 2 to 3 food per harvest. Each planting takes a seed and a Fertilizer instead of compost.',
+  },
+  farm_plot: {
+    cost: { scrap: 14, clay: 10, fiber: 8, circuit: 2 },
+    unlock: 1_200_000,
+    text: 'Four raised outdoor beds round an irrigation pump. Grows 30% faster than a Grow Cell and gives 2 to 3 food per bed. Each planting takes a seed and a Fertilizer.',
   },
   algae_tower: {
     cost: { scrap: 8, silica: 10, polymer: 2 },
