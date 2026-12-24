@@ -8,6 +8,7 @@
  * - Grow Cells grow their crop.
  * - The Water Condenser fills its slots with Water Flasks (left click or E opens them).
  * - Extractors near the Lantern also dig Sea Glass, and near the Pumphouse Cobalt Ore (Matt, 2026-12-23).
+ * - A Pollinator Hive with a Flower Bloomer in reach spreads wildflowers, fills with Seeds and speeds growth nearby.
  * - The Destroyer takes anything and destroys what is in it at the press of a button, or by itself when its slots
  *   fill up if "Destroy when full" is on (Matt, 2026-12-23).
  * Pure data and maths: no DOM, no three.js.
@@ -82,6 +83,17 @@ export const GRASS_REGROW_SECONDS = 30;
 /** A working Breather refills the player's air within this many metres. */
 export const BREATHER_RADIUS = 12;
 
+/**
+ * Pollinator Hive (Matt, 2026-12-24): bees work a 20 m radius, but only while a Flower Bloomer stands inside it. Over
+ * MEADOW_SECONDS they spread wildflowers out from the Bloomers until the whole radius is in flower; the Hive fills with
+ * Seeds; Grow Cells and Nursery trees inside the radius grow POLLEN_BOOST times faster.
+ */
+export const HIVE_RADIUS = 20;
+export const HIVE_SLOTS = 5;
+export const HIVE_SEED_SECONDS = 240;
+export const MEADOW_SECONDS = 900;
+export const POLLEN_BOOST = 1.25;
+
 /** Chance that a harvest also gives back a seed. */
 export const SEED_RETURN_CHANCE = 0.6;
 
@@ -93,6 +105,22 @@ export const isBreather = (m: Pick<Machine, 'type'>) => family(m) === 'breather'
 export const isGrassSpreader = (m: Pick<Machine, 'type'>) => family(m) === 'grass';
 export const isCondenser = (m: Pick<Machine, 'type'>) => family(m) === 'water_condenser';
 export const isDestroyer = (m: Pick<Machine, 'type'>) => family(m) === 'destroyer';
+export const isHive = (m: Pick<Machine, 'type'>) => family(m) === 'pollinator_hive';
+export const isBloomer = (m: Pick<Machine, 'type'>) => family(m) === 'flower';
+
+/** The Flower Bloomers inside a Hive's radius (its bees need at least one). */
+export function hiveFlowers(machines: readonly Machine[], hive: Pick<Machine, 'x' | 'z'>): Machine[] {
+  return machines.filter((m) => isBloomer(m) && Math.hypot(m.x - hive.x, m.z - hive.z) < HIVE_RADIUS);
+}
+/** Working Hives with flowers to work. */
+export function busyHives(machines: readonly Machine[]): Machine[] {
+  return machines.filter((m) => isHive(m) && m.working && hiveFlowers(machines, m).length > 0);
+}
+/** Growth multiplier at (x, z): POLLEN_BOOST inside a busy Hive's radius, else 1. */
+export function pollenAt(hives: readonly Machine[], x: number, z: number): number {
+  for (const h of hives) if (Math.hypot(h.x - x, h.z - z) < HIVE_RADIUS) return POLLEN_BOOST;
+  return 1;
+}
 export const isAssembler = (m: Pick<Machine, 'type'>) => family(m) === 'assembler';
 
 /** Slots of a producing machine's container (0 when it has none). */
@@ -101,6 +129,7 @@ export function producerSlots(m: Pick<Machine, 'type'>): number {
   if (isCompost(m)) return COMPOST_SLOTS;
   if (isCondenser(m)) return CONDENSER_SLOTS;
   if (isDestroyer(m)) return DESTROYER_SLOTS;
+  if (isHive(m)) return HIVE_SLOTS;
   if (isAssembler(m)) return ASSEMBLER_SLOTS;
   return 0;
 }
@@ -159,10 +188,13 @@ export function stepProduction(
   growRate: number,
   seed: number,
 ) {
+  const hives = busyHives(machines);
   for (const m of machines) {
     if (!m.working) continue;
     if (m.crop) {
-      m.crop.growth = Math.min(CROP_STAGE_SECONDS * 3, m.crop.growth + dt * growRate); // ripe crops wait
+      // bees from a Hive nearby speed the crop up
+      const boost = hives.length ? pollenAt(hives, m.x, m.z) : 1;
+      m.crop.growth = Math.min(CROP_STAGE_SECONDS * 3, m.crop.growth + dt * growRate * boost); // ripe crops wait
       continue;
     }
     const fam = family(m);
@@ -189,6 +221,20 @@ export function stepProduction(
       m.progress = Math.min(CONDENSER_SECONDS, (m.progress ?? 0) + dt);
       if (m.progress >= CONDENSER_SECONDS && roomFor('water_flask', CONDENSER_SLOTS, box) > 0) {
         addTo(box, 'water_flask', 1);
+        m.made = (m.made ?? 0) + 1;
+        m.progress = 0;
+      }
+    } else if (fam === 'pollinator_hive') {
+      // no flowers in reach: the bees stay in, nothing spreads and no seeds come
+      if (!hives.includes(m)) {
+        m.progress = 0;
+        continue;
+      }
+      m.meadow = Math.min(MEADOW_SECONDS, (m.meadow ?? 0) + dt);
+      const box = (boxes[`machine:${m.id}`] ??= {});
+      m.progress = Math.min(HIVE_SEED_SECONDS, (m.progress ?? 0) + dt);
+      if (m.progress >= HIVE_SEED_SECONDS && roomFor('seed', HIVE_SLOTS, box) > 0) {
+        addTo(box, 'seed', 1);
         m.made = (m.made ?? 0) + 1;
         m.progress = 0;
       }
@@ -244,5 +290,6 @@ export function groundRadius(type: string): number {
   if (d.family === 'breather') return BREATHER_RADIUS;
   if (d.family === 'grass') return GRASS_RADIUS[Math.max(1, d.level) - 1] ?? 0;
   if (d.family === 'sapling_nursery') return NURSERY_RADIUS;
+  if (d.family === 'pollinator_hive') return HIVE_RADIUS;
   return 0;
 }

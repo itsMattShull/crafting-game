@@ -228,7 +228,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   pollinator_hive: {
     cost: { scrap: 8, fiber: 10, polymer: 3 },
     unlock: 1_200_000,
-    text: 'Bees that carry life from flower to flower.',
+    text: 'Bees that work 20 m around the Hive once a Flower Bloomer stands in reach: they spread wildflowers, fill the Hive with Seeds, and make Grow Cells and trees nearby grow faster.',
   },
   animal_habitat: {
     cost: { scrap: 14, silica: 10, fiber: 12 },

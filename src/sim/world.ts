@@ -52,7 +52,9 @@ import {
 } from './vitality';
 import { applyPower } from './energy';
 import {
+  busyHives,
   extractChoices,
+  pollenAt,
   SEED_RETURN_CHANCE,
   acceptsInput,
   destroyContents,
@@ -1081,7 +1083,13 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   // the zone's energy budget decides which machines run (all or none of the energy users)
   applyPower(state.machines);
   stepProduction(state.machines, state.containers, SIM_DT, state.growRate, state.seed);
-  stepGroves(state, SIM_DT * (state.growRate || 1));
+  // Nursery trees inside a busy Pollinator Hive's radius grow faster
+  const hives = busyHives(state.machines);
+  stepGroves(
+    state,
+    SIM_DT * (state.growRate || 1),
+    hives.length ? (t) => pollenAt(hives, t.x, t.z) : undefined,
+  );
   // Vi grows only from working machines, factor by factor
   const f = ensureFactors(state);
   const rates = factorRates(state.machines);

@@ -5,6 +5,7 @@
  */
 export const UPDATES: string[] = [
   'The to-do list now walks you through building: press Q for the build menu to place a Workbench, then a Solar Panel for power and your first Extractor.',
+  'Build a Pollinator Hive within 20 m of a Flower Bloomer and its bees spread wildflowers across the ground around it. The Hive fills with Seeds you can take out, and crops and Nursery trees near it grow a quarter faster.',
   "Three machines now do their job. The Terra Scanner finds buried caches (they stay hidden until it does), the Assembler keeps making the part you pick from the storage next to it, and the Mender's Bench upgrades your Pack, Breather, Reclaimer and Shovel.",
   'Furnish your base (Q, Furnishing) with a Bed you wake up at after blacking out, lamps and light posts (E switches them), a table, chair, shelf, rug, plant pot, banner and log frame, and add Windows to outside walls. Nights are shorter too, about 5 minutes.',
   'The Sapling Nursery now plants a grove of up to 12 trees that grow from saplings, and grown trees drop seed pods. Living trees only come from Nurseries, while the old dead trees, shrubs and logs slowly green over as the basin heals.',
