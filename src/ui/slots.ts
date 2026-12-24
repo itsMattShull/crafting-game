@@ -22,8 +22,17 @@ export function iconHtml(id: string): string {
   } catch {
     url = null;
   }
-  return url ? `<img class="ic" src="${url}" alt="" draggable="false"/>` : svgIcon(itemMeta(id));
+  // a drawn stand-in until the model picture is ready (food loads in the background); it is swapped in place then
+  return url ? imgHtml(url) : svgIcon(itemMeta(id)).replace('<svg ', `<svg data-icon="${id}" `);
 }
+const imgHtml = (url: string) => `<img class="ic" src="${url}" alt="" draggable="false"/>`;
+if (typeof window !== 'undefined')
+  window.addEventListener('item-icon', (e) => {
+    const id = (e as CustomEvent<string>).detail;
+    const url = itemIcon(id);
+    if (!url) return;
+    for (const el of document.querySelectorAll(`svg[data-icon="${id}"]`)) el.outerHTML = imgHtml(url);
+  });
 
 export interface Tip {
   show(el: HTMLElement, id: string, extra: string): void;

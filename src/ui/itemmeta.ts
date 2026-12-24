@@ -25,6 +25,21 @@ const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
   },
   potato: { label: 'Potatoes', desc: 'Dense and filling. Restores 30 health.', color: '#c9a35e' },
   gourd: { label: 'Gourds', desc: 'Juicy flesh. Restores 20 health and 15 water.', color: '#d98f2b' },
+  honey_tart: {
+    label: 'Honey Berry Tart',
+    desc: 'A crisp tart of berries glazed with honey, cooked at the Kitchen. Restores 45 health and 10 water, and leaves you Well Fed: health drains half as fast for 10 minutes.',
+    color: '#c2415f',
+  },
+  roast_potatoes: {
+    label: 'Honey-Roast Potatoes',
+    desc: 'Golden potatoes roasted in honey, cooked at the Kitchen. Restores 70 health and leaves you Well Fed: health drains half as fast for 10 minutes.',
+    color: '#d9a441',
+  },
+  stuffed_gourd: {
+    label: 'Stuffed Gourd',
+    desc: 'A baked gourd filled with honeyed potato, cooked at the Kitchen. Restores 60 health and 30 water, and leaves you Well Fed: health drains half as fast for 10 minutes.',
+    color: '#e0782a',
+  },
   oxygen_canister: {
     label: 'Oxygen Canister',
     desc: 'A sealed canister of breathable air. Use it to restore 60 air.',
@@ -44,6 +59,8 @@ const ITEM_DESC: Record<string, string> = {
   seed: 'Plant one in a Grow Cell with one compost to grow food.',
   compost: 'Rich soil from the Compost Bin. A Grow Cell needs one with every seed.',
   algae: 'Wet, green-teal algae grown by an Algae Tower. Take it out of the tower.',
+  honey:
+    'A jar of wildflower honey from a Pollinator Hive. Cook it with berries, potatoes or gourds at a Kitchen for food that fills you up more.',
   sea_glass:
     'Frosted glass worn smooth by a sea that dried up long ago. Found only around the Lantern, or dug by an Extractor standing near it. The Water Condenser and later machines need it.',
   cobalt:

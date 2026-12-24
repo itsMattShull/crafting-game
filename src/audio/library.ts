@@ -617,6 +617,44 @@ function pryLatch(): Buf {
  * and grind (stick-slip through the hopper's sheet metal), things crunch and snap between the teeth, a low rumble runs
  * under it, and the motor winds back down. Warm and heavy, low-passed like the other machine sounds.
  */
+/**
+ * The Kitchen cooks a dish: food drops into a hot pan and sizzles (dense crackle over hissing oil that settles),
+ * the pot beside it bubbles with soft low blips, and the lid rattles twice on its rim before it all quietens.
+ */
+function kitchenSizzle(): Buf {
+  const rng = new Rng(311);
+  const len = 2.6;
+  const out = D.buf(len);
+  const heat = (t: number) =>
+    D.smooth(0.02, 0.12, t) * (0.55 + 0.45 * Math.exp(-t / 0.7)) * (1 - D.smooth(2.0, 2.55, t));
+  // hissing oil: bright band-limited noise, wobbling a little as the food moves
+  const hiss = D.mul(
+    D.hp(D.lp(D.white(len, rng), 7200), 2400),
+    (t) => heat(t) * (0.8 + 0.2 * Math.sin(t * 31)),
+  );
+  D.mixInto(out, lvl(hiss, 0.22), 0, 1);
+  // spits and pops: tiny bright impacts, densest just after the food goes in
+  for (let i = 0; i < 140; i++) {
+    const at = 0.05 + Math.pow(rng.next(), 1.6) * 2.2;
+    const pop = impact(len, at, rng.range(0.4, 1.6), rng);
+    D.mixInto(out, lvl(D.hp(pop, 2600), rng.range(0.05, 0.22) * heat(at)), 0, 1);
+  }
+  // the pot bubbling: soft low blips as each bubble breaks
+  for (let i = 0; i < 16; i++) {
+    const at = 0.2 + rng.next() * 2.0;
+    const f = rng.range(180, 320);
+    const b = D.tone(f, 0.07, [1, 0.25], (t) => D.smooth(0, 0.004, t) * Math.exp(-t / 0.022));
+    D.mixInto(out, lvl(b, rng.range(0.04, 0.09)), at, 1);
+  }
+  // the lid rattles on the rim twice
+  for (const at of [0.62, 0.71, 1.38, 1.45, 1.5]) {
+    const hit = impact(len, at, rng.range(1.5, 3), rng);
+    D.mixInto(out, lvl(resonate(hit, LATCH_MODES), rng.range(0.06, 0.11)), 0, 1);
+    D.mixInto(out, lvl(resonate(hit, HINGE_MODES), rng.range(0.04, 0.07)), 0, 1);
+  }
+  return D.lp(out, 9000);
+}
+
 function destroyerShred(): Buf {
   const rng = new Rng(117);
   const len = 2.3;
@@ -979,6 +1017,13 @@ const interaction: SoundDef[] = [
     title: 'Destroyer shreds its load',
     desc: 'About two seconds: the motor winds up, the toothed rollers bite and grind through the load with crunches and snaps, a heavy rumble runs under it, and the motor winds down. Plays when the Destroyer button is pressed or it empties itself when full.',
     make: () => finishShot(D.mono(D.reverb(destroyerShred(), 0.08, 0.65, 0.5, 0.3)), 0.75, 0.15),
+  },
+  {
+    id: 'kitchen-sizzle',
+    category: 'Interaction',
+    title: 'Kitchen cooks a dish',
+    desc: 'About two and a half seconds: food hits a hot pan and sizzles with a dense crackle over hissing oil that settles, the pot beside it bubbles softly, and its lid rattles twice on the rim. Plays when a honey food is cooked at the Kitchen.',
+    make: () => finishShot(D.mono(D.reverb(kitchenSizzle(), 0.06, 0.6, 0.5, 0.2)), 0.6, 0.15),
   },
   {
     id: 'bee-buzz',

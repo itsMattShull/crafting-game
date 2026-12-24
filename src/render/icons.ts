@@ -5,6 +5,7 @@ import { loadMachineTemplate } from './machines';
 import { MACHINE_DATA } from '../sim/machine-defs';
 import type { StructureType } from '../sim/build';
 import { hasItemModel, itemObject } from './itemmodels';
+import { loadCropModel } from './crops';
 
 /**
  * Renders small icon pictures of pieces and machines for the build menu, from the real models, on a private
@@ -38,7 +39,11 @@ function setup() {
   cam = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
 }
 
-function snap(obj: THREE.Object3D): string {
+/** The view icons are taken from; food is looked down on a little more, like a dish on a table. */
+const VIEW = new THREE.Vector3(0.75, 0.55, 1).normalize();
+const FOOD_VIEW = new THREE.Vector3(0.7, 1.05, 1).normalize();
+
+function snap(obj: THREE.Object3D, dir = VIEW, fill = 1.02): string {
   setup();
   const holder = new THREE.Group();
   holder.add(obj);
@@ -50,8 +55,7 @@ function snap(obj: THREE.Object3D): string {
     if ((o as THREE.Mesh).isMesh) box.expandByObject(o);
   });
   const sphere = box.getBoundingSphere(new THREE.Sphere());
-  const dist = (sphere.radius / Math.sin(THREE.MathUtils.degToRad(15))) * 1.02;
-  const dir = new THREE.Vector3(0.75, 0.55, 1).normalize();
+  const dist = (sphere.radius / Math.sin(THREE.MathUtils.degToRad(15))) * fill;
   cam.position.copy(sphere.center).addScaledVector(dir, dist);
   cam.near = dist * 0.05;
   cam.far = dist * 4;
@@ -86,13 +90,50 @@ export async function recipeIcon(kind: 'piece' | 'machine', type: string): Promi
 }
 
 /**
- * Picture of a carried item (resources, flasks, filters) from its procedural model, as a data URL; null for items
- * without a model (gear, food), which keep their drawn icons.
+ * Food and honey are pictured from their real 3D models (the same ones the Grow Cell tray shows), so each one is easy
+ * to tell apart in the pack (Matt, 2026-12-24). They load in the background; until then the drawn icon stands in.
+ */
+const FOOD_GLB: Record<string, string> = {
+  berry: 'food_berry',
+  potato: 'food_potato',
+  gourd: 'food_gourd',
+  honey: 'food_honey',
+  honey_tart: 'food_honey_tart',
+  roast_potatoes: 'food_roast_potatoes',
+  stuffed_gourd: 'food_stuffed_gourd',
+};
+const foodLoading = new Map<string, Promise<void>>();
+function loadFoodIcon(id: string): Promise<void> {
+  let p = foodLoading.get(id);
+  if (!p) {
+    p = loadCropModel(FOOD_GLB[id])
+      .then((scene) => {
+        cache.set(`item:${id}`, snap(scene.clone(true), FOOD_VIEW, 0.82));
+        // screens already open show a drawn stand-in: let them swap the picture in (ui/slots.ts)
+        window.dispatchEvent(new CustomEvent('item-icon', { detail: id }));
+      })
+      .catch(() => {});
+    foodLoading.set(id, p);
+  }
+  return p;
+}
+/** Start loading every food picture; resolves once they are all ready (screens open later pick them up). */
+export function preloadFoodIcons(): Promise<void> {
+  return Promise.all(Object.keys(FOOD_GLB).map(loadFoodIcon)).then(() => {});
+}
+
+/**
+ * Picture of a carried item (resources, flasks, filters, food) from its model, as a data URL; null for items without
+ * one (gear), which keep their drawn icons, and for food whose model has not loaded yet.
  */
 export function itemIcon(id: string): string | null {
   const key = `item:${id}`;
   const hit = cache.get(key);
   if (hit) return hit;
+  if (FOOD_GLB[id]) {
+    void loadFoodIcon(id);
+    return null;
+  }
   if (!hasItemModel(id)) return null;
   const url = snap(itemObject(id, 1));
   cache.set(key, url);

@@ -87,10 +87,14 @@ export const BREATHER_RADIUS = 12;
  * Pollinator Hive (Matt, 2026-12-24): bees work a 20 m radius, but only while a Flower Bloomer stands inside it. Over
  * MEADOW_SECONDS they spread wildflowers out from the Bloomers until the whole radius is in flower; the Hive fills with
  * Seeds; Grow Cells and Nursery trees inside the radius grow POLLEN_BOOST times faster.
+ * It also fills jars of Honey for the Kitchen (Matt, 2026-12-24): up to HIVE_HONEY_CAP beside HIVE_SEED_CAP Seeds.
  */
 export const HIVE_RADIUS = 20;
-export const HIVE_SLOTS = 5;
+export const HIVE_SEED_CAP = 5;
+export const HIVE_HONEY_CAP = 3;
+export const HIVE_SLOTS = HIVE_SEED_CAP + HIVE_HONEY_CAP;
 export const HIVE_SEED_SECONDS = 240;
+export const HIVE_HONEY_SECONDS = 360;
 export const MEADOW_SECONDS = 900;
 export const POLLEN_BOOST = 1.25;
 
@@ -247,11 +251,25 @@ export function stepProduction(
       }
       m.meadow = Math.min(MEADOW_SECONDS, (m.meadow ?? 0) + dt);
       const box = (boxes[`machine:${m.id}`] ??= {});
+      // seeds and honey each have their own share of the slots, so a full load of one never stops the other
       m.progress = Math.min(HIVE_SEED_SECONDS, (m.progress ?? 0) + dt);
-      if (m.progress >= HIVE_SEED_SECONDS && roomFor('seed', HIVE_SLOTS, box) > 0) {
+      if (
+        m.progress >= HIVE_SEED_SECONDS &&
+        (box.seed ?? 0) < HIVE_SEED_CAP &&
+        roomFor('seed', HIVE_SLOTS, box) > 0
+      ) {
         addTo(box, 'seed', 1);
         m.made = (m.made ?? 0) + 1;
         m.progress = 0;
+      }
+      m.honey = Math.min(HIVE_HONEY_SECONDS, (m.honey ?? 0) + dt);
+      if (
+        m.honey >= HIVE_HONEY_SECONDS &&
+        (box.honey ?? 0) < HIVE_HONEY_CAP &&
+        roomFor('honey', HIVE_SLOTS, box) > 0
+      ) {
+        addTo(box, 'honey', 1);
+        m.honey = 0;
       }
     } else if (fam === 'algae_tower') {
       m.crust = Math.min(CRUST_SECONDS, (m.crust ?? 0) + dt);

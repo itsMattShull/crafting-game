@@ -16,7 +16,12 @@ export const UNLOCK_SHOW_S = 8;
 /** At most this many rows; the rest are summed up on one line. */
 const MAX_ROWS = 6;
 
-const station = (c: CraftRecipe) => (c.station === 'menders_bench' ? "Mender's Bench" : 'Workbench');
+const STATION_NAME: Record<CraftRecipe['station'], string> = {
+  workbench: 'Workbench',
+  menders_bench: "Mender's Bench",
+  kitchen: 'Kitchen',
+};
+const station = (c: CraftRecipe) => STATION_NAME[c.station];
 
 export interface UnlockPopup {
   /** Announce blueprints (and bench recipes, such as gear and tool upgrades) unlocked on reaching `vi`. */

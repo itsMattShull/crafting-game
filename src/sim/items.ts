@@ -13,7 +13,8 @@ export type ItemId =
   | 'polymer'
   | 'seed'
   | 'compost'
-  | 'algae';
+  | 'algae'
+  | 'honey';
 
 export interface ItemDef {
   label: string;
@@ -41,6 +42,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   compost: { label: 'Compost', color: '#7a5634', glyph: 'Cp' },
   // grown by the Algae Tower; the Science Bench turns it into Bacteria Culture (Matt, 2026-12-24)
   algae: { label: 'Algae', color: '#2f8a5c', glyph: 'Ag' },
+  // made by the Pollinator Hive's bees; the Kitchen cooks it into better food (Matt, 2026-12-24)
+  honey: { label: 'Honey', color: '#e7a22c', glyph: 'Hn' },
 };
 export const ITEM_ORDER = Object.keys(ITEMS) as ItemId[];
 
@@ -78,8 +81,11 @@ export const GEAR_RECIPES: Record<string, Items> = {
   breather: { scrap: 2, silica: 2, alloy: 1 },
 };
 
-/** Where a recipe is made: parts and early gear at the Workbench, later tiers and tool upgrades at the Mender's Bench. */
-export type CraftStation = 'workbench' | 'menders_bench';
+/**
+ * Where a recipe is made: parts and early gear at the Workbench, later tiers and tool upgrades at the Mender's Bench,
+ * honey foods at the Kitchen.
+ */
+export type CraftStation = 'workbench' | 'menders_bench' | 'kitchen';
 
 /** Permanent improvements to a hand tool, fitted at the Mender's Bench (Matt, 2026-12-24). */
 export interface ToolUpgradeDef {
@@ -204,12 +210,18 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
     unlock: 1_200_000,
     from: 'pack_mk2',
   },
+  // honey foods (Matt, 2026-12-24): honey from the Hive cooked with other food; the Kitchen unlocks with the Hive
+  { id: 'honey_tart', cost: { honey: 1, berry: 2 }, station: 'kitchen' },
+  { id: 'roast_potatoes', cost: { honey: 1, potato: 2 }, station: 'kitchen' },
+  { id: 'stuffed_gourd', cost: { honey: 1, gourd: 1, potato: 1 }, station: 'kitchen' },
 ];
 
 /** What the Workbench makes (left click it). */
 export const WORKBENCH_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'workbench');
 /** What the Mender's Bench upgrades. */
 export const MENDER_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'menders_bench');
+/** What the Kitchen cooks. */
+export const KITCHEN_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'kitchen');
 
 /** Station recipes whose Vi unlock lies in (from, to], in unlock order (for the "new blueprint" card). */
 export function craftsUnlockedBetween(from: number, to: number): CraftRecipe[] {

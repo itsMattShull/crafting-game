@@ -34,7 +34,8 @@ const HEX =
   '<polygon points="12,1.2 22.4,7 22.4,19 12,24.8 1.6,19 1.6,7" fill="#0b1316" fill-opacity=".82" stroke="currentColor" stroke-width="1.4"/>';
 
 export interface Hud {
-  update(v: Vitals): void;
+  /** `wellFed`: seconds left of Well Fed from a honey food (0 or missing: not shown). */
+  update(v: Vitals, wellFed?: number): void;
 }
 
 export function createHud(parent: HTMLElement): Hud {
@@ -52,9 +53,22 @@ export function createHud(parent: HTMLElement): Hud {
     const row = root.querySelector<HTMLElement>(`[data-k="${m.key}"]`)!;
     els.set(m.key, { row, fill: row.querySelector('.fill')!, num: row.querySelector('.num')! });
   }
+  // Well Fed from a honey food: a small honey-coloured tag beside the health bar with the time left
+  const fed = document.createElement('span');
+  fed.className = 'fed';
+  fed.hidden = true;
+  els.get('health')!.row.appendChild(fed);
+  let lastFed = '';
   const last: Partial<Record<Key, number>> = {};
   return {
-    update(v) {
+    update(v, wellFed = 0) {
+      const s = Math.ceil(wellFed);
+      const txt = s > 0 ? `Well Fed ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
+      if (txt !== lastFed) {
+        lastFed = txt;
+        fed.hidden = !txt;
+        fed.textContent = txt;
+      }
       for (const m of METERS) {
         const val = Math.round(v[m.key]);
         if (last[m.key] === val) continue;

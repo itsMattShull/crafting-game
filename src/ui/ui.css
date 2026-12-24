@@ -84,6 +84,19 @@ body.hud-off #vitals {
   animation: vital-pulse 0.9s ease-in-out infinite;
   border-color: #ff6b5e;
 }
+.vital .fed {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid #f0b443;
+  border-radius: 10px;
+  background: rgba(60, 36, 6, 0.78);
+  color: #ffd27a;
+  font:
+    600 12px system-ui,
+    sans-serif;
+  line-height: 18px;
+  white-space: nowrap;
+}
 @keyframes vital-pulse {
   50% {
     box-shadow: 0 0 10px 1px #ff4a3a;

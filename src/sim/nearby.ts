@@ -1,6 +1,6 @@
 /**
  * Nearby storage (Matt, 2026-12-22): machines that take materials (the Workbench, the Mender's
- * Bench, the Assembler, the Compost Bin, Grow Cells) also
+ * Bench, the Kitchen, the Assembler, the Compost Bin, Grow Cells) also
  * use what is in Storage lockers standing right next to them, so a base can keep its materials in lockers and still
  * craft and feed machines without carrying everything.
  *
@@ -20,6 +20,7 @@ export const NEARBY_REACH = MACHINE_DATA.storage_1?.w ?? 1.06;
 export const USES_NEARBY: ReadonlySet<string> = new Set([
   'workbench',
   'menders_bench',
+  'kitchen',
   'assembler',
   'compost_bin',
   'grow_cell',

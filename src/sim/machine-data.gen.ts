@@ -921,6 +921,24 @@ export const MACHINE_DATA: Record<string, MachineData> = {
     ],
     "emitters": []
   },
+  "kitchen": {
+    "glb": "mach_kitchen",
+    "family": "kitchen",
+    "level": 0,
+    "label": "Kitchen",
+    "category": "life",
+    "w": 1.896,
+    "d": 1.013,
+    "h": 2.45,
+    "cx": 0.023,
+    "cz": -0.05,
+    "tris": 19720,
+    "clips": [
+      "anim_lid",
+      "anim_fan"
+    ],
+    "emitters": []
+  },
   "compost_bin": {
     "glb": "mach_compost_bin",
     "family": "compost_bin",
