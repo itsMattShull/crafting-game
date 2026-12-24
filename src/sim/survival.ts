@@ -70,6 +70,9 @@ function mult(p: PlayerState, key: 'airMult' | 'hazardMult' | 'waterMult'): numb
   return m;
 }
 
+/** Wearing a Compass: the heading strip and its markers show. */
+export const wearsCompass = (p: PlayerState): boolean => worn(p).some((g) => g.group === 'compass');
+
 export function inventorySlots(p: PlayerState): number {
   let n = BASE_INVENTORY_SLOTS;
   for (const g of worn(p)) if (g.slots) n += g.slots;

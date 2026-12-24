@@ -104,6 +104,7 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   // gear, in the order it unlocks
   { id: 'breather', cost: { scrap: 2, silica: 2, alloy: 1 }, station: 'workbench' },
   { id: 'filter_mk1', cost: { scrap: 1, silica: 2 }, station: 'workbench' },
+  { id: 'compass', cost: { scrap: 1, silica: 1, circuit: 1 }, station: 'workbench' },
   { id: 'pack_mk1', cost: { scrap: 2, polymer: 2, fiber: 2 }, station: 'workbench', unlock: 2_000 },
   { id: 'canteen', cost: { sea_glass: 1, polymer: 1, alloy: 1 }, station: 'workbench', unlock: 10_000 },
   {

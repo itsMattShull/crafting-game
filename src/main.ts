@@ -6,6 +6,10 @@ import { Physics } from './physics/physics';
 import { PlayerBody, type PlayerInput } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
 import { MachineRenderer, machineGlow, type MachineInstance } from './render/machines';
+import { BeaconRenderer } from './render/beacons';
+import { beaconColor, beaconName, compassMarkers, isBeacon } from './sim/beacons';
+import { createCompass } from './ui/compass';
+import { createBeaconPanel } from './ui/beacon';
 import { CropVisuals } from './render/crops';
 import { Mist } from './render/mist';
 import {
@@ -48,7 +52,7 @@ import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
 import { Viewmodel } from './render/viewmodel';
 import { TOOLS, WORKBENCH_RECIPES, craftsUnlockedBetween, starterItems, type ToolId } from './sim/items';
-import { inventorySlots } from './sim/survival';
+import { inventorySlots, wearsCompass } from './sim/survival';
 import { GroundItems, type GroundTarget } from './render/resources';
 import { createContainerUI } from './ui/container';
 import { createCrafterUI } from './ui/crafter';
@@ -235,6 +239,8 @@ water.material.uniforms.uFogColor.value = env.fog.color;
 
 const machines = new MachineRenderer();
 scene.add(machines.group);
+const beaconLights = new BeaconRenderer();
+scene.add(beaconLights.group);
 const crops = new CropVisuals();
 const mist = new Mist();
 scene.add(mist.points);
@@ -570,6 +576,7 @@ document.getElementById('hud')!.appendChild(machinePrompt);
 const hud = createHud(document.getElementById('hud')!);
 // top left: Vitality Index and the opening to-do list; centre: low water/air/health warnings
 const guide = createGuide(document.getElementById('hud')!);
+const compass = createCompass(document.getElementById('hud')!);
 guide.onDone = () => audio.play('ui-notify', { volume: 0.55 });
 const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }));
 const unlockPopup = createUnlockPopup();
@@ -669,6 +676,12 @@ const overlayHooks = {
   onClose: relock,
 };
 const logReader = createLogReader(overlayHooks);
+const beaconPanel = createBeaconPanel({
+  ...overlayHooks,
+  change: (id, label, color) => {
+    applyCommand(world, { type: 'setBeacon', id, label, color });
+  },
+});
 const comingSoon = createComingSoon(overlayHooks);
 const arkConsole = createArkConsole({
   ...overlayHooks,
@@ -1180,6 +1193,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyE') {
     const cache = !m && !door ? caches.aim(camera.position, fwd) : null;
     if (cache) openCache(cache);
+    else if (m && isBeacon(m)) beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
     else if (m && opensCrafter(m) && m.type !== 'grow_cell') {
       crafterUI.open(m.id, MACHINE_DATA[m.type].label);
     } else if (m && opensSlots(m)) {
@@ -1470,6 +1484,10 @@ addEventListener('mousedown', (e) => {
         openMachineSlots(m);
         return;
       }
+      if (m && close && isBeacon(m)) {
+        beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
+        return;
+      }
       if (viewmodel.held === 'shovel' && !m && tryCutGrass()) return;
       mouseHeld = true;
       if (viewmodel.held !== 'reclaimer') {
@@ -1560,6 +1578,7 @@ function machineText(m: Machine | null): string {
   if (!m) return '';
   const d = MACHINE_DATA[m.type];
   const parts = [`${d.label}${d.level ? ` · level ${d.level}` : ''}`];
+  if (isBeacon(m)) parts[0] = `Beacon · ${beaconName(m, world.machines)} · E name and colour`;
   if (m.type === 'grow_cell') {
     if (!m.crop) parts.push(`E plant ${cropPick} · C change crop · click to open`);
     else {
@@ -1935,7 +1954,10 @@ function frame(now: number) {
       );
     powerOk = p.ok;
     // wall screens redraw twice a second
-    if (++screenTick % 5 === 0 && world.machines.some((m) => MACHINE_DATA[m.type].procedural))
+    if (
+      ++screenTick % 5 === 0 &&
+      world.machines.some((m) => MACHINE_DATA[m.type].procedural?.endsWith('_screen'))
+    )
       drawScreens(world);
     if (containerUI.isOpen && containerUI.key?.startsWith('machine:') && ++containerTick % 5 === 0)
       containerUI.refresh();
@@ -2009,6 +2031,16 @@ function frame(now: number) {
   }
   buildings.animate(dt);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
+  beaconLights.update(dt, world.machines, machines.all, camera, env.night, env.grade.sat);
+  compass.update(
+    wearsCompass(world.player) && !isMenuOpen(),
+    wearsCompass(world.player) ? compassMarkers(world) : [],
+    camera.position.x,
+    player.pos.y,
+    camera.position.z,
+    yaw,
+    camera,
+  );
   crops.update(world.machines, machines.all, camera, gameClock);
   {
     const near: MachineInstance[] = [];
@@ -2191,6 +2223,7 @@ requestAnimationFrame(frame);
   heightAt: (x: number, z: number) => heightAt(x, z, world.seed),
   containerUI,
   crafterUI,
+  beaconPanel,
   backpack,
   buildMenu,
   viewmodel,

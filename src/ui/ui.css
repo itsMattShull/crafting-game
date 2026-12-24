@@ -1404,3 +1404,255 @@ body.slot-dragging,
 body.slot-dragging * {
   cursor: grabbing !important;
 }
+
+/* Compass strip (worn Compass gear): top centre, ticks and markers slide with the view */
+#compass {
+  position: fixed;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(640px, 44vw);
+  height: 84px;
+  pointer-events: none;
+  z-index: 11;
+  font-family: system-ui, sans-serif;
+  color: #e9f1ee;
+}
+#compass[hidden],
+body.ui-modal #compass,
+body.hud-off #compass,
+#beacon-tags[hidden],
+body.ui-modal #beacon-tags,
+body.hud-off #beacon-tags {
+  display: none;
+}
+#compass .cp-band {
+  position: absolute;
+  inset: 14px 0 auto 0;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(8, 16, 15, 0.62) 14%,
+    rgba(8, 16, 15, 0.62) 86%,
+    transparent
+  );
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+}
+#compass .cp-ticks,
+#compass .cp-marks {
+  position: absolute;
+  inset: 0;
+}
+#compass .cp-marks {
+  top: 14px;
+  height: 28px;
+}
+#compass .cp-tick {
+  position: absolute;
+  left: 0;
+  top: 21px;
+  width: 1px;
+  height: 6px;
+  margin-left: -0.5px;
+  background: rgba(233, 241, 238, 0.45);
+}
+#compass .cp-tick.ord,
+#compass .cp-tick.card {
+  top: 0;
+  height: 0;
+  background: none;
+}
+#compass .cp-tick span {
+  position: absolute;
+  top: 5px;
+  left: 0;
+  transform: translateX(-50%);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(233, 241, 238, 0.7);
+  text-shadow: 0 1px 3px #000c;
+}
+#compass .cp-tick.card span {
+  top: 3px;
+  font-size: 16px;
+  font-weight: 800;
+  color: #fff;
+}
+#compass .cp-tick.card:first-child span {
+  color: #ff9d7a;
+}
+#compass .cp-caret {
+  position: absolute;
+  left: 50%;
+  top: 42px;
+  width: 0;
+  height: 0;
+  margin-left: -5px;
+  border: 5px solid transparent;
+  border-bottom-color: #f3d98b;
+  transform: translateY(-100%);
+}
+#compass .cp-deg {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  font:
+    600 11px ui-monospace,
+    monospace;
+  color: #f3d98b;
+  text-shadow: 0 1px 3px #000c;
+}
+#compass .cp-mark {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transition: opacity 0.25s;
+}
+#compass .cp-shape {
+  width: 20px;
+  height: 20px;
+  margin-left: -20px;
+  transform: translateX(10px);
+  filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.6));
+}
+#compass .k-beacon .cp-shape {
+  filter: drop-shadow(0 0 5px currentColor) drop-shadow(0 0 2px #000);
+}
+#compass .cp-shape svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#compass .cp-dist {
+  margin-top: 7px;
+  font:
+    600 10px ui-monospace,
+    monospace;
+  white-space: nowrap;
+  color: rgba(233, 241, 238, 0.85);
+  text-shadow: 0 1px 3px #000;
+}
+#compass .cp-name {
+  order: 3;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: inherit;
+  text-shadow:
+    0 1px 3px #000,
+    0 0 6px #000a;
+  opacity: 0;
+  max-height: 0;
+  transition: opacity 0.3s;
+}
+#compass .cp-mark.named .cp-name {
+  opacity: 1;
+  max-height: 16px;
+}
+#compass .cp-mark.off {
+  opacity: 0.45;
+}
+#compass .cp-mark.off .cp-dist,
+#compass .cp-mark.off .cp-name,
+#compass .cp-mark.quiet .cp-dist,
+#compass .cp-mark.quiet .cp-name {
+  display: none;
+}
+#beacon-tags {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+.beacon-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: system-ui, sans-serif;
+  white-space: nowrap;
+  text-shadow:
+    0 1px 3px #000,
+    0 0 8px #000a;
+}
+.beacon-tag b {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border-left: 3px solid var(--c);
+  background: rgba(8, 16, 15, 0.55);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+.beacon-tag span {
+  margin-top: 2px;
+  font:
+    600 10px ui-monospace,
+    monospace;
+  color: var(--c);
+}
+
+/* Beacon name and colour panel (E on a beacon) */
+.beacon-panel .lore-panel {
+  width: min(420px, 90vw);
+}
+.beacon-panel input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0 14px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(233, 241, 238, 0.25);
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font:
+    600 16px system-ui,
+    sans-serif;
+  outline: none;
+}
+.beacon-panel input:focus {
+  border-color: rgba(243, 217, 139, 0.8);
+}
+.beacon-panel .bc-colors {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 8px;
+  margin: 6px 0 16px;
+}
+.beacon-panel .bc-colors button {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.5);
+  background: var(--c);
+  box-shadow: 0 0 8px var(--c);
+  cursor: pointer;
+}
+.beacon-panel .bc-colors button.on {
+  border-color: #fff;
+  box-shadow:
+    0 0 0 2px rgba(0, 0, 0, 0.6),
+    0 0 14px var(--c);
+}
+.beacon-panel .bc-done {
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #f3d98b;
+  color: #1a1407;
+  font:
+    700 15px system-ui,
+    sans-serif;
+  cursor: pointer;
+}

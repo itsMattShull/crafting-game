@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MACHINE_DATA, machineBox, type Machine, type MachineType } from '../sim/machines';
 import { buildScreenModel, type ScreenKind } from './screens';
+import { buildBeaconModel } from './beacons';
 
 /**
  * Machine models (public/models/machines, built by tools/build-machines.mjs). Each GLB has one material per
@@ -108,8 +109,8 @@ function mergeNode(node: THREE.Object3D) {
 
 const templates = new Map<string, Promise<MachineTemplate>>();
 
-function proceduralTemplate(kind: ScreenKind): MachineTemplate {
-  const root = buildScreenModel(kind);
+function proceduralTemplate(kind: ScreenKind | 'beacon'): MachineTemplate {
+  const root = kind === 'beacon' ? buildBeaconModel() : buildScreenModel(kind);
   const sphere = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
   return { root, clip: null, tris: 220, center: sphere.center, radius: sphere.radius };
 }
@@ -117,7 +118,7 @@ function proceduralTemplate(kind: ScreenKind): MachineTemplate {
 export function loadMachineTemplate(glb: string): Promise<MachineTemplate> {
   let p = templates.get(glb);
   if (!p && glb.startsWith('proc_')) {
-    p = Promise.resolve(proceduralTemplate(glb.slice(5) as ScreenKind));
+    p = Promise.resolve(proceduralTemplate(glb.slice(5) as ScreenKind | 'beacon'));
     templates.set(glb, p);
   }
   if (!p) {
