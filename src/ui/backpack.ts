@@ -5,6 +5,7 @@ import { GEAR_RECIPES, MAX_STACK, TOOLS, TOOL_RECIPES, type ToolId } from '../si
 import { itemMeta } from './itemmeta';
 import { iconHtml, makeTip, slotEl } from './slots';
 import { closeMenu, openMenu } from './uistate';
+import { LOG_COUNT, WARDEN_LOGS, type LogId } from '../sim/lore';
 
 export const STACK = MAX_STACK;
 
@@ -20,6 +21,10 @@ export interface BackpackHooks {
   craft(tool: ToolId): boolean;
   /** Craft a piece of gear (the Breather). */
   craftGear(id: string): boolean;
+  /** Warden logs found and key items held (the Warden Key); clicking a found log reads it. */
+  logs(): readonly string[];
+  keys(): readonly string[];
+  readLog(id: LogId): void;
   /** Called after the backpack closes so the game can re-grab the mouse. */
   onClose(): void;
   onOpen(): void;
@@ -57,7 +62,7 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
       <button class="bp-close" aria-label="Close" title="Close (Tab)">
         <svg viewBox="0 0 24 26" width="64" height="68"><polygon points="12,1.2 22.4,7 22.4,19 12,24.8 1.6,19 1.6,7" fill="#0b1316" fill-opacity=".7" stroke="#e9f2f0" stroke-width="1.2"/><path d="M8 9l8 8M16 9l-8 8" stroke="#e9f2f0" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
-      <section class="bp-inv"><h2>Inventory</h2><div class="bp-grid"></div><div class="bp-count"></div></section>
+      <section class="bp-inv"><h2>Inventory</h2><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-logs"></div></section>
       <section class="bp-gear"><h2>Gear</h2>
         <div class="bp-figure">${WARDEN}<div class="bp-gear-grid"></div>
           <div class="bp-craft"><h3>Craft</h3><div class="bp-craft-list"></div></div>
@@ -73,6 +78,32 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
 
   const tip = makeTip(root.querySelector<HTMLElement>('.bp-frame')!);
   const craftList = root.querySelector<HTMLElement>('.bp-craft-list')!;
+  const logList = root.querySelector<HTMLElement>('.bp-logs')!;
+  function renderLogs() {
+    const found = hooks.logs();
+    const n = WARDEN_LOGS.filter((l) => found.includes(l.id)).length;
+    logList.innerHTML = `<span class="bp-logs-h">Warden logs <b>${n} / ${LOG_COUNT}</b></span>`;
+    for (const l of WARDEN_LOGS) {
+      const have = found.includes(l.id);
+      const b = document.createElement('button');
+      b.className = 'bp-log' + (have ? '' : ' missing');
+      b.textContent = have ? l.title : '?';
+      b.title = have ? `${l.title} · ${l.author}, found at ${l.place}. Click to read` : 'Not found yet';
+      if (have)
+        b.addEventListener('click', () => {
+          api.close();
+          hooks.readLog(l.id);
+        });
+      logList.appendChild(b);
+    }
+    if (hooks.keys().includes('warden_key')) {
+      const k = document.createElement('span');
+      k.className = 'bp-log key';
+      k.textContent = 'Warden Key';
+      k.title = 'Opens the Vault Annex blast door';
+      logList.appendChild(k);
+    }
+  }
   const slot = (id: string | null, n: number, extra: string, onClick?: () => void) =>
     slotEl(tip, id, n, extra, onClick);
 
@@ -162,6 +193,7 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
     for (let i = 0; i < shown; i++) grid.appendChild(cells[i] ?? slot(null, 0, ''));
     count.textContent = `${used} / ${total} slots` + (total > BASE_INVENTORY_SLOTS ? ' (pack bonus)' : '');
     renderCraft();
+    renderLogs();
     gearGrid.innerHTML = '';
     for (let i = 0; i < GEAR_SLOTS; i++) {
       const id = p.gear[i] ?? null;

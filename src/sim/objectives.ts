@@ -6,6 +6,9 @@ import { LANDMARK_BY_ID, type LandmarkId } from './landmark-data';
 import { STARTER_CACHE } from './caches';
 import type { WorldState } from './world';
 import { COBALT_COST, SEA_GLASS_COST } from './recipes';
+import { ARK_VI_GATE, LOG_COUNT } from './lore';
+import { formatVi } from './vitality';
+import { arkState, canBuildArk, worldVi } from './world';
 
 const SEA_GLASS_FOR_CONDENSER = SEA_GLASS_COST.water_condenser;
 const COBALT_FOR_DESTROYER = COBALT_COST.destroyer;
@@ -18,6 +21,8 @@ export interface Objective {
   progress?: (w: WorldState) => string;
   /** a place to walk to: the HUD shows its distance and direction */
   goal?: { x: number; z: number; landmark: LandmarkId };
+  /** only listed once this is true (it must never turn false again, or the step would look finished) */
+  when?: (w: WorldState) => boolean;
 }
 
 /** Resources to reclaim for the "collect" step. */
@@ -80,9 +85,38 @@ export const OBJECTIVES: Objective[] = [
     progress: (w) => `${Math.min(COBALT_FOR_DESTROYER, w.items.cobalt ?? 0)}/${COBALT_FOR_DESTROYER}`,
     goal: lm('pumphouse'),
   },
+  {
+    // leaving the basin (Matt, 2026-12-23): three logs plus the Vi gate unlock the Seed Ark
+    id: 'logs',
+    text: 'Find the three Warden logs left in the basin',
+    when: (w) => (w.visited ?? []).includes('pumphouse') || (w.logs ?? []).length > 0,
+    done: (w) => (w.logs ?? []).length >= LOG_COUNT,
+    progress: (w) => `${Math.min(LOG_COUNT, (w.logs ?? []).length)}/${LOG_COUNT}`,
+  },
+  {
+    id: 'annex',
+    text: 'Open the Vault Annex with the Warden Key',
+    when: (w) => (w.keys ?? []).includes('warden_key'),
+    done: (w) => !!w.annexOpen,
+  },
+  {
+    id: 'vi_gate',
+    text: `Restore the basin to ${formatVi(ARK_VI_GATE)}`,
+    when: (w) => (w.visited ?? []).includes('pumphouse') || (w.logs ?? []).length > 0,
+    done: (w) => worldVi(w) >= ARK_VI_GATE,
+    progress: (w) => `${Math.min(100, Math.floor((worldVi(w) / ARK_VI_GATE) * 100))}%`,
+  },
+  {
+    id: 'ark',
+    text: 'Build the Seed Ark at the Launch Platform',
+    when: (w) => canBuildArk(w) || !!w.ark?.built,
+    done: (w) => arkState(w).built,
+    goal: lm('launch_platform'),
+  },
 ];
 
-export const openObjectives = (w: WorldState): Objective[] => OBJECTIVES.filter((o) => !o.done(w));
+export const openObjectives = (w: WorldState): Objective[] =>
+  OBJECTIVES.filter((o) => !o.done(w) && (!o.when || o.when(w)));
 
 /** Landmarks the player is close enough to count as reached and has not been credited with yet. */
 export function reachedLandmarks(w: WorldState, x: number, z: number): LandmarkId[] {

@@ -778,17 +778,24 @@ body.ui-modal #guide {
   padding: 0;
 }
 
-/* the frame-rate badge and stats moved to the top right, under the food line, to make room for the Vi */
+/* top right: the frame-rate badge first, the food line under it. The frame stats only show with F3 (details). */
 #fps {
   left: auto;
   right: 16px;
+  top: 14px;
+}
+#machine-hud {
   top: 46px;
 }
 #hud #stats {
+  display: none;
   left: auto;
   right: 18px;
-  top: 74px;
+  top: 78px;
   text-align: right;
+}
+body.perf-detail #hud #stats {
+  display: block;
 }
 
 /* ---- low-vitals warning: centre of the screen, fades in and out ------------------------------------ */
@@ -1025,4 +1032,222 @@ body.ui-modal #guide {
 #crafter-ui .bp-frame.three .cr-list {
   width: 100%;
   max-width: 440px;
+}
+
+/* ---- Warden logs, Seed Ark console, "coming soon" (ui/lore.ts) ---- */
+.lore-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at center, rgba(40, 24, 12, 0.5), rgba(10, 8, 6, 0.85));
+  backdrop-filter: blur(3px);
+  color: #eef3f1;
+  font-family: system-ui, sans-serif;
+  pointer-events: auto;
+}
+.lore-overlay[hidden] {
+  display: none;
+}
+.lore-panel {
+  position: relative;
+  width: min(620px, 92vw);
+  max-height: 88vh;
+  overflow: auto;
+  padding: 30px 38px 24px;
+  box-sizing: border-box;
+  background: linear-gradient(160deg, rgba(42, 36, 28, 0.94), rgba(22, 20, 17, 0.94));
+  border: 1px solid rgba(233, 214, 170, 0.35);
+  clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+}
+.lore-log .lore-panel {
+  background: linear-gradient(160deg, rgba(222, 208, 176, 0.97), rgba(196, 180, 146, 0.97));
+  color: #2a2118;
+  border-color: rgba(60, 40, 20, 0.5);
+}
+.lore-close {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 400 30px system-ui;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.lore-close:hover {
+  opacity: 1;
+}
+.lore-panel h2 {
+  margin: 4px 0 2px;
+  font:
+    600 28px Georgia,
+    serif;
+}
+.lore-panel h3 {
+  margin: 18px 0 8px;
+  font: 600 16px system-ui;
+  font-variant: small-caps;
+  letter-spacing: 0.06em;
+  opacity: 0.85;
+}
+.lore-found {
+  font: 600 13px system-ui;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #c9923a;
+}
+.lore-log .lore-found {
+  color: #8a5e1c;
+}
+.lore-by {
+  margin-bottom: 14px;
+  font:
+    italic 14px Georgia,
+    serif;
+  opacity: 0.75;
+}
+.lore-panel p {
+  margin: 0 0 12px;
+  font:
+    17px/1.55 Georgia,
+    serif;
+}
+.lore-key {
+  margin: 14px 0 4px;
+  padding: 8px 12px;
+  border-left: 3px solid #8a5e1c;
+  background: rgba(138, 94, 28, 0.14);
+  font: 15px system-ui;
+}
+.lore-hint {
+  margin-top: 16px;
+  font: 13px system-ui;
+  opacity: 0.6;
+}
+.ark-req > div {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font: 16px system-ui;
+}
+.ark-tick {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 3px;
+  font-size: 13px;
+}
+.ark-tick.ok {
+  background: #3f8a5c;
+  border-color: #9fe0b0;
+}
+.ark-mats {
+  display: grid;
+  gap: 4px;
+}
+.ark-mat {
+  display: grid;
+  grid-template-columns: 36px 1fr 64px 86px;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 6px;
+  background: rgba(255, 255, 255, 0.04);
+  font: 15px system-ui;
+}
+.ark-mat .ic {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 4px;
+}
+.ark-mat .ic img,
+.ark-mat .ic svg {
+  width: 100%;
+  height: 100%;
+}
+.ark-mat .n {
+  font-weight: 600;
+  text-align: right;
+}
+.ark-mat .pk {
+  font-size: 13px;
+  opacity: 0.7;
+}
+.ark-mat.full .n {
+  color: #9fe0b0;
+}
+.ark-action {
+  margin-top: 18px;
+}
+.ark-note {
+  font: 14px/1.5 system-ui !important;
+  opacity: 0.8;
+}
+.ark-btn {
+  width: 100%;
+  padding: 12px;
+  margin-bottom: 10px;
+  color: inherit;
+  font: 600 17px system-ui;
+  background: linear-gradient(145deg, rgba(150, 150, 150, 0.4), rgba(100, 100, 100, 0.35));
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  cursor: pointer;
+}
+.ark-btn.go {
+  border-color: #9fe0b0;
+  background: linear-gradient(145deg, rgba(90, 150, 110, 0.65), rgba(60, 110, 80, 0.6));
+}
+.ark-btn.go:hover {
+  filter: brightness(1.2);
+}
+.ark-btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* Warden logs row in the backpack, under the slot count */
+.bp-logs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+  font: 14px system-ui;
+}
+.bp-logs-h {
+  margin-right: 4px;
+  opacity: 0.85;
+}
+.bp-log {
+  padding: 3px 10px;
+  color: inherit;
+  font: 13px system-ui;
+  background: rgba(233, 214, 170, 0.14);
+  border: 1px solid rgba(233, 214, 170, 0.45);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.bp-log:hover {
+  background: rgba(233, 214, 170, 0.3);
+}
+.bp-log.missing {
+  min-width: 26px;
+  cursor: default;
+  opacity: 0.45;
+}
+.bp-log.key {
+  cursor: default;
+  border-color: rgba(201, 146, 58, 0.8);
+  color: #f0c27a;
 }

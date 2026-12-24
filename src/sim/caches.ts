@@ -4,8 +4,9 @@
  * which ones the player has already opened (`world.collected`).
  */
 import { hash2 } from './rng';
-import { LANDMARKS } from './landmark-data';
-import { heightAt, normalAt } from './terrain';
+import { LANDMARKS, LANDMARK_BY_ID } from './landmark-data';
+import { heightAt, landmarkFloor, localToWorld, normalAt } from './terrain';
+import { LOG_SITES, type LogId } from './lore';
 import type { Items } from './items';
 
 export type CacheKind =
@@ -25,7 +26,12 @@ export interface CacheSite {
   y: number;
   rot: number;
   loot: Items;
+  /** a Warden Cache holding one of the three Warden logs (sim/lore.ts) */
+  log?: LogId;
 }
+
+/** What a log's Warden Cache holds besides the log itself. */
+const LOG_LOOT: Items = { alloy: 2, circuit: 1, cell: 1 };
 
 // Small hauls: every item takes its own slot (MAX_STACK = 1), so a full cache is a full trip home.
 const LOOT: Record<CacheKind, [string, number, number][]> = {
@@ -190,9 +196,30 @@ export function cacheSites(seed: number): CacheSite[] {
       }
     });
   });
+  // 6. the three Warden log caches, at fixed spots inside or beside their landmarks (sim/lore.ts). Appended last so
+  //    earlier cache ids keep their meaning in older saves.
+  for (const s of LOG_SITES) {
+    const def = LANDMARK_BY_ID[s.landmark];
+    const base = def.sameAs ? LANDMARK_BY_ID[def.sameAs] : def;
+    const [x, z] = localToWorld(base, s.lx, s.lz);
+    out.push({
+      id: out.length + 1,
+      kind: 'warden_cache',
+      x,
+      z,
+      y: landmarkFloor(base.id, seed) + 0.02 + s.ly,
+      rot: base.rot + s.rot,
+      loot: { ...LOG_LOOT },
+      log: s.log,
+    });
+  }
   cache.set(seed, out);
   return out;
 }
+
+/** The Warden Cache that holds a given log. */
+export const logCache = (seed: number, log: LogId): CacheSite | undefined =>
+  cacheSites(seed).find((c) => c.log === log);
 
 /**
  * Walking routes from the Vault airlock to the landmarks, as polylines (the Pumphouse route goes round the north
