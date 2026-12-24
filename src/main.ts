@@ -3,6 +3,7 @@ import { loadRockKit } from './render/rocks';
 import { loadVegKit } from './render/vegkit';
 import { GroundCover } from './render/groundcover';
 import { GroveRenderer } from './render/grove';
+import { HiveFx, type HiveView } from './render/hive';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
 import { PlayerBody, type PlayerInput } from './physics/player';
@@ -113,6 +114,13 @@ import {
   FIBER_PER_COMPOST,
   extractChoices,
   isCondenser,
+  isHive,
+  hiveFlowers,
+  busyHives,
+  HIVE_RADIUS,
+  HIVE_SLOTS,
+  HIVE_SEED_SECONDS,
+  MEADOW_SECONDS,
   isDestroyer,
   breatherAt,
   cuttableGrassAt,
@@ -213,6 +221,16 @@ scene.add(groundCover.group);
       z: Number(z),
     });
   });
+// Pollinator Hives: wildflowers spreading out from the Bloomers in reach, and bees flying between them
+const hiveFx = new HiveFx(
+  terrain.terraform,
+  (x, z) => heightAt(x, z, world.seed),
+  (x, y, z) =>
+    y < waterLevel.value + 0.1 ||
+    nearStructure(world.structures, x, z, 0.6) ||
+    nearMachine(world.machines, x, z, 0.4),
+);
+scene.add(hiveFx.group);
 // Sapling Nursery trees: the only living trees (sim/grove.ts); they keep out of rocks and the dead trees
 const grove = new GroveRenderer(terrain.terraform);
 scene.add(grove.group);
@@ -731,6 +749,7 @@ const containerUI = createContainerUI(document.body, {
     const m = machineOfKey(k);
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
+    if (m && isHive(m)) return 'The bees fill the Hive with Seeds: take them out';
     if (m && isDestroyer(m)) return null;
     return 'The Extractor fills itself: take things out';
   },
@@ -747,7 +766,8 @@ const containerUI = createContainerUI(document.body, {
       };
     }
     const m = machineOfKey(k);
-    if (!m || (!isExtractor(m) && !isCompost(m) && !isCondenser(m) && !isDestroyer(m))) return null;
+    if (!m || (!isExtractor(m) && !isCompost(m) && !isCondenser(m) && !isDestroyer(m) && !isHive(m)))
+      return null;
     if (isDestroyer(m)) {
       const n = slotsUsed(world.containers[k] ?? {});
       return {
@@ -765,6 +785,7 @@ const containerUI = createContainerUI(document.body, {
     const lvl = levelOfMachine(m);
     if (!m.working)
       return { status: "No power: the zone's machines need more energy than its generators make" };
+    if (isHive(m)) return { status: hiveStatus(m) };
     if (isCondenser(m)) {
       const full = (m.progress ?? 0) >= CONDENSER_SECONDS;
       return {
@@ -852,6 +873,7 @@ function machineOfKey(k: string): Machine | null {
 /** Machines whose slots open on E or left click. */
 const opensSlots = (m: Machine) =>
   MACHINE_DATA[m.type].family === 'storage' ||
+  isHive(m) ||
   isExtractor(m) ||
   isCompost(m) ||
   isCondenser(m) ||
@@ -1629,6 +1651,38 @@ function currentAim(): {
   return { hit, machine, aimX, aimZ };
 }
 
+/** Hive wildflowers and bees, and their buzz when the player is close to a Hive with bees out. */
+function updateHives(dt: number) {
+  const busy = busyHives(world.machines);
+  const views: HiveView[] = [];
+  let buzz = 0;
+  for (const m of world.machines) {
+    if (!isHive(m)) continue;
+    views.push({
+      id: m.id,
+      x: m.x,
+      y: m.y,
+      z: m.z,
+      top: m.y + MACHINE_DATA[m.type].h * 0.8,
+      meadow: m.meadow ?? 0,
+      busy: busy.includes(m),
+      bloomers: hiveFlowers(world.machines, m).map((b) => ({
+        x: b.x,
+        z: b.z,
+        level: Math.max(1, MACHINE_DATA[b.type].level || 1),
+      })),
+    });
+  }
+  const night = world.time < 6 || world.time > 19.5;
+  hiveFx.update(views, isPaused() ? 0 : dt, night);
+  for (const v of views) {
+    if (!hiveFx.beesOut(v.id)) continue;
+    const d = Math.hypot(v.x - player.pos.x, v.z - player.pos.z);
+    buzz = Math.max(buzz, Math.pow(Math.max(0, 1 - d / 11), 2));
+  }
+  audio.sustain('bee-buzz', buzz > 0.01 && !isPaused(), { volume: buzz * 0.55 });
+}
+
 /** One line about the machine under the crosshair, and the food counter. */
 function machineText(m: Machine | null): string {
   if (!m) return '';
@@ -1663,10 +1717,24 @@ function machineText(m: Machine | null): string {
   }
   if (d.family === 'breather') parts.push(m.working ? `air within ${BREATHER_RADIUS} m` : 'no air');
   if (isNursery(m)) parts.push(nurseryStatus(world, m));
+  if (isHive(m)) parts.push(hiveStatus(m));
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage' || d.family === 'extractor')
     parts.push('U upgrade · J downgrade');
   if (buildMode) parts.push('F take apart');
   return parts.join(' · ');
+}
+/** What a Pollinator Hive is doing, for its screen and the crosshair. */
+function hiveStatus(m: Machine): string {
+  if (!m.working) return "No power: the zone's machines need more energy than its generators make";
+  if (!hiveFlowers(world.machines, m).length)
+    return `No flowers nearby: build a Flower Bloomer within ${HIVE_RADIUS} m`;
+  const n = world.containers[`machine:${m.id}`]?.seed ?? 0;
+  const spread = Math.round(((m.meadow ?? 0) / MEADOW_SECONDS) * 100);
+  const seeds =
+    n >= HIVE_SLOTS
+      ? 'full of Seeds: take some out'
+      : `next Seed in ${Math.max(1, Math.ceil(HIVE_SEED_SECONDS - (m.progress ?? 0)))}s`;
+  return `Bees out · wildflowers ${spread}% spread · ${seeds}`;
 }
 let hudKey = '';
 
@@ -2028,6 +2096,7 @@ function frame(now: number) {
     if (MACHINE_DATA[m.type].family === 'grass') groundCover.setFullness(`m${m.id}`, grassFullness(m));
   groundCover.update(dt);
   grove.update(world.trees ?? [], camera.position, dt);
+  updateHives(dt);
   if (grove.solidsKey !== groveSolids) {
     groveSolids = grove.solidsKey;
     physics.setProps('grove', grove.solids);
@@ -2290,6 +2359,7 @@ requestAnimationFrame(frame);
   torchLight: torch,
   groundItems,
   grove,
+  hiveFx,
   isMenuOpen,
   isPaused,
   state: () => ({
