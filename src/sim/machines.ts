@@ -50,6 +50,8 @@ export interface Machine {
   meadow?: number;
   /** Pollinator Hive: seconds towards its next jar of Honey (sim/production.ts). */
   honey?: number;
+  /** Animal Habitat: dune hoppers living round it (up to HOPPER_MAX, sim/production.ts). */
+  hoppers?: number;
   /** Algae Tower: seconds its crust has been spreading (stops at CRUST_SECONDS) */
   crust?: number;
   /** Sapling Nursery: its last try found no open, flat ground above the lake line to plant on. */

@@ -4,6 +4,7 @@ import { loadVegKit } from './render/vegkit';
 import { GroundCover } from './render/groundcover';
 import { GroveRenderer } from './render/grove';
 import { HiveFx, type HiveView } from './render/hive';
+import { HabitatFx, type HabitatView } from './render/habitat';
 import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
@@ -144,6 +145,13 @@ import {
   isHive,
   isAlgae,
   crustOf,
+  isHabitat,
+  habitatGrass,
+  hoppersOf,
+  HABITAT_RADIUS,
+  GRASS_RADIUS,
+  HOPPER_MAX,
+  HOPPER_SECONDS,
   ALGAE_RADIUS,
   ALGAE_SLOTS,
   ALGAE_SECONDS,
@@ -277,6 +285,16 @@ scene.add(hiveFx.group);
 // Algae Towers: crust on the ground and rocks, clear air, spores
 const algaeFx = new AlgaeFx((x, z) => heightAt(x, z, world.seed), ALGAE_RADIUS);
 scene.add(algaeFx.group);
+// Animal Habitats: dune hoppers grazing round them
+const habitatFx = new HabitatFx(
+  (x, z) => heightAt(x, z, world.seed),
+  (x, y, z) =>
+    y < waterLevel.value + 0.1 ||
+    nearStructure(world.structures, x, z, 0.6) ||
+    nearMachine(world.machines, x, z, 0.5),
+);
+scene.add(habitatFx.group);
+void habitatFx.load();
 // Sapling Nursery trees: the only living trees (sim/grove.ts); they keep out of rocks and the dead trees
 const grove = new GroveRenderer(terrain.terraform);
 scene.add(grove.group);
@@ -1942,6 +1960,58 @@ function updateHives(dt: number) {
   audio.sustain('bee-buzz', buzz > 0.01 && !isPaused(), { volume: buzz * 0.55 });
 }
 
+/** Dune hoppers round each Animal Habitat, and their chirps and paw thumps when the player is close. */
+const hopperLast = { x: 0, z: 0 };
+function updateHabitats(dt: number) {
+  const views: HabitatView[] = [];
+  for (const m of world.machines) {
+    if (!isHabitat(m)) continue;
+    views.push({
+      id: m.id,
+      x: m.x,
+      y: m.y,
+      z: m.z,
+      rot: m.rot,
+      hoppers: hoppersOf(m),
+      grass: habitatGrass(world.machines, m).map((g) => ({
+        x: g.x,
+        z: g.z,
+        r: GRASS_RADIUS[Math.max(1, MACHINE_DATA[g.type].level || 1) - 1] ?? 6,
+      })),
+    });
+  }
+  const step = isPaused() ? 0 : dt;
+  const speed = step > 0 ? Math.hypot(player.pos.x - hopperLast.x, player.pos.z - hopperLast.z) / step : 0;
+  hopperLast.x = player.pos.x;
+  hopperLast.z = player.pos.z;
+  const night = world.time < 6 || world.time > 19.5;
+  const sounds = habitatFx.update(
+    views,
+    step,
+    night,
+    new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z),
+    speed,
+    camera.position,
+  );
+  for (const snd of sounds)
+    audio.play(snd.id, {
+      pos: snd.pos,
+      volume: (snd.id === 'hopper-hop' ? 0.35 : 0.45) * Math.max(0.15, 1 - snd.dist / 14),
+      jitter: 0.08,
+    });
+}
+
+/** What an Animal Habitat is doing, for the crosshair. */
+function habitatStatus(m: Machine): string {
+  const n = hoppersOf(m);
+  const out = n ? `${n} dune hopper${n === 1 ? '' : 's'} living here` : 'no hoppers yet';
+  if (!habitatGrass(world.machines, m).length)
+    return `${out} · No grass nearby: build a Grass Spreader within ${HABITAT_RADIUS} m`;
+  if (!m.working) return `${out} · No power: no new hoppers come`;
+  if (n >= HOPPER_MAX) return `${out} (all ${HOPPER_MAX})`;
+  return `${out} · next in ${Math.max(1, Math.ceil(HOPPER_SECONDS - (m.progress ?? 0)))}s`;
+}
+
 /** Algae Tower crust, clear air and spores. */
 function updateAlgae(dt: number) {
   const views: AlgaeView[] = [];
@@ -2019,6 +2089,7 @@ function machineText(m: Machine | null): string {
   if (isNursery(m)) parts.push(nurseryStatus(world, m));
   if (isHive(m)) parts.push(hiveStatus(m));
   if (isAlgae(m)) parts.push(algaeStatus(m));
+  if (isHabitat(m)) parts.push(habitatStatus(m));
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage' || d.family === 'extractor')
     parts.push('U upgrade · J downgrade');
   if (buildMode) parts.push('F take apart');
@@ -2408,6 +2479,7 @@ function frame(now: number) {
   grove.update(world.trees ?? [], camera.position, dt);
   updateHives(dt);
   updateAlgae(dt);
+  updateHabitats(dt);
   if (grove.solidsKey !== groveSolids) {
     groveSolids = grove.solidsKey;
     physics.setProps('grove', grove.solids);
@@ -2693,6 +2765,7 @@ requestAnimationFrame(frame);
   groundItems,
   grove,
   hiveFx,
+  habitatFx,
   algaeFx,
   isMenuOpen,
   isPaused,

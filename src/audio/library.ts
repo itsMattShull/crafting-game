@@ -655,6 +655,42 @@ function kitchenSizzle(): Buf {
   return D.lp(out, 9000);
 }
 
+/** A dune hopper's call: two or three quick, soft rising squeaks with a little flutter, like a small desert rodent. */
+function hopperChirp(): Buf {
+  const rng = new Rng(523);
+  const out = D.buf(0.45);
+  const n = 3;
+  for (let i = 0; i < n; i++) {
+    const f = rng.range(2300, 2800) * (1 - i * 0.04);
+    const len = rng.range(0.05, 0.075);
+    const env = (t: number) => Math.pow(Math.sin(Math.PI * Math.min(1, t / len)), 1.4);
+    const sq = D.chirp(f * 0.82, f * 1.18, len, env, 0.06, 70);
+    D.mixInto(out, sq, 0.02 + i * rng.range(0.085, 0.11), i === 0 ? 1 : 0.75);
+    // a breathy edge under each squeak
+    D.mixInto(
+      out,
+      D.mul(D.hp(D.lp(D.white(len, rng), 5200), 1800), (t) => 0.06 * env(t)),
+      0.02 + i * 0.095,
+      1,
+    );
+  }
+  return D.lp(out, 6000);
+}
+/** A dune hopper landing a bound: a light double paw thump on sand with a short sandy brush. */
+function hopperHop(): Buf {
+  const rng = new Rng(611);
+  const out = D.buf(0.22);
+  D.mixInto(out, thump(150, 0.08, 0.018, 0.6), 0, 0.9);
+  D.mixInto(out, thump(120, 0.08, 0.02, 0.6), 0.028, 0.7);
+  D.mixInto(
+    out,
+    D.mul(D.bp(D.pink(0.16, rng), 1400, 0.9), (t) => Math.exp(-t / 0.035) * 0.35),
+    0.005,
+    1,
+  );
+  return D.lp(out, 3500);
+}
+
 function destroyerShred(): Buf {
   const rng = new Rng(117);
   const len = 2.3;
@@ -1024,6 +1060,20 @@ const interaction: SoundDef[] = [
     title: 'Kitchen cooks a dish',
     desc: 'About two and a half seconds: food hits a hot pan and sizzles with a dense crackle over hissing oil that settles, the pot beside it bubbles softly, and its lid rattles twice on the rim. Plays when a honey food is cooked at the Kitchen.',
     make: () => finishShot(D.mono(D.reverb(kitchenSizzle(), 0.06, 0.6, 0.5, 0.2)), 0.6, 0.15),
+  },
+  {
+    id: 'hopper-chirp',
+    category: 'Regrowth moments',
+    title: 'Dune hopper chirp',
+    desc: 'Two or three quick, soft rising squeaks around 2.3-2.8 kHz with a slight flutter and a breathy edge, about a third of a second: a small desert hopper calling, looking up at you or startled. Plays when you are close.',
+    make: () => finishShot(D.mono(D.reverb(hopperChirp(), 0.05, 0.5, 0.45, 0.12)), 0.5, 0.06),
+  },
+  {
+    id: 'hopper-hop',
+    category: 'Regrowth moments',
+    title: 'Dune hopper landing',
+    desc: 'A light double paw thump on sand around 120-150 Hz with a short sandy brush, a fifth of a second. Plays on each landing of a nearby hopper.',
+    make: () => finishShot(hopperHop(), 0.45, 0.04),
   },
   {
     id: 'bee-buzz',

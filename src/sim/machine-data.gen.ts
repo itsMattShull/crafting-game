@@ -1100,14 +1100,14 @@ export const MACHINE_DATA: Record<string, MachineData> = {
     "level": 0,
     "label": "Animal Habitat",
     "category": "life",
-    "w": 2.5,
-    "d": 1.9,
-    "h": 0.975,
-    "cx": 0,
-    "cz": 0,
-    "tris": 4720,
+    "w": 2.632,
+    "d": 2.598,
+    "h": 1.58,
+    "cx": -0.035,
+    "cz": 0.005,
+    "tris": 10712,
     "clips": [
-      "anim_creature"
+      "anim_vane"
     ],
     "emitters": []
   },

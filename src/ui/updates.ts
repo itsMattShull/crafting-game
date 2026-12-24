@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The Animal Habitat (Q, Life) is now a burrow warren. Build it within 25 m of a Grass Spreader and dune hoppers move in, up to four: they graze, hop about, sit up to watch you, scatter if you run at them and sleep on its straw at night.',
   'New Science Bench (Q, Industry): culture Bacteria from Algae and a Water Flask, then mix Fertilizer from Bacteria, plant fiber and compost. Fertilizer feeds the new Grow Cell Mk2 (two beds) and Farm Plot (four outdoor beds), which grow faster and give 2 to 3 food per bed.',
   'The Pollinator Hive now fills jars of Honey too. Build a Kitchen (Q, Life) to cook it with your crops into Honey Berry Tarts, Honey-Roast Potatoes and Stuffed Gourds, which fill you up more and leave you Well Fed. Food in your pack now shows as real pictures of each dish.',
   'New Take all button on caches, lockers and machines moves everything into your backpack. Items now close up with no empty gaps between them, and the game no longer goes full screen when you start. Close menus with Tab, E or a right click so you keep the mouse.',

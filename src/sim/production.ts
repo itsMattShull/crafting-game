@@ -99,6 +99,15 @@ export const MEADOW_SECONDS = 900;
 export const POLLEN_BOOST = 1.25;
 
 /**
+ * Animal Habitat (Matt, 2026-12-24): dune hoppers live in a HABITAT_RADIUS disc round it, but only while a Grass Spreader
+ * stands inside that disc for them to graze. The first hopper comes out as soon as it works; one more joins every
+ * HOPPER_SECONDS up to HOPPER_MAX. Without power or grass they stay in (render/habitat.ts draws them).
+ */
+export const HABITAT_RADIUS = 25;
+export const HOPPER_MAX = 4;
+export const HOPPER_SECONDS = 180;
+
+/**
  * Algae Tower (Matt, 2026-12-24): over CRUST_SECONDS a damp green-teal crust spreads out from the tower to
  * ALGAE_RADIUS, and the dust haze inside that radius thins. The lake only arrives later, so the tower needs no water;
  * once the lake reaches its radius the water there tints with algae too.
@@ -136,6 +145,13 @@ export function pollenAt(hives: readonly Machine[], x: number, z: number): numbe
   for (const h of hives) if (Math.hypot(h.x - x, h.z - z) < HIVE_RADIUS) return POLLEN_BOOST;
   return 1;
 }
+export const isHabitat = (m: Pick<Machine, 'type'>) => family(m) === 'animal_habitat';
+/** The Grass Spreaders inside a Habitat's radius (its hoppers need at least one to graze). */
+export function habitatGrass(machines: readonly Machine[], hab: Pick<Machine, 'x' | 'z'>): Machine[] {
+  return machines.filter((m) => isGrassSpreader(m) && Math.hypot(m.x - hab.x, m.z - hab.z) < HABITAT_RADIUS);
+}
+/** Hoppers living round this Habitat (0 until it has worked with grass in reach). */
+export const hoppersOf = (m: Pick<Machine, 'hoppers'>) => Math.min(HOPPER_MAX, m.hoppers ?? 0);
 export const isAlgae = (m: Pick<Machine, 'type'>) => family(m) === 'algae_tower';
 /** How far a tower's crust has spread, 0..1. */
 export const crustOf = (m: Pick<Machine, 'crust'>) => Math.min(1, (m.crust ?? 0) / CRUST_SECONDS);
@@ -273,6 +289,22 @@ export function stepProduction(
         addTo(box, 'honey', 1);
         m.honey = 0;
       }
+    } else if (fam === 'animal_habitat') {
+      // no grass in reach: no new hoppers (the ones already living here stay)
+      if (habitatGrass(machines, m).length === 0) {
+        m.progress = 0;
+        continue;
+      }
+      if ((m.hoppers ?? 0) === 0) m.hoppers = 1;
+      if (m.hoppers! >= HOPPER_MAX) {
+        m.progress = 0;
+        continue;
+      }
+      m.progress = (m.progress ?? 0) + dt;
+      if (m.progress >= HOPPER_SECONDS) {
+        m.hoppers = m.hoppers! + 1;
+        m.progress = 0;
+      }
     } else if (fam === 'algae_tower') {
       m.crust = Math.min(CRUST_SECONDS, (m.crust ?? 0) + dt);
       const box = (boxes[`machine:${m.id}`] ??= {});
@@ -337,5 +369,6 @@ export function groundRadius(type: string): number {
   if (d.family === 'sapling_nursery') return NURSERY_RADIUS;
   if (d.family === 'pollinator_hive') return HIVE_RADIUS;
   if (d.family === 'algae_tower') return ALGAE_RADIUS;
+  if (d.family === 'animal_habitat') return HABITAT_RADIUS;
   return 0;
 }

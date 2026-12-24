@@ -253,7 +253,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   animal_habitat: {
     cost: { scrap: 14, silica: 10, fiber: 12 },
     unlock: 4_000_000,
-    text: 'A shelter for the first creatures to return.',
+    text: 'A warren for the first animals to return: dune hoppers live 25 m around it once a Grass Spreader stands in reach. One comes out at once and more join over time, up to 4. They graze, hop about and sleep on its straw at night.',
   },
   breather: {
     cost: { scrap: 8, silica: 4, circuit: 2 },
