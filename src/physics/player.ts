@@ -80,6 +80,11 @@ export class PlayerBody {
     this.pos.z = n.z;
   }
 
+  /** Height of the feet (bottom of the capsule). */
+  get feetY(): number {
+    return this.pos.y - (HALF + RADIUS);
+  }
+
   /** Eye position, interpolated between fixed steps. */
   eye(alpha: number): [number, number, number] {
     const k = (a: number, b: number) => a + (b - a) * alpha;

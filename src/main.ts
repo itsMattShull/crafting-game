@@ -46,6 +46,7 @@ import {
 import { BASIN_CENTRE, heightAt, landmarkFloor, worldToLocal } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
+import { BagRenderer } from './render/bags';
 import { Viewmodel } from './render/viewmodel';
 import { TOOLS, WORKBENCH_RECIPES, craftsUnlockedBetween, starterItems, type ToolId } from './sim/items';
 import { inventorySlots } from './sim/survival';
@@ -61,7 +62,7 @@ import { getSettings, onSettingsChange } from './settings';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
-import { stepVitals, respawnPlayer } from './sim/survival';
+import { stepVitals } from './sim/survival';
 import { createHud } from './ui/hud';
 import { createGuide } from './ui/guide';
 import { createVitalAlerts } from './ui/alerts';
@@ -335,6 +336,10 @@ void landmarks.loadRest();
 const caches = new CacheRenderer(world.seed);
 scene.add(caches.group);
 void caches.load();
+// bags dropped where the player died (sim: world.bags, contents in containers['bag:<id>'])
+const bags = new BagRenderer();
+scene.add(bags.group);
+void bags.load();
 const viewmodel = new Viewmodel();
 void viewmodel.load();
 const spawnX = SPAWN.x;
@@ -609,6 +614,7 @@ const packItems = () => {
 const moveSlot = (from: SlotRef, to: SlotRef): boolean => {
   const ok = applyCommand(world, { type: 'moveItem', from, to });
   if (ok) audio.play('place-item', { volume: 0.35, jitter: 0.08 });
+  if (ok) bagEmptied(from.inv);
   return ok;
 };
 const packGrid = () => slotGrid(world, PACK) ?? [];
@@ -712,6 +718,7 @@ const containerUI = createContainerUI(document.body, {
   take: (k, id) => {
     const ok = applyCommand(world, { type: 'transfer', container: k, id, dir: 'take' });
     if (ok) audio.play('pickup-small', { volume: 0.5, jitter: 0.06 });
+    if (ok) bagEmptied(k);
     return ok;
   },
   put: (k, id) => {
@@ -721,6 +728,7 @@ const containerUI = createContainerUI(document.body, {
   },
   refusePut: (k, id) => {
     if (containerAccepts(world, k, id)) return null;
+    if (k.startsWith('bag:')) return 'Nothing goes back in: take your things out of the bag';
     const m = machineOfKey(k);
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
@@ -728,6 +736,17 @@ const containerUI = createContainerUI(document.body, {
     return 'The Extractor fills itself: take things out';
   },
   machineInfo: (k) => {
+    if (k.startsWith('bag:')) {
+      const n = slotsUsed(world.containers[k] ?? {});
+      const room = inventorySlots(world.player) - slotsUsed(world.items, world.inventory);
+      return {
+        status:
+          room > 0
+            ? `What you were carrying when you blacked out · ${n} item${n === 1 ? '' : 's'} left`
+            : `Your backpack is full · ${n} item${n === 1 ? '' : 's'} still in the bag`,
+        actions: [{ id: 'take_all', label: 'Take all', disabled: room <= 0 }],
+      };
+    }
     const m = machineOfKey(k);
     if (!m || (!isExtractor(m) && !isCompost(m) && !isCondenser(m) && !isDestroyer(m))) return null;
     if (isDestroyer(m)) {
@@ -789,6 +808,12 @@ const containerUI = createContainerUI(document.body, {
     if (m) applyCommand(world, { type: 'setExtractorChoice', id: m.id, item: id });
   },
   act: (k, id) => {
+    if (k.startsWith('bag:') && id === 'take_all') {
+      if (applyCommand(world, { type: 'takeBag', id: Number(k.slice(4)) }))
+        audio.play('pickup-heavy', { volume: 0.6 });
+      bagEmptied(k);
+      return;
+    }
     const m = machineOfKey(k);
     if (m && id === 'destroy') applyCommand(world, { type: 'destroyItems', id: m.id });
   },
@@ -812,6 +837,15 @@ const containerUI = createContainerUI(document.body, {
   },
   onClose: relock,
 });
+/** Once a dropped bag has been emptied (the sim removes it), the transfer screen closes. */
+function bagEmptied(k: string) {
+  if (!k.startsWith('bag:') || (world.bags ?? []).some((b) => `bag:${b.id}` === k)) return;
+  // after the click handler has redrawn the screen
+  setTimeout(() => {
+    if (containerUI.key === k) containerUI.close();
+    toast('You got everything back from your bag', 'good');
+  }, 0);
+}
 function machineOfKey(k: string): Machine | null {
   if (!k.startsWith('machine:')) return null;
   return world.machines.find((x) => x.id === Number(k.slice(8))) ?? null;
@@ -1014,6 +1048,38 @@ function toast(text: string, tone: 'warn' | 'good' = 'warn') {
 }
 const vitalsToast = (text: string) => toast(text);
 
+// ---- Death: the pack drops as a bag where the player fell, and they wake in bay 7 (opening-hour design) ----------
+const blackout = document.createElement('div');
+blackout.style.cssText =
+  'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:38;transition:opacity 2.4s ease-in';
+document.body.appendChild(blackout);
+function blackOut() {
+  // where the feet were: the bag lies on whatever the player stood on (ground, a floor, a landmark deck)
+  const at = { x: player.pos.x, y: player.feetY, z: player.pos.z };
+  const before = (world.bags ?? []).length;
+  applyCommand(world, { type: 'die', ...at });
+  const dropped = (world.bags ?? []).length > before;
+  containerUI.close();
+  crafterUI.close();
+  if (backpack.isOpen) backpack.close();
+  player.teleport(spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
+  yaw = SPAWN.yawRad;
+  pitch = 0;
+  vitalAlerts.reset();
+  audio.play('alert-critical', { volume: 0.5 });
+  // wake up: the screen starts black and clears
+  blackout.style.transition = 'none';
+  blackout.style.opacity = '1';
+  void blackout.offsetWidth;
+  blackout.style.transition = 'opacity 2.4s ease-in';
+  blackout.style.opacity = '0';
+  vitalsToast(
+    dropped
+      ? 'You blacked out and woke up in the Vault. Your bag is where you fell: follow the amber light to get your things back'
+      : 'You blacked out and woke up in the Vault',
+  );
+}
+
 // ---- Reclaimer flashlight: F while holding the Reclaimer (outside build mode) toggles it -----------------------
 // One spot light that always exists, so switching it on or off never recompiles shaders (off = intensity 0). It
 // comes from the Reclaimer's side of the view and points through the crosshair. No shadow map: the light sits on the
@@ -1178,8 +1244,12 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyE') {
-    const cache = !m && !door ? caches.aim(camera.position, fwd) : null;
-    if (cache) openCache(cache);
+    const bag = !m && !door ? bags.aim(camera.position, fwd) : null;
+    const cache = !m && !door && !bag ? caches.aim(camera.position, fwd) : null;
+    if (bag) {
+      audio.play('pickup-small', { volume: 0.45 });
+      containerUI.open(`bag:${bag.id}`, 'Your dropped bag');
+    } else if (cache) openCache(cache);
     else if (m && opensCrafter(m) && m.type !== 'grow_cell') {
       crafterUI.open(m.id, MACHINE_DATA[m.type].label);
     } else if (m && opensSlots(m)) {
@@ -1901,13 +1971,7 @@ function frame(now: number) {
       oxygen: !!breatherAt(world.machines, px, pz),
       terraform: world.terraform,
     });
-    if (world.player.dead) {
-      respawnPlayer(world.player);
-      player.teleport(spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
-      yaw = SPAWN.yawRad;
-      vitalAlerts.reset();
-      vitalsToast('You blacked out and woke up back at the start');
-    }
+    if (world.player.dead) blackOut();
   });
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
@@ -1967,10 +2031,12 @@ function frame(now: number) {
   {
     camera.updateMatrixWorld();
     fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
-    const c = isMenuOpen() || buildMode ? null : caches.aim(camera.position, fwd);
-    const g = c || isMenuOpen() || buildMode ? null : groundAim();
+    const bag = isMenuOpen() || buildMode ? null : bags.aim(camera.position, fwd);
+    const c = bag || isMenuOpen() || buildMode ? null : caches.aim(camera.position, fwd);
+    const g = bag || c || isMenuOpen() || buildMode ? null : groundAim();
     let text = '';
-    if (c) {
+    if (bag) text = 'E  Open your dropped bag';
+    else if (c) {
       const opened = world.collected.includes(c.id);
       text = opened
         ? `E  Open ${CACHE_NAMES[c.kind] ?? 'cache'}`
@@ -1995,6 +2061,7 @@ function frame(now: number) {
     if (text) cachePrompt.textContent = text;
   }
   groundItems.update(player.pos.x, player.pos.z, world.gathered, world.drops, builtKey);
+  bags.update(dt, player.pos.x, player.pos.z, world.bags ?? []);
   updateReclaimer(dt);
   updateTorch(dt);
   {
@@ -2176,6 +2243,7 @@ requestAnimationFrame(frame);
   landmarks,
   machines,
   caches,
+  bags,
   physics,
   applyCommand,
   syncStructures,

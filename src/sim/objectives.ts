@@ -4,7 +4,7 @@
  */
 import { LANDMARK_BY_ID, type LandmarkId } from './landmark-data';
 import { STARTER_CACHE } from './caches';
-import type { WorldState } from './world';
+import type { Bag, WorldState } from './world';
 import { COBALT_COST, SEA_GLASS_COST } from './recipes';
 import { ARK_VI_GATE, LOG_COUNT } from './lore';
 import { formatVi } from './vitality';
@@ -22,6 +22,8 @@ export interface Objective {
   progress?: (w: WorldState) => string;
   /** a place to walk to: the HUD shows its distance and direction */
   goal?: { x: number; z: number; landmark: LandmarkId };
+  /** a place that moves (a dropped bag): the HUD shows its distance and direction while it returns one */
+  target?: (w: WorldState) => { x: number; z: number } | null;
   /** only listed once this is true (it must never turn false again, or the step would look finished) */
   when?: (w: WorldState) => boolean;
 }
@@ -34,7 +36,19 @@ export const VISIT_RADIUS = 40;
 const lm = (id: LandmarkId) => ({ x: LANDMARK_BY_ID[id].x, z: LANDMARK_BY_ID[id].z, landmark: id });
 const hasGear = (w: WorldState, id: string) => w.player.gear.includes(id) || (w.items[id] ?? 0) > 0;
 
+/** The newest dropped bag, if any. */
+const newestBag = (w: WorldState) =>
+  (w.bags ?? []).reduce<Bag | null>((a, b) => (!a || b.tick >= a.tick ? b : a), null);
+
 export const OBJECTIVES: Objective[] = [
+  {
+    // death drops the pack where the player fell (opening-hour design); this step leads them back to it
+    id: 'bag',
+    text: 'Get your things back from your dropped bag',
+    when: (w) => (w.bags ?? []).length > 0,
+    done: (w) => (w.bags ?? []).length === 0,
+    target: newestBag,
+  },
   {
     id: 'locker',
     text: 'Open the supply locker outside the airlock (E)',
