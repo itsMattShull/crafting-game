@@ -77,6 +77,17 @@ const LOOT: Record<CacheKind, [string, number, number][]> = {
     ['water_flask', 1, 1],
   ],
 };
+/**
+ * A piece of gear left in the Warden cache outside each landmark, so a long walk out pays with an upgrade you can
+ * wear on the way home (the rest are made at the Workbench as the basin's Vi rises). The Lantern is the first trip,
+ * so its cache holds the first bigger pack.
+ */
+export const WARDEN_GEAR: Partial<Record<string, string>> = {
+  lantern: 'pack_mk1',
+  pumphouse: 'canteen',
+  bone_orchard: 'filter_mk1',
+  launch_platform: 'filter_mk1',
+};
 const COMMON: CacheKind[] = [
   'salvage_crate_a',
   'salvage_crate_b',
@@ -174,7 +185,11 @@ export function cacheSites(seed: number): CacheSite[] {
       const r = 26 + hash2(i, 6, seed + l.z) * 16;
       const before = out.length;
       tryPlace('warden_cache', l.x + Math.sin(a) * r, l.z + Math.cos(a) * r, 8);
-      if (out.length > before) break;
+      if (out.length > before) {
+        const gear = WARDEN_GEAR[l.id];
+        if (gear) out[out.length - 1].loot[gear] = 1;
+        break;
+      }
     }
   }
   // 5. a few boxes along the way out to the landmarks, so a walk to the Lantern or round the ridge to the Pumphouse

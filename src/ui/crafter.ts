@@ -22,6 +22,8 @@ export interface CrafterOption {
   verb: string;
   /** why it cannot be done right now apart from missing materials (e.g. the bed is already growing) */
   blocked?: string;
+  /** not unlocked yet: shown on the card instead of the button word, e.g. "Unlocks at 2.00 kVi" */
+  locked?: string;
 }
 
 export interface CrafterView {
@@ -100,12 +102,13 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
     for (const r of view.options) {
       const have = (k: string) => (items[k] ?? 0) + (stored[k] ?? 0);
       const enough = Object.entries(r.cost).every(([k, n]) => have(k) >= n);
-      const ok = enough && !r.blocked;
+      const blocked = r.locked ?? r.blocked;
+      const ok = enough && !blocked;
       const meta = itemMeta(r.out);
       const carried = items[r.out] ?? 0;
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = 'cr-recipe' + (ok ? ' ok' : ' short');
+      card.className = 'cr-recipe' + (ok ? ' ok' : ' short') + (r.locked ? ' locked' : '');
       card.innerHTML = `<div class="out">${iconHtml(r.out)}</div><div class="body"><div class="nm">${r.label}<small>${
         carried ? ` · ${carried} carried` : ''
       }${stored[r.out] ? ` · ${stored[r.out]} stored` : ''}</small></div><div class="cost">${Object.entries(
@@ -118,10 +121,12 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
           const title = `${itemMeta(k).label}: needs ${n}, you have ${p} carried${s ? ` and ${s} stored nearby` : ''}`;
           return `<span class="${from.trim()}" title="${title}">${iconHtml(k)}<i>${n}</i></span>`;
         })
-        .join('')}</div></div><div class="st">${r.blocked ? '' : enough ? r.verb : 'Missing'}</div>`;
-      card.title = r.blocked ?? meta.desc ?? '';
+        .join(
+          '',
+        )}</div></div><div class="st">${r.locked ? `<span class="lock">${r.locked}</span>` : r.blocked ? '' : enough ? r.verb : 'Missing'}</div>`;
+      card.title = r.locked ? `${meta.desc ?? ''}\n${r.locked}` : (r.blocked ?? meta.desc ?? '');
       card.addEventListener('click', () => {
-        if (r.blocked) return say(r.blocked);
+        if (blocked) return say(blocked);
         if (!enough) return say('You are missing materials for that');
         const err = hooks.act(bench!, r.id);
         if (err) say(err);

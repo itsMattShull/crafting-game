@@ -1,8 +1,18 @@
 /** Passive gear: equipped into the backpack's gear slots, effect applies with nothing shown on the player. */
+
+/**
+ * Gear of one group does the same job at different tiers (Breather, Breather Mk2). Only one of a group is worn at
+ * a time, like Planet Crafter's backpack and oxygen tank: equipping a better tier swaps the old one into the pack.
+ */
+export type GearGroup = 'breather' | 'filter' | 'canteen' | 'pack';
+
 export interface GearDef {
   id: string;
   label: string;
   desc: string;
+  group: GearGroup;
+  /** 1 = first tier of its group */
+  tier: number;
   /** Multipliers on how fast things go wrong while outside (lower is better). */
   airMult?: number;
   hazardMult?: number;
@@ -17,20 +27,35 @@ export const GEAR: Record<string, GearDef> = {
     id: 'breather',
     label: 'Breather',
     desc: 'Black-cup mask that scrubs the thin air. Your air lasts four times as long outside (about 5 minutes).',
+    group: 'breather',
+    tier: 1,
     airMult: 0.25,
     color: '#2b2b30',
+  },
+  breather_mk2: {
+    id: 'breather_mk2',
+    label: 'Breather Mk2',
+    desc: 'The Breather rebuilt with a cobalt scrubber bed and a sea glass sight. Your air lasts eight times as long outside (about 10 minutes). Replaces the Breather.',
+    group: 'breather',
+    tier: 2,
+    airMult: 0.125,
+    color: '#3a4f7a',
   },
   filter_mk1: {
     id: 'filter_mk1',
     label: 'Dust Filter Mk1',
     desc: 'Clips into the Breather and catches the worst of the spores and dust. Slows hazard buildup by 40%.',
+    group: 'filter',
+    tier: 1,
     hazardMult: 0.6,
     color: '#8fb3a3',
   },
   canteen: {
     id: 'canteen',
     label: 'Cooling Canteen',
-    desc: 'Insulated flask harness. You lose water 35% slower.',
+    desc: 'Insulated flask harness with a sea glass cooling coil. You lose water 35% slower.',
+    group: 'canteen',
+    tier: 1,
     waterMult: 0.65,
     color: '#6fb8d6',
   },
@@ -38,18 +63,38 @@ export const GEAR: Record<string, GearDef> = {
     id: 'pack_mk1',
     label: 'Pack Mk1',
     desc: 'A sturdy frame pack. Adds 4 inventory slots.',
+    group: 'pack',
+    tier: 1,
     slots: 4,
     color: '#c98a3c',
   },
   pack_mk2: {
     id: 'pack_mk2',
     label: 'Pack Mk2',
-    desc: 'Reinforced frame with side pouches. Adds 8 inventory slots.',
+    desc: 'Reinforced cobalt frame with side pouches. Adds 8 inventory slots. Replaces the Pack Mk1.',
+    group: 'pack',
+    tier: 2,
     slots: 8,
     color: '#d6a24a',
+  },
+  pack_mk3: {
+    id: 'pack_mk3',
+    label: 'Pack Mk3',
+    desc: 'An expedition frame with a powered load lifter. Adds 12 inventory slots. Replaces the Pack Mk2.',
+    group: 'pack',
+    tier: 3,
+    slots: 12,
+    color: '#e0b860',
   },
 };
 
 export const GEAR_SLOTS = 8;
 export const BASE_INVENTORY_SLOTS = 24;
 export const isGear = (id: string): boolean => id in GEAR;
+
+/** Slot of the equipped gear of the same group as `id` (another tier, or the same item), or -1. */
+export function sameGroupSlot(gear: readonly (string | null)[], id: string): number {
+  const g = GEAR[id]?.group;
+  if (!g) return -1;
+  return gear.findIndex((x) => !!x && GEAR[x]?.group === g);
+}

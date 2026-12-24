@@ -75,22 +75,62 @@ export const GEAR_RECIPES: Record<string, Items> = {
   breather: { scrap: 2, silica: 2, alloy: 1 },
 };
 
+/** Where a recipe is made. Only the Workbench for now; later gear tiers may move to another station. */
+export type CraftStation = 'workbench';
+
+export interface CraftRecipe {
+  id: string;
+  cost: Items;
+  station: CraftStation;
+  /** Vi the basin needs before it can be made (0 or missing: from the start). Same scale as the build menu. */
+  unlock?: number;
+}
+
 /**
- * What the Workbench makes (left click it). One of the output per craft, from the basic ground resources, so a
- * player can turn what the Reclaimer gathers into parts. Costs are already sized for 1 item per slot.
+ * Everything made at a crafting station, one of the output per craft, from what the Reclaimer gathers. Costs are
+ * already sized for 1 item per slot. Gear upgrades unlock with Vi, like Planet Crafter's backpacks and oxygen tanks,
+ * and the later tiers need the zone's rare finds (Sea Glass round the Lantern, Cobalt Ore round the Pumphouse), so
+ * each upgrade is also a reason to go out exploring. To move a tier to another station, change its `station`.
  */
-export const WORKBENCH_RECIPES: { id: string; cost: Items }[] = [
+export const CRAFT_RECIPES: CraftRecipe[] = [
   // alloy is rare on the ground, so the bench smelts it from dust silica and scrap metal (Matt, 2026-12-22)
-  { id: 'alloy', cost: { scrap: 3, silica: 1 } },
-  { id: 'circuit', cost: { scrap: 1, silica: 1, alloy: 1 } },
-  { id: 'cell', cost: { alloy: 1, clay: 1, silica: 1 } },
-  { id: 'polymer', cost: { clay: 2 } },
-  { id: 'filter_mk1', cost: { scrap: 1, silica: 2 } },
-  { id: 'oxygen_canister', cost: { alloy: 1, cell: 1 } },
-  { id: 'breather', cost: { scrap: 2, silica: 2, alloy: 1 } },
+  { id: 'alloy', cost: { scrap: 3, silica: 1 }, station: 'workbench' },
+  { id: 'circuit', cost: { scrap: 1, silica: 1, alloy: 1 }, station: 'workbench' },
+  { id: 'cell', cost: { alloy: 1, clay: 1, silica: 1 }, station: 'workbench' },
+  { id: 'polymer', cost: { clay: 2 }, station: 'workbench' },
+  { id: 'oxygen_canister', cost: { alloy: 1, cell: 1 }, station: 'workbench' },
   // water crystals melt down into drinking water (Matt, 2026-12-16)
-  { id: 'water_flask', cost: { water_crystal: 2 } },
+  { id: 'water_flask', cost: { water_crystal: 2 }, station: 'workbench' },
+  // gear, in the order it unlocks
+  { id: 'breather', cost: { scrap: 2, silica: 2, alloy: 1 }, station: 'workbench' },
+  { id: 'filter_mk1', cost: { scrap: 1, silica: 2 }, station: 'workbench' },
+  { id: 'pack_mk1', cost: { scrap: 2, polymer: 2, fiber: 2 }, station: 'workbench', unlock: 2_000 },
+  { id: 'canteen', cost: { sea_glass: 1, polymer: 1, alloy: 1 }, station: 'workbench', unlock: 10_000 },
+  {
+    id: 'pack_mk2',
+    cost: { cobalt: 2, alloy: 2, polymer: 2, fiber: 2 },
+    station: 'workbench',
+    unlock: 50_000,
+  },
+  {
+    id: 'breather_mk2',
+    cost: { cobalt: 2, sea_glass: 1, alloy: 1, circuit: 1 },
+    station: 'workbench',
+    unlock: 250_000,
+  },
+  {
+    id: 'pack_mk3',
+    cost: { cobalt: 3, sea_glass: 2, polymer: 2, circuit: 1, cell: 1 },
+    station: 'workbench',
+    unlock: 1_200_000,
+  },
 ];
+
+/** What the Workbench makes (left click it). */
+export const WORKBENCH_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'workbench');
+
+/** Vi a station recipe needs, 0 when it is there from the start. */
+export const craftUnlock = (id: string): number => CRAFT_RECIPES.find((r) => r.id === id)?.unlock ?? 0;
 
 /** A generous kit (debug ?rich=1 and tests); a real new world starts with an empty pack. */
 export function starterItems(): Items {

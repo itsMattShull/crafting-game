@@ -15,11 +15,11 @@ import {
   machinesInside,
 } from './machines';
 import { GEAR_RECIPES, TOOL_RECIPES, WORKBENCH_RECIPES, type Items, type ToolId } from './items';
-import { addTo, roomFor, takeFrom } from './inventory';
+import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
 import { findResource } from './resources';
 import { inventorySlots } from './survival';
 import { applyConsumable, createPlayerState, isConsumable, type PlayerState } from './survival';
-import { GEAR } from '../data/gear';
+import { GEAR, sameGroupSlot } from '../data/gear';
 import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
 import { CACHE_SLOTS, cacheSites } from './caches';
@@ -69,6 +69,8 @@ export interface WorldState {
   player: PlayerState;
   /** Debug/creative: building costs nothing and nothing is refunded. */
   free?: boolean;
+  /** Debug (?unlock=all): every Vi-gated recipe can be made now. Not saved. */
+  unlockAll?: boolean;
   /** Harvested food by crop. */
   inventory: Record<CropKind, number>;
   /** Ids of scavenge caches already opened (see sim/caches.ts). */
@@ -285,6 +287,35 @@ export function giveNear(state: WorldState, machine: number, id: string, n: numb
   return k;
 }
 
+/** Everything carried still fits in the pack's slots (food shares them). */
+function packFits(state: WorldState): boolean {
+  return slotsUsed(state.items, state.inventory as Record<string, number>) <= inventorySlots(state.player);
+}
+
+/**
+ * Freshly made gear goes straight on when it is the first of its group and a gear slot is free, or when it is a
+ * better tier than the one worn (the old one goes in the pack, or a locker next to `machine`). Returns false, having
+ * changed nothing, when it should simply go in the pack.
+ */
+function wearNew(state: WorldState, machine: number, id: string): boolean {
+  const gear = state.player.gear;
+  const same = sameGroupSlot(gear, id);
+  if (same < 0) {
+    const free = gear.indexOf(null);
+    if (free < 0) return false;
+    gear[free] = id;
+    return true;
+  }
+  const old = gear[same]!;
+  if (GEAR[old].tier >= GEAR[id].tier) return false;
+  gear[same] = id;
+  if (giveNear(state, machine, old, 1) < 1) {
+    gear[same] = old;
+    return false;
+  }
+  return true;
+}
+
 /** The Vitality Index (sum of the factors), adding factors to an older save on first use. */
 export function ensureFactors(state: WorldState): Factors {
   return (state.factors ??= factorsForTerraform(state.terraform));
@@ -368,24 +399,37 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       return true;
     }
     case 'equipGear': {
-      if (!GEAR[cmd.id]) return false;
+      if (!GEAR[cmd.id] || (state.items[cmd.id] ?? 0) < 1) return false;
       const gear = state.player.gear;
-      const from = state.items[cmd.id] ?? 0;
-      const slot = gear.indexOf(null);
-      if (from < 1) return false;
+      // one of each group (Breather or Breather Mk2, one pack): another tier of it is swapped into the pack
+      const same = sameGroupSlot(gear, cmd.id);
+      if (same >= 0 && gear[same] === cmd.id) return false;
+      const slot = same >= 0 ? same : gear.indexOf(null);
       if (slot < 0) return false;
-      // one of each kind: replace an equipped item of the same id is pointless, so refuse duplicates of non-stacking gear
-      if (gear.includes(cmd.id)) return false;
-      state.items[cmd.id] = from - 1;
-      if (state.items[cmd.id] <= 0) delete state.items[cmd.id];
+      const old = gear[slot];
+      takeFrom(state.items, cmd.id, 1);
       gear[slot] = cmd.id;
+      if (old) addTo(state.items, old, 1);
+      if (!packFits(state)) {
+        // a smaller pack would leave things with nowhere to go
+        if (old) takeFrom(state.items, old, 1);
+        gear[slot] = old;
+        addTo(state.items, cmd.id, 1);
+        return false;
+      }
       return true;
     }
     case 'unequipGear': {
       const id = state.player.gear[cmd.slot];
-      if (!id || packRoom(state, id) < 1) return false;
+      if (!id) return false;
       state.player.gear[cmd.slot] = null;
-      state.items[id] = (state.items[id] ?? 0) + 1;
+      addTo(state.items, id, 1);
+      // taking a pack off loses its slots: everything carried (and the pack itself) must still fit
+      if (!packFits(state)) {
+        takeFrom(state.items, id, 1);
+        state.player.gear[cmd.slot] = id;
+        return false;
+      }
       return true;
     }
     case 'useItem': {
@@ -478,7 +522,7 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       if (!cost || !GEAR[cmd.id]) return false;
       const gear = state.player.gear;
       const slot = gear.indexOf(null);
-      const equip = slot >= 0 && !gear.includes(cmd.id);
+      const equip = slot >= 0 && sameGroupSlot(gear, cmd.id) < 0;
       if (!state.free) {
         if (!canAfford(state.items, cost)) return false;
         spend(state.items, cost);
@@ -498,8 +542,10 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
       if (!bench || MACHINE_DATA[bench.type]?.family !== 'workbench') return false;
       const r = WORKBENCH_RECIPES.find((x) => x.id === cmd.id);
       if (!r) return false;
+      if (!state.free && !state.unlockAll && worldVi(state) < (r.unlock ?? 0)) return false;
       if (!canAffordNear(state, bench.id, r.cost)) return false;
       const log = state.free ? [] : spendNear(state, bench.id, r.cost);
+      if (GEAR[r.id] && wearNew(state, bench.id, r.id)) return true;
       if (giveNear(state, bench.id, r.id, 1) < 1) {
         undoSpend(state, log);
         return false;
