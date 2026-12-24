@@ -3,7 +3,7 @@
  * Bench's upgrades and a Grow Cell's crops.
  * Three columns: the backpack, the Storage lockers next to the machine (sim/nearby.ts), and what the machine can
  * make. Costs come from the pack first, then the nearby lockers; what is made goes in the pack, or a nearby locker
- * when the pack is full. Esc, Tab, E or a click on the machine again closes it and play resumes.
+ * when the pack is full. Tab, E, a right click or a click on the machine again closes it and play resumes.
  */
 import { slotsUsed } from '../sim/inventory';
 import type { Slot } from '../sim/layout';
@@ -60,7 +60,7 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
       <section class="bp-inv pack"><h2>Backpack<small>What you are carrying · drag to sort</small></h2><div class="bp-grid"></div><div class="bp-count"></div></section>
       ${NEAR_SECTION}
       <section class="bp-inv bench"><h2><span class="title">Workbench</span><small class="hint"></small></h2><div class="cr-status"></div><div class="cr-list"></div><div class="bp-full"></div></section>
-      <div class="bp-hint">Materials come from your backpack first, then the storage next to the machine · Esc, Tab or E to close</div>
+      <div class="bp-hint">Materials come from your backpack first, then the storage next to the machine · Tab, E or right-click to close</div>
     </div>`;
   parent.appendChild(root);
   const frame = root.querySelector<HTMLElement>('.bp-frame')!;

@@ -4,7 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
-  'New Take all button on caches, lockers and machines moves everything into your backpack. Items now close up with no empty gaps between them, and the game no longer goes full screen when you start (turn it back on in Settings).',
+  'New Take all button on caches, lockers and machines moves everything into your backpack. Items now close up with no empty gaps between them, and the game no longer goes full screen when you start. Close menus with Tab, E or a right click so you keep the mouse.',
   'The Algae Tower now spreads a damp green algae crust over the ground and rocks around it, clears the dust haze there and fills with Algae you can take out. Once the lake reaches it, the water turns green with floating algae.',
   'The to-do list now walks you through building: press Q for the build menu to place a Workbench, then a Solar Panel for power and your first Extractor.',
   'Build a Pollinator Hive within 20 m of a Flower Bloomer and its bees spread wildflowers across the ground around it. The Hive fills with Seeds you can take out, and crops and Nursery trees near it grow a quarter faster.',

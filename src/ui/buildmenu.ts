@@ -34,7 +34,7 @@ export function createBuildMenu(opts: BuildMenuOptions) {
   root.id = 'buildmenu';
   root.innerHTML = `<h1>CONSTRUCTION</h1><div class="bm-sub">Choose something to build</div>
     <div class="bm-scroll"></div><div id="bm-panel"></div><div id="bm-bar"></div>
-    <div id="bm-hint">Click to build · Q or Esc to close</div>`;
+    <div id="bm-hint">Click to build · Q or right-click to close</div>`;
   document.body.appendChild(root);
   const toast = document.createElement('div');
   toast.id = 'bm-toast';

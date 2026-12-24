@@ -16,7 +16,7 @@ import {
 } from '../sim/scanner';
 import type { Machine } from '../sim/machines';
 import type { WorldState } from '../sim/world';
-import { closeMenu, openMenu } from './uistate';
+import { closeMenu, escClosesMenus, openMenu } from './uistate';
 
 const KINDS: Record<ScanHit['kind'], { label: string; many: string; color: string }> = {
   dust_mound: { label: 'Buried cache', many: 'buried caches', color: '#ffc46b' },
@@ -76,7 +76,7 @@ export function createScannerPanel(hooks: {
   root.id = 'scanner-panel';
   root.className = 'lore-overlay';
   root.hidden = true;
-  root.innerHTML = `<div class="lore-panel"><button class="lore-close" aria-label="Close" title="Close (Esc)">×</button>
+  root.innerHTML = `<div class="lore-panel"><button class="lore-close" aria-label="Close" title="Close (Tab or E)">×</button>
     <div class="lore-found">Terra Scanner</div><h2 class="sc-title"></h2>
     <div class="sc-body"><svg class="sc-dial" viewBox="-172 -172 344 344" role="img" aria-label="Finds by direction and distance"></svg>
     <div class="sc-side"><ul class="sc-list"></ul><p class="sc-note"></p></div></div>
@@ -178,7 +178,7 @@ export function createScannerPanel(hooks: {
     (e) => {
       if (id === null) return;
       e.stopImmediatePropagation();
-      if (e.code !== 'Escape' && e.code !== 'KeyE' && e.code !== 'Tab') return;
+      if (e.code !== 'KeyE' && e.code !== 'Tab' && !(e.code === 'Escape' && escClosesMenus())) return;
       e.preventDefault();
       if (!e.repeat) panel.close();
     },

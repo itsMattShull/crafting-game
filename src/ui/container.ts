@@ -1,7 +1,7 @@
 /**
  * Two-panel transfer screen for caches and storage: the backpack on the left, the container on the right.
  * Clicking an item moves one of it to the other side; dragging puts it in the slot it is dropped on, swapping with
- * what is there (ui/drag.ts, sim moveItem). Esc, Tab or E closes it and play resumes.
+ * what is there (ui/drag.ts, sim moveItem). Tab, E or a right click closes it (Esc too in full screen) and play resumes.
  */
 import { slotsUsed } from '../sim/inventory';
 import type { Slot } from '../sim/layout';
@@ -66,7 +66,7 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
       <div class="bp-move">⇄</div>
       ${NEAR_SECTION}
       <section class="bp-inv box"><h2><button type="button" class="take-all" title="Move everything here into your backpack">Take all</button><span class="title">Container</span><small>Click to take · drag to sort</small></h2><div class="bp-machine"><div class="bp-status"></div><div class="bp-choices"></div><div class="bp-actions"></div></div><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
-      <div class="bp-hint">Click an item to move it · Drag it onto another item to swap, or onto an empty slot to put it last · Esc, Tab or E to close</div>
+      <div class="bp-hint">Click an item to move it · Drag it onto another item to swap, or onto an empty slot to put it last · Tab, E or right-click to close</div>
     </div>`;
   parent.appendChild(root);
   const frame = root.querySelector<HTMLElement>('.bp-frame')!;

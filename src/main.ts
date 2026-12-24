@@ -172,7 +172,7 @@ import { RECIPE_BY_KEY, formatViShort, lockReason, unlockedBetween } from './sim
 import { drawScreens } from './render/screens';
 import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
-import { closeMenu, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
+import { closeMenu, escClosesMenus, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
 
 const params = new URLSearchParams(location.search);
 // Debug/screenshot URLs skip the start menu and never write saves. ?menu=0 forces this.
@@ -1356,13 +1356,13 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'KeyQ') {
     if (buildMenu.isOpen() || !isMenuOpen()) buildMenu.toggle();
-  } else if (e.code === 'Escape' && buildMenu.isOpen()) buildMenu.close();
+  } else if (e.code === 'Escape' && buildMenu.isOpen() && escClosesMenus()) buildMenu.close();
 });
 addEventListener('keydown', (e) => {
   if (isPaused()) return;
   // the transfer screen closes with Esc, Tab or E and play resumes
   if (containerUI.isOpen || crafterUI.isOpen) {
-    if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyE') {
+    if ((e.code === 'Escape' && escClosesMenus()) || e.code === 'Tab' || e.code === 'KeyE') {
       e.preventDefault();
       if (!e.repeat) {
         containerUI.close();
@@ -1379,7 +1379,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Escape' && backpack.isOpen) {
-    backpack.close();
+    if (escClosesMenus()) backpack.close();
     return;
   }
   if (isMenuOpen()) return;
@@ -1491,7 +1491,17 @@ addEventListener('blur', () => {
   keys.clear();
   mouseHeld = false;
 });
-addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  // a right click closes the backpack, a machine or cache screen, or the construction menu; being a click, it lets
+  // the browser hand the mouse straight back (Esc in a window cannot)
+  if (isPaused()) return;
+  if (containerUI.isOpen || crafterUI.isOpen) {
+    containerUI.close();
+    crafterUI.close();
+  } else if (backpack.isOpen) backpack.close();
+  else if (buildMenu.isOpen()) buildMenu.close();
+});
 addEventListener(
   'wheel',
   (e) => {
