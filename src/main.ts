@@ -4,6 +4,7 @@ import { loadVegKit } from './render/vegkit';
 import { GroundCover } from './render/groundcover';
 import { GroveRenderer } from './render/grove';
 import { HiveFx, type HiveView } from './render/hive';
+import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
 import { PlayerBody, type PlayerInput } from './physics/player';
@@ -133,6 +134,11 @@ import {
   extractChoices,
   isCondenser,
   isHive,
+  isAlgae,
+  crustOf,
+  ALGAE_RADIUS,
+  ALGAE_SLOTS,
+  ALGAE_SECONDS,
   hiveFlowers,
   busyHives,
   HIVE_RADIUS,
@@ -258,6 +264,9 @@ const hiveFx = new HiveFx(
     nearMachine(world.machines, x, z, 0.4),
 );
 scene.add(hiveFx.group);
+// Algae Towers: crust on the ground and rocks, clear air, spores
+const algaeFx = new AlgaeFx((x, z) => heightAt(x, z, world.seed), ALGAE_RADIUS);
+scene.add(algaeFx.group);
 // Sapling Nursery trees: the only living trees (sim/grove.ts); they keep out of rocks and the dead trees
 const grove = new GroveRenderer(terrain.terraform);
 scene.add(grove.group);
@@ -780,6 +789,7 @@ const containerUI = createContainerUI(document.body, {
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
     if (m && isHive(m)) return 'The bees fill the Hive with Seeds: take them out';
+    if (m && isAlgae(m)) return 'The Algae Tower fills itself with Algae: take it out';
     if (m && isDestroyer(m)) return null;
     if (m && isAssembler(m)) return 'The Assembler takes what it needs from the storage next to it';
     return 'The Extractor fills itself: take things out';
@@ -804,6 +814,7 @@ const containerUI = createContainerUI(document.body, {
         !isCondenser(m) &&
         !isDestroyer(m) &&
         !isHive(m) &&
+        !isAlgae(m) &&
         !isAssembler(m))
     )
       return null;
@@ -826,6 +837,7 @@ const containerUI = createContainerUI(document.body, {
     if (!m.working)
       return { status: "No power: the zone's machines need more energy than its generators make" };
     if (isHive(m)) return { status: hiveStatus(m) };
+    if (isAlgae(m)) return { status: algaeStatus(m) };
     if (isCondenser(m)) {
       const full = (m.progress ?? 0) >= CONDENSER_SECONDS;
       return {
@@ -917,6 +929,7 @@ function machineOfKey(k: string): Machine | null {
 const opensSlots = (m: Machine) =>
   MACHINE_DATA[m.type].family === 'storage' ||
   isHive(m) ||
+  isAlgae(m) ||
   isExtractor(m) ||
   isCompost(m) ||
   isCondenser(m) ||
@@ -1848,6 +1861,30 @@ function updateHives(dt: number) {
   audio.sustain('bee-buzz', buzz > 0.01 && !isPaused(), { volume: buzz * 0.55 });
 }
 
+/** Algae Tower crust, clear air and spores. */
+function updateAlgae(dt: number) {
+  const views: AlgaeView[] = [];
+  for (const m of world.machines)
+    if (isAlgae(m)) views.push({ id: m.id, x: m.x, y: m.y, z: m.z, crust: crustOf(m), working: !!m.working });
+  algaeFx.update(views, camera.position, isPaused() ? 0 : dt);
+}
+
+/** What an Algae Tower is doing, for its screen and the crosshair. */
+function algaeStatus(m: Machine): string {
+  if (!m.working) return "No power: the zone's machines need more energy than its generators make";
+  const c = crustOf(m);
+  const crust =
+    c >= 1
+      ? `algae crust covers ${ALGAE_RADIUS} m, the air here is clearer`
+      : `algae spreading: ${Math.round(c * ALGAE_RADIUS)} of ${ALGAE_RADIUS} m`;
+  const n = world.containers[`machine:${m.id}`]?.algae ?? 0;
+  const next =
+    n >= ALGAE_SLOTS
+      ? 'full of Algae: take some out'
+      : `next Algae in ${Math.max(1, Math.ceil(ALGAE_SECONDS - (m.progress ?? 0)))}s`;
+  return `${crust[0].toUpperCase()}${crust.slice(1)} · ${next}`;
+}
+
 /** One line about the machine under the crosshair, and the food counter. */
 function machineText(m: Machine | null): string {
   if (!m) return '';
@@ -1902,6 +1939,7 @@ function machineText(m: Machine | null): string {
   if (d.family === 'breather') parts.push(m.working ? `air within ${BREATHER_RADIUS} m` : 'no air');
   if (isNursery(m)) parts.push(nurseryStatus(world, m));
   if (isHive(m)) parts.push(hiveStatus(m));
+  if (isAlgae(m)) parts.push(algaeStatus(m));
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage' || d.family === 'extractor')
     parts.push('U upgrade · J downgrade');
   if (buildMode) parts.push('F take apart');
@@ -2286,6 +2324,7 @@ function frame(now: number) {
   groundCover.update(dt);
   grove.update(world.trees ?? [], camera.position, dt);
   updateHives(dt);
+  updateAlgae(dt);
   if (grove.solidsKey !== groveSolids) {
     groveSolids = grove.solidsKey;
     physics.setProps('grove', grove.solids);
@@ -2569,6 +2608,7 @@ requestAnimationFrame(frame);
   groundItems,
   grove,
   hiveFx,
+  algaeFx,
   isMenuOpen,
   isPaused,
   state: () => ({

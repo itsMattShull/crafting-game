@@ -12,7 +12,8 @@ export type ItemId =
   | 'circuit'
   | 'polymer'
   | 'seed'
-  | 'compost';
+  | 'compost'
+  | 'algae';
 
 export interface ItemDef {
   label: string;
@@ -38,6 +39,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   polymer: { label: 'Polymer', color: '#c98bd6', glyph: 'Po' },
   seed: { label: 'Seeds', color: '#e3c35b', glyph: 'Sd' },
   compost: { label: 'Compost', color: '#7a5634', glyph: 'Cp' },
+  // grown by the Algae Tower; the Science Bench turns it into Bacteria Culture (Matt, 2026-12-24)
+  algae: { label: 'Algae', color: '#2f8a5c', glyph: 'Ag' },
 };
 export const ITEM_ORDER = Object.keys(ITEMS) as ItemId[];
 
