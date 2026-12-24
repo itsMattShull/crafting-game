@@ -244,7 +244,7 @@ describe('caches and landmarks', () => {
     const { cacheSites, STARTER_CACHE } = await import('../src/sim/caches');
     const a = cacheSites(1337);
     expect(a.length).toBeGreaterThan(8);
-    expect(a.length).toBeLessThanOrEqual(52);
+    expect(a.length).toBeLessThanOrEqual(70);
     // a few crates close to the Vault for the first trips out
     expect(a.filter((c) => c.id !== 1 && Math.hypot(c.x, c.z) < 75).length).toBeGreaterThanOrEqual(4);
     expect(a[0].loot).toEqual(STARTER_CACHE.loot);

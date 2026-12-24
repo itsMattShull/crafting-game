@@ -189,9 +189,13 @@ export interface MachineInstance {
 }
 
 /** Clip speed while a machine just idles along; the Destroyer's rollers turn slowly until it shreds something. */
-const IDLE_SPEED: Record<string, number> = { destroyer: 0.25 };
-/** Clip speed during a burst. */
-const BURST_SPEED = 7;
+const IDLE_SPEED: Record<string, number> = { destroyer: 0.25, menders_bench: 0 };
+/** Clip speed during a burst. The Mender's Bench only welds when something is made at it. */
+const BURST_SPEED: Record<string, number> = { menders_bench: 1.5 };
+const BURST_DEFAULT = 7;
+
+/** Does its clip play: powered, and for an Assembler only while it is making something. */
+const runs = (m: Machine) => m.working && (MACHINE_DATA[m.type].family !== 'assembler' || !!m.busy);
 
 export interface MachineRenderOptions {
   /** metres: beyond this a machine is not drawn at all */
@@ -240,7 +244,7 @@ export class MachineRenderer {
     for (const m of machines) {
       const have = this.instances.get(m.id);
       if (have) {
-        have.working = m.working;
+        have.working = runs(m);
         continue;
       }
       if (this.pending.has(m.id)) continue;
@@ -296,7 +300,7 @@ export class MachineRenderer {
       emitters,
       center,
       radius: t.radius * scale,
-      working: m.working,
+      working: runs(m),
       visible: true,
       burst: 0,
       home: group.position.clone(),
@@ -321,7 +325,7 @@ export class MachineRenderer {
       if (seen) tris += MACHINE_DATA[inst.type].tris;
       if (inst.burst > 0) {
         inst.burst = Math.max(0, inst.burst - dt);
-        const k = Math.min(1, inst.burst / 0.5) * 0.012;
+        const k = BURST_SPEED[MACHINE_DATA[inst.type].family] ? 0 : Math.min(1, inst.burst / 0.5) * 0.012;
         inst.group.position.set(
           inst.home.x + (Math.random() - 0.5) * k,
           inst.home.y + (Math.random() - 0.5) * k * 0.5,
@@ -331,8 +335,8 @@ export class MachineRenderer {
       }
       if (inst.action) {
         inst.action.paused = !inst.working;
-        inst.action.timeScale =
-          inst.burst > 0 ? BURST_SPEED : (IDLE_SPEED[MACHINE_DATA[inst.type].family] ?? 1);
+        const fam = MACHINE_DATA[inst.type].family;
+        inst.action.timeScale = inst.burst > 0 ? (BURST_SPEED[fam] ?? BURST_DEFAULT) : (IDLE_SPEED[fam] ?? 1);
         if (inst.working && d - inst.radius < this.options.animRadius && seen) inst.mixer!.update(dt);
       }
       // shadows only pay off up close; far machines drop out of the shadow pass

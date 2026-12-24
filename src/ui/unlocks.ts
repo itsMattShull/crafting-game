@@ -6,7 +6,7 @@
  * blueprints to the same card and restarts the clock.
  */
 import { itemIcon, recipeIcon } from '../render/icons';
-import type { CraftRecipe } from '../sim/items';
+import { TOOL_UPGRADES, type CraftRecipe } from '../sim/items';
 import { itemMeta } from './itemmeta';
 import { formatVi } from '../sim/vitality';
 import type { Recipe } from '../sim/recipes';
@@ -16,8 +16,10 @@ export const UNLOCK_SHOW_S = 8;
 /** At most this many rows; the rest are summed up on one line. */
 const MAX_ROWS = 6;
 
+const station = (c: CraftRecipe) => (c.station === 'menders_bench' ? "Mender's Bench" : 'Workbench');
+
 export interface UnlockPopup {
-  /** Announce blueprints (and Workbench recipes, such as gear upgrades) unlocked on reaching `vi`. */
+  /** Announce blueprints (and bench recipes, such as gear and tool upgrades) unlocked on reaching `vi`. */
   show(recipes: Recipe[], vi: number, crafts?: CraftRecipe[]): void;
   /** Advance the card's clock; `hold` (a menu or pause is open) stops it. */
   update(dt: number, hold: boolean): void;
@@ -78,7 +80,13 @@ export function createUnlockPopup(): UnlockPopup {
       } catch {
         icon = null;
       }
-      list.appendChild(row(itemMeta(c.id).label, 'Gear · make it at a Workbench', icon));
+      list.appendChild(
+        row(
+          itemMeta(c.id).label,
+          `${TOOL_UPGRADES[c.id] ? 'Tool upgrade' : 'Gear'} · make it at a ${station(c)}`,
+          icon,
+        ),
+      );
     }
     if (n > MAX_ROWS) {
       const more = document.createElement('li');
@@ -88,7 +96,7 @@ export function createUnlockPopup(): UnlockPopup {
     }
     foot.innerHTML = shown.length
       ? 'Press <kbd>Q</kbd> to open the build menu'
-      : 'Make it at a Workbench (left click one)';
+      : `Make it at a ${station(crafted[0])} (left click one)`;
   };
 
   return {

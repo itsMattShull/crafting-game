@@ -1,0 +1,215 @@
+import { describe, expect, it } from 'vitest';
+import { applyCommand, createWorld, stepWorld, type WorldState } from '../src/sim/world';
+import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from '../src/sim/assembler';
+import { ASSEMBLER_SLOTS } from '../src/sim/production';
+import { MACHINE_DATA, machineBox, type Machine } from '../src/sim/machines';
+import { NEARBY_REACH } from '../src/sim/nearby';
+import { cacheSites } from '../src/sim/caches';
+import { LANDMARKS } from '../src/sim/landmark-data';
+import { SCAN_RANGE, SCAN_SECONDS, cacheRevealed, scanReport } from '../src/sim/scanner';
+import { TOOL_UPGRADES, toolStats } from '../src/sim/items';
+import { RECIPE_BY_KEY } from '../src/sim/recipes';
+import { openObjectives } from '../src/sim/objectives';
+
+const SEED = 1337;
+function put(w: WorldState, type: string, x: number, z: number): Machine {
+  const m: Machine = { id: w.nextId++, type, x, y: 0, z, rot: 0, working: true };
+  w.machines.push(m);
+  return m;
+}
+/** A machine whose near edge is `gap` metres to the right (+x) of `m`. */
+function right(w: WorldState, m: Machine, type: string, gap: number): Machine {
+  const b = machineBox(m);
+  const d = MACHINE_DATA[type];
+  return put(w, type, b.cx + b.hx + gap + d.w / 2 - d.cx, b.cz - d.cz);
+}
+const power = (w: WorldState) => [0, 1, 2].forEach((i) => put(w, 'solar_panel', 300 + i * 9, 300));
+const run = (w: WorldState, seconds: number) => {
+  for (let i = 0; i < seconds * 60; i++) stepWorld(w, false);
+};
+const state = (w: WorldState, m: Machine) => assemblerState(m, w.machines, w.structures, w.containers);
+
+describe('Assembler', () => {
+  const setup = () => {
+    const w = createWorld(SEED);
+    power(w);
+    const a = put(w, 'assembler', 0, 0);
+    const locker = right(w, a, 'storage_1', 0.3);
+    return { w, a, locker, box: `machine:${a.id}`, store: `machine:${locker.id}` };
+  };
+  it('makes parts, not gear', () => {
+    expect(ASSEMBLER_RECIPES.map((r) => r.id)).toEqual([
+      'alloy',
+      'circuit',
+      'cell',
+      'polymer',
+      'oxygen_canister',
+      'water_flask',
+    ]);
+    const { w, a } = setup();
+    expect(applyCommand(w, { type: 'setAssembler', id: a.id, item: 'pack_mk1' })).toBe(false);
+  });
+  it('makes the picked part from the locker next to it, into its own slots', () => {
+    const { w, a, box, store } = setup();
+    w.containers[store] = { clay: 5 };
+    expect(state(w, a).kind).toBe('idle');
+    applyCommand(w, { type: 'setAssembler', id: a.id, item: 'polymer' });
+    run(w, ASSEMBLER_SECONDS - 2);
+    expect(w.containers[box]?.polymer ?? 0).toBe(0);
+    // nothing is used until the item is done
+    expect(w.containers[store]).toEqual({ clay: 5 });
+    run(w, 3);
+    expect(w.containers[box]).toEqual({ polymer: 1 });
+    expect(w.containers[store]).toEqual({ clay: 3 });
+    run(w, ASSEMBLER_SECONDS * 3);
+    expect(w.containers[box]).toEqual({ polymer: 2 });
+    expect(state(w, a)).toMatchObject({ kind: 'missing', missing: { clay: 1 } });
+    expect(a.busy).toBe(false);
+  });
+  it('stops when full, uses nothing up, puts nothing in lockers, and carries on once there is room', () => {
+    const { w, a, box, store } = setup();
+    w.containers[store] = { clay: 8 };
+    w.containers[box] = { polymer: ASSEMBLER_SLOTS };
+    applyCommand(w, { type: 'setAssembler', id: a.id, item: 'polymer' });
+    run(w, ASSEMBLER_SECONDS * 2);
+    expect(state(w, a).kind).toBe('full');
+    expect(w.containers[box]).toEqual({ polymer: ASSEMBLER_SLOTS });
+    expect(w.containers[store]).toEqual({ clay: 8 });
+    applyCommand(w, { type: 'transfer', container: box, id: 'polymer', dir: 'take' });
+    run(w, ASSEMBLER_SECONDS + 1);
+    expect(w.containers[box]).toEqual({ polymer: ASSEMBLER_SLOTS });
+    expect(w.containers[store]).toEqual({ clay: 6 });
+  });
+  it('draws on an Extractor next to it but not one further off', () => {
+    const w = createWorld(SEED);
+    power(w);
+    const a = put(w, 'assembler', 0, 0);
+    const far = right(w, a, 'extractor', NEARBY_REACH + 0.4);
+    w.containers[`machine:${far.id}`] = { water_crystal: 4 };
+    applyCommand(w, { type: 'setAssembler', id: a.id, item: 'water_flask' });
+    expect(state(w, a)).toMatchObject({ kind: 'missing', sources: 0 });
+    far.x -= 0.6;
+    expect(state(w, a).kind).toBe('making');
+    run(w, ASSEMBLER_SECONDS + 1);
+    expect(w.containers[`machine:${a.id}`]).toEqual({ water_flask: 1 });
+    expect(w.containers[`machine:${far.id}`].water_crystal).toBe(2);
+  });
+  it('does nothing without power, and switching parts starts over', () => {
+    const { w, a, box, store } = setup();
+    w.containers[store] = { clay: 8, scrap: 3, silica: 1 };
+    applyCommand(w, { type: 'setAssembler', id: a.id, item: 'polymer' });
+    run(w, 20);
+    applyCommand(w, { type: 'setAssembler', id: a.id, item: 'alloy' });
+    expect(a.progress).toBe(0);
+    w.machines = w.machines.filter((m) => m.type !== 'solar_panel');
+    run(w, ASSEMBLER_SECONDS * 2);
+    expect(state(w, a).kind).toBe('off');
+    expect(w.containers[box]).toBeUndefined();
+  });
+});
+
+describe('Terra Scanner', () => {
+  const mounds = cacheSites(SEED).filter((c) => c.kind === 'dust_mound');
+  it('buried caches are hidden and cannot be dug up until a sweep passes over them', () => {
+    const w = createWorld(SEED);
+    power(w);
+    const near = mounds.find((c) => Math.hypot(c.x, c.z) < 150)!;
+    expect(cacheRevealed(w, near)).toBe(false);
+    expect(applyCommand(w, { type: 'openCache', id: near.id })).toBe(false);
+    const s = put(w, 'terra_scanner', 0, 0);
+    run(w, SCAN_SECONDS + 1);
+    expect(cacheRevealed(w, near)).toBe(true);
+    const before = scanReport(w, s).length;
+    expect(applyCommand(w, { type: 'openCache', id: near.id })).toBe(true);
+    expect(scanReport(w, s)).toHaveLength(before - 1);
+    // it stays found when the Scanner is taken away, and in a save
+    w.machines = [];
+    const copy = JSON.parse(JSON.stringify(w)) as WorldState;
+    expect(cacheRevealed(copy, near)).toBe(true);
+  });
+  it('finds only what is in range, never Warden caches, crates or the starter locker', () => {
+    const w = createWorld(SEED);
+    power(w);
+    put(w, 'terra_scanner', 0, 0);
+    run(w, SCAN_SECONDS + 1);
+    const found = cacheSites(SEED).filter((c) => w.scanned!.includes(c.id));
+    for (const c of found) {
+      expect(['dust_mound', 'field_locker', 'seed_box']).toContain(c.kind);
+      expect(Math.hypot(c.x, c.z)).toBeLessThanOrEqual(SCAN_RANGE[c.kind]!);
+      expect(c.id).not.toBe(1);
+    }
+    expect(found).toHaveLength(
+      cacheSites(SEED).filter((c) => c.id !== 1 && Math.hypot(c.x, c.z) <= (SCAN_RANGE[c.kind] ?? -1)).length,
+    );
+  });
+  it('gives the right direction and band', () => {
+    const w = createWorld(SEED);
+    const c = mounds[0];
+    w.scanned = [c.id];
+    const hit = (dx: number, dz: number) => scanReport(w, put(w, 'terra_scanner', c.x - dx, c.z - dz))[0];
+    expect(hit(0, -80)).toEqual({ kind: 'dust_mound', dir: 0, band: 1 }); // north is -z
+    expect(hit(30, 0)).toEqual({ kind: 'dust_mound', dir: 2, band: 0 });
+    expect(hit(-80, 80)).toEqual({ kind: 'dust_mound', dir: 5, band: 2 });
+  });
+  it('has something to find near the Vault and round every landmark, in any world', () => {
+    for (const seed of [SEED, 1, 42, 9001]) {
+      const m = cacheSites(seed).filter((c) => c.kind === 'dust_mound');
+      expect(m.filter((c) => Math.hypot(c.x, c.z) < 150).length).toBeGreaterThanOrEqual(2);
+      for (const l of LANDMARKS)
+        if (!l.sameAs && l.id !== 'vault')
+          expect(m.filter((c) => Math.hypot(c.x - l.x, c.z - l.z) < 150).length, l.id).toBeGreaterThanOrEqual(
+            1,
+          );
+    }
+  });
+  it('unlocks at 10 kVi', () => {
+    expect(RECIPE_BY_KEY.get('machine:terra_scanner')!.unlock).toBe(10_000);
+  });
+});
+
+describe("Mender's Bench", () => {
+  const at = (vi: number) => {
+    const w = createWorld(SEED);
+    w.factors = { air: vi, water: 0, soil: 0, life: 0 };
+    return { w, b: put(w, 'menders_bench', 0, 0) };
+  };
+  const make = (w: WorldState, b: Machine, id: string) =>
+    applyCommand(w, { type: 'craftItem', machine: b.id, id });
+  it('needs the earlier tier, worn or carried', () => {
+    const { w, b } = at(300_000);
+    w.items = { cobalt: 2, sea_glass: 1, alloy: 1, circuit: 1 };
+    expect(make(w, b, 'breather_mk2')).toBe(false);
+    expect(w.items.cobalt).toBe(2);
+    w.items.breather = 1;
+    expect(make(w, b, 'breather_mk2')).toBe(true);
+    expect(w.items.breather ?? 0).toBe(0);
+    expect(w.player.gear).toContain('breather_mk2');
+    // the early "craft a Breather" step does not come back
+    expect(openObjectives(w).some((o) => o.id === 'breather')).toBe(false);
+  });
+  it('upgrades a full pack without dropping anything', () => {
+    const { w, b } = at(60_000);
+    w.player.gear[0] = 'pack_mk1';
+    w.items = { cobalt: 2, alloy: 2, polymer: 2, fiber: 2, clay: 20 };
+    expect(make(w, b, 'pack_mk2')).toBe(true);
+    expect(w.player.gear[0]).toBe('pack_mk2');
+    expect(w.items.clay).toBe(20);
+  });
+  it('fits each tool upgrade once, to a tool the player has', () => {
+    const { w, b } = at(300_000);
+    w.items = { cobalt: 9, sea_glass: 4, alloy: 5, circuit: 5, polymer: 2 };
+    expect(make(w, b, 'fast_coil')).toBe(false);
+    w.tools.push('reclaimer');
+    for (const id of Object.keys(TOOL_UPGRADES)) {
+      expect(make(w, b, id)).toBe(true);
+      const left = { ...w.items };
+      expect(make(w, b, id)).toBe(false);
+      expect(w.items).toEqual(left);
+    }
+    const s = toolStats(w.upgrades);
+    const plain = toolStats();
+    expect(s.pullSeconds).toBeLessThan(plain.pullSeconds);
+    expect(s.reach).toBeGreaterThan(plain.reach);
+    expect(s.digScale).toBe(0.5);
+  });
+});

@@ -1656,3 +1656,131 @@ body.hud-off #beacon-tags {
     sans-serif;
   cursor: pointer;
 }
+
+/* the Assembler's parts to pick from: picture, name, and what one takes */
+#container-ui .bp-choices button.recipe {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  align-items: center;
+  flex: 1 1 150px;
+  padding: 6px 8px;
+  text-align: left;
+}
+#container-ui .bp-choices button.recipe .pic {
+  grid-row: 1 / 3;
+  width: 34px;
+  height: 34px;
+}
+#container-ui .bp-choices button.recipe .cost {
+  display: flex;
+  gap: 5px;
+}
+#container-ui .bp-choices button.recipe .cost > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+#container-ui .bp-choices button.recipe .cost i {
+  font:
+    700 11px ui-monospace,
+    monospace;
+}
+#container-ui .bp-choices button.recipe .pic > * {
+  width: 34px;
+  height: 34px;
+}
+#container-ui .bp-choices button.recipe .cost > span > img,
+#container-ui .bp-choices button.recipe .cost > span > svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* ---- Terra Scanner screen ------------------------------------------------------------------------ */
+#scanner-panel .lore-panel {
+  width: min(760px, 94vw);
+}
+#scanner-panel .sc-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin: 14px 0 16px;
+}
+#scanner-panel .sc-dial {
+  flex: 0 0 auto;
+  width: min(380px, 80vw);
+  aspect-ratio: 1;
+}
+#scanner-panel .sc-side {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+#scanner-panel .ring,
+#scanner-panel .spoke {
+  fill: none;
+  stroke: rgba(233, 214, 170, 0.28);
+}
+#scanner-panel .spoke {
+  stroke: rgba(233, 214, 170, 0.13);
+}
+#scanner-panel .sweep {
+  fill: none;
+  stroke: #ffe0a3;
+  stroke-width: 2.5;
+}
+#scanner-panel .hit {
+  opacity: 0.34;
+}
+#scanner-panel .dot {
+  stroke: #1a1510;
+  stroke-width: 1;
+}
+#scanner-panel .me {
+  fill: #f4f1e8;
+}
+#scanner-panel text {
+  fill: rgba(238, 243, 241, 0.55);
+  font: 600 9px system-ui;
+  text-anchor: middle;
+}
+#scanner-panel text.dir {
+  font-size: 12px;
+  dominant-baseline: central;
+}
+#scanner-panel text.card {
+  fill: #f3d98b;
+}
+#scanner-panel .sc-list {
+  margin: 0;
+  padding: 0;
+  max-height: 360px;
+  overflow-y: auto;
+  list-style: none;
+}
+#scanner-panel .sc-list li {
+  display: grid;
+  grid-template-columns: 12px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 2px;
+  font: 400 14px system-ui;
+  border-bottom: 1px solid rgba(233, 214, 170, 0.14);
+}
+#scanner-panel .sc-list i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+#scanner-panel .sc-list b {
+  font-weight: 600;
+}
+#scanner-panel .sc-list span {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+#scanner-panel .sc-note {
+  margin: 10px 0 0;
+  font: 400 14px/1.45 system-ui;
+  opacity: 0.8;
+}

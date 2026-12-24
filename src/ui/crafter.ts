@@ -1,5 +1,6 @@
 /**
- * Machine screen for machines you make things at (left click or E): the Workbench's recipes and a Grow Cell's crops.
+ * Machine screen for machines you make things at (left click or E): the Workbench's recipes, the Mender's
+ * Bench's upgrades and a Grow Cell's crops.
  * Three columns: the backpack, the Storage lockers next to the machine (sim/nearby.ts), and what the machine can
  * make. Costs come from the pack first, then the nearby lockers; what is made goes in the pack, or a nearby locker
  * when the pack is full. Esc, Tab, E or a click on the machine again closes it and play resumes.
@@ -19,6 +20,8 @@ export interface CrafterOption {
   out: string;
   label: string;
   cost: Record<string, number>;
+  /** counts towards `cost` though it is in neither the pack nor storage: the worn gear an upgrade is built out of */
+  worn?: Record<string, number>;
   /** button word: Make, Plant, Harvest */
   verb: string;
   /** why it cannot be done right now apart from missing materials (e.g. the bed is already growing) */
@@ -126,7 +129,7 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
     hintEl.textContent = view.hint;
     list.innerHTML = '';
     for (const r of view.options) {
-      const have = (k: string) => (items[k] ?? 0) + (stored[k] ?? 0);
+      const have = (k: string) => (items[k] ?? 0) + (stored[k] ?? 0) + (r.worn?.[k] ?? 0);
       const enough = Object.entries(r.cost).every(([k, n]) => have(k) >= n);
       const blocked = r.locked ?? r.blocked;
       const ok = enough && !blocked;
@@ -141,7 +144,7 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
         r.cost,
       )
         .map(([k, n]) => {
-          const p = items[k] ?? 0;
+          const p = (items[k] ?? 0) + (r.worn?.[k] ?? 0);
           const s = stored[k] ?? 0;
           const from = p >= n ? '' : p + s >= n ? ' near' : ' lack';
           const title = `${itemMeta(k).label}: needs ${n}, you have ${p} carried${s ? ` and ${s} stored nearby` : ''}`;

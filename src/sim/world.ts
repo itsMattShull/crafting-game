@@ -14,7 +14,9 @@ import {
   type MachineType,
   machinesInside,
 } from './machines';
-import { GEAR_RECIPES, TOOL_RECIPES, WORKBENCH_RECIPES, type Items, type ToolId } from './items';
+import { CRAFT_RECIPES, GEAR_RECIPES, TOOL_RECIPES, TOOL_UPGRADES, type Items, type ToolId } from './items';
+import { ASSEMBLER_RECIPES, assemblerSources, stepAssemblers } from './assembler';
+import { cacheRevealed, stepScanners } from './scanner';
 import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
 import { arrange, layoutOf, type Slot } from './layout';
 import { findResource } from './resources';
@@ -47,6 +49,7 @@ import {
   acceptsInput,
   destroyContents,
   destroyerFull,
+  isAssembler,
   isDestroyer,
   isExtractor,
   producerSlots,
@@ -117,6 +120,10 @@ export interface WorldState {
    * (sim/layout.ts). Only an arrangement of the counts above; optional, older saves lack it.
    */
   layouts?: Record<string, (string | null)[]>;
+  /** Caches a Terra Scanner has found (sim/scanner.ts): buried ones only show once they are here. Optional as above. */
+  scanned?: number[];
+  /** Hand tool upgrades fitted at the Mender's Bench (items.ts TOOL_UPGRADES). Optional as above. */
+  upgrades?: string[];
   /** Trees Sapling Nurseries planted (sim/grove.ts); grown ones outlive their Nursery. Optional: older saves lack it. */
   trees?: GroveTree[];
 }
@@ -188,7 +195,7 @@ export type Command =
   /** Craft passive gear in the backpack: equipped at once when a gear slot is free, else put in the pack. */
   | { type: 'craftGear'; id: string }
   /**
-   * Make one item at a Workbench (machine `machine`): the cost comes from the pack first, then from the Storage
+   * Make one item at a Workbench or Mender's Bench (machine `machine`): the cost comes from the pack first, then from the Storage
    * lockers next to the bench; the item goes in the pack, or a locker next to the bench when the pack is full.
    */
   | { type: 'craftItem'; machine: number; id: string }
@@ -199,6 +206,8 @@ export type Command =
   | { type: 'visit'; id: string }
   /** Pick what a level 3 Extractor digs. */
   | { type: 'setExtractorChoice'; id: number; item: string }
+  /** Pick the part an Assembler keeps making (null: stop). */
+  | { type: 'setAssembler'; id: number; item: string | null }
   /** Cut a Grass Spreader's grass with the Shovel: one plant fiber into the pack. */
   | { type: 'cutGrass'; id: number }
   /** Press a Destroyer's button: everything in its slots is destroyed (needs power). */
@@ -279,6 +288,14 @@ export function containerAccepts(state: WorldState, key: string, id: string): bo
 export function linkedStorage(state: WorldState, id: number): Machine[] {
   const m = state.machines.find((x) => x.id === id);
   return m ? nearbyStorage(m, state.machines, state.structures) : [];
+}
+/** Everything an Assembler can draw on: the Extractors and lockers next to it. */
+export function linkedSources(state: WorldState, id: number): Machine[] {
+  const m = state.machines.find((x) => x.id === id);
+  if (!m) return [];
+  return isAssembler(m)
+    ? assemblerSources(m, state.machines, state.structures)
+    : nearbyStorage(m, state.machines, state.structures);
 }
 const lockerKey = (m: Machine) => `machine:${m.id}`;
 /** Everything in the lockers next to machine `id`, added up by item. */
@@ -622,7 +639,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
     }
     case 'openCache': {
       const site = cacheSites(state.seed).find((c) => c.id === cmd.id);
-      if (!site || state.collected.includes(site.id)) return false;
+      if (!site || state.collected.includes(site.id) || !cacheRevealed(state, site)) return false;
       state.collected.push(site.id);
       state.containers[`cache:${site.id}`] = { ...site.loot };
       if (site.log) {
@@ -726,12 +743,31 @@ function runCommand(state: WorldState, cmd: Command): boolean {
     }
     case 'craftItem': {
       const bench = state.machines.find((x) => x.id === cmd.machine);
-      if (!bench || MACHINE_DATA[bench.type]?.family !== 'workbench') return false;
-      const r = WORKBENCH_RECIPES.find((x) => x.id === cmd.id);
-      if (!r) return false;
+      const station = bench && MACHINE_DATA[bench.type]?.family;
+      const r = CRAFT_RECIPES.find((x) => x.id === cmd.id && x.station === station);
+      if (!bench || !r) return false;
       if (!state.free && !state.unlockAll && worldVi(state) < (r.unlock ?? 0)) return false;
       if (!canAffordNear(state, bench.id, r.cost)) return false;
-      const log = state.free ? [] : spendNear(state, bench.id, r.cost);
+      if (r.upgrade) {
+        // fitted to the tool itself, once
+        const up = (state.upgrades ??= []);
+        if (up.includes(r.id) || !state.tools.includes(TOOL_UPGRADES[r.id].tool)) return false;
+        if (!state.free) spendNear(state, bench.id, r.cost);
+        up.push(r.id);
+        return true;
+      }
+      if (r.from) {
+        const worn = state.player.gear.indexOf(r.from);
+        if (worn >= 0) {
+          // the worn tier becomes the new one where it sits, so a pack keeps everything in it
+          if (!state.free) spendNear(state, bench.id, r.cost);
+          state.player.gear[worn] = r.id;
+          return true;
+        }
+        if (!state.free && haveNear(state, bench.id, r.from) < 1) return false;
+      }
+      const cost = r.from ? { ...r.cost, [r.from]: 1 } : r.cost;
+      const log = state.free ? [] : spendNear(state, bench.id, cost);
       if (GEAR[r.id] && wearNew(state, bench.id, r.id)) return true;
       if (giveNear(state, bench.id, r.id, 1) < 1) {
         undoSpend(state, log);
@@ -789,6 +825,15 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (!extractChoices(m).includes(cmd.item)) return false;
       if (m.choice !== cmd.item) m.progress = 0;
       m.choice = cmd.item;
+      return true;
+    }
+    case 'setAssembler': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !isAssembler(m)) return false;
+      if (cmd.item !== null && !ASSEMBLER_RECIPES.some((r) => r.id === cmd.item)) return false;
+      if (m.choice !== (cmd.item ?? undefined)) m.progress = 0;
+      if (cmd.item === null) delete m.choice;
+      else m.choice = cmd.item;
       return true;
     }
     case 'destroyItems': {
@@ -992,6 +1037,11 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   state.terraform = terraformFromVi(viTotal(f));
   // machines fill and empty their own slots: forget sorted spots whose item has gone, twice a second
   if (state.layouts && state.tick % 30 === 0) syncLayouts(state);
+  // these look around for neighbours, so twice a second is plenty
+  if (state.tick % 30 === 0) {
+    stepAssemblers(state.machines, state.structures, state.containers, SIM_DT * 30);
+    stepScanners(state, SIM_DT * 30);
+  }
   if (advanceTime) state.time = (state.time + (SIM_DT * 24) / DAY_SECONDS) % 24;
 }
 
