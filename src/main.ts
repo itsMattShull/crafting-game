@@ -26,6 +26,11 @@ import {
   aimMachineRay,
   PLANT_POT_GROW,
   cropStage,
+  growerOf,
+  bedsOf,
+  isGrowCell,
+  type Crop,
+  type GrowerDef,
   findMachinePlacement,
   levelOf,
   machineBox,
@@ -63,6 +68,7 @@ import { Viewmodel } from './render/viewmodel';
 import {
   MENDER_RECIPES,
   KITCHEN_RECIPES,
+  SCIENCE_RECIPES,
   TOOLS,
   TOOL_UPGRADES,
   WORKBENCH_RECIPES,
@@ -120,7 +126,7 @@ import {
   PACK,
   slotGrid,
   type SlotRef,
-  PLANT_COST,
+  plantCost,
   roomNear,
   stepWorld,
   worldVi,
@@ -1077,6 +1083,18 @@ const crafterUI = createCrafterUI(document.body, {
           };
         }),
       };
+    if (MACHINE_DATA[m.type].family === 'science_bench')
+      return {
+        hint: 'Culture Bacteria from Algae, then mix it into Fertilizer for the later growers',
+        options: SCIENCE_RECIPES.map((r) => ({
+          id: r.id,
+          out: r.id,
+          label: itemMeta(r.id).label,
+          cost: r.cost,
+          verb: 'Make',
+          locked: lockedAt(r.unlock),
+        })),
+      };
     if (MACHINE_DATA[m.type].family === 'kitchen')
       return {
         hint: 'Honey cooked with your crops: more filling, and you stay Well Fed',
@@ -1089,7 +1107,7 @@ const crafterUI = createCrafterUI(document.body, {
           locked: lockedAt(r.unlock),
         })),
       };
-    if (m.type !== 'grow_cell')
+    if (!isGrowCell(m.type))
       return {
         hint: 'Click a recipe to make one',
         options: WORKBENCH_RECIPES.map((r) => ({
@@ -1101,47 +1119,60 @@ const crafterUI = createCrafterUI(document.body, {
           locked: lockedAt(r.unlock),
         })),
       };
-    // a Grow Cell: plant one of the crops, or harvest the ripe one
-    const plant = (blocked?: string) =>
-      CROP_KINDS.map((k) => ({
-        id: k,
-        out: k,
-        label: `Plant ${CROP_LABEL[k]}`,
-        cost: PLANT_COST,
-        verb: 'Plant',
-        blocked,
-      }));
+    // a grower: plant the next empty bed with one of the crops, or harvest every ripe bed
+    const g = growerOf(m.type)!;
+    const beds = bedsOf(m);
+    const full = beds.every((c) => c);
+    const ripe = beds.filter((c) => c && cropStage(c.growth).ripe) as Crop[];
+    const one = beds.length === 1;
+    const plant = CROP_KINDS.map((k) => ({
+      id: k,
+      out: k,
+      label: `Plant ${CROP_LABEL[k]}`,
+      cost: plantCost(m.type),
+      verb: 'Plant',
+      blocked: full
+        ? one
+          ? `${CROP_LABEL[beds[0]!.kind]} are already growing in this bed`
+          : 'Every bed is planted'
+        : undefined,
+    }));
     const power = usesEnergy(m.type) && !m.working ? " · no power: the zone's machines need more energy" : '';
-    if (!m.crop)
-      return {
-        hint: 'A seed and a scoop of compost plant one crop',
-        status: `Empty bed${power}`,
-        options: plant(),
-      };
-    const name = CROP_LABEL[m.crop.kind];
-    const { stage, ripe } = cropStage(m.crop.growth);
-    if (ripe)
-      return {
-        hint: 'Harvest it to plant again',
-        status: `${name} are ripe`,
-        options: [{ id: 'harvest', out: m.crop.kind, label: `Harvest ${name}`, cost: {}, verb: 'Harvest' }],
-      };
-    const left = Math.max(0, Math.ceil((CROP_STAGE_SECONDS * 3 - m.crop.growth) / world.growRate));
+    const feed = g.feed === 'fertilizer' ? 'a Fertilizer' : 'a scoop of compost';
+    const harvest = ripe.length
+      ? [
+          {
+            id: 'harvest',
+            out: ripe[0].kind,
+            label: one
+              ? `Harvest ${CROP_LABEL[ripe[0].kind]}`
+              : `Harvest ${ripe.length} ripe bed${ripe.length > 1 ? 's' : ''}`,
+            cost: {},
+            verb: 'Harvest',
+          },
+        ]
+      : [];
     return {
-      hint: 'Come back when it is ripe',
-      status: `${name} growing · stage ${stage}/3 · ${left}s left${power}`,
-      options: plant(`${name} are already growing in this bed`),
+      hint: one
+        ? ripe.length
+          ? 'Harvest it to plant again'
+          : m.crop
+            ? 'Come back when it is ripe'
+            : `A seed and ${feed} plant one crop`
+        : `A seed and ${feed} plant a bed · each bed gives ${g.yield[0]} to ${g.yield[1]} food`,
+      status: beds.map((c) => bedLine(c, g)).join(' · ') + power,
+      options: [...harvest, ...(ripe.length && full ? [] : plant)],
     };
   },
   act: (id, what) => {
     const m = world.machines.find((x) => x.id === id);
     if (!m) return 'That machine is gone';
-    if (m.type === 'grow_cell') return what === 'harvest' ? harvestCell(m) : plantCell(m, what as CropKind);
+    if (isGrowCell(m.type)) return what === 'harvest' ? harvestCell(m) : plantCell(m, what as CropKind);
     if (applyCommand(world, { type: 'craftItem', machine: id, id: what })) {
       audio.play('craft-complete', { volume: 0.7 });
       // the Mender's Bench welds for a moment; the Kitchen's pot boils up and the hood fan runs hard
       const fam = MACHINE_DATA[m.type].family;
-      if (fam === 'menders_bench') machines.burst(id, 2.7);
+      if (fam === 'menders_bench' || fam === 'science_bench') machines.burst(id, 2.7);
       if (fam === 'kitchen') {
         machines.burst(id, 3);
         audio.play('kitchen-sizzle', { pos: [m.x, m.y + 1, m.z], volume: 0.8 });
@@ -1467,15 +1498,16 @@ addEventListener('keydown', (e) => {
         audio.play('ui-click', { pos: [m.x, m.y + 1, m.z], volume: 0.5 });
         syncStructures();
       }
-    } else if (m && opensCrafter(m) && m.type !== 'grow_cell') {
+    } else if (m && opensCrafter(m) && !isGrowCell(m.type)) {
       crafterUI.open(m.id, MACHINE_DATA[m.type].label);
     } else if (m && opensSlots(m)) {
       openMachineSlots(m);
-    } else if (m?.type === 'grow_cell') {
-      // E is the quick way: plant the picked crop, or harvest a ripe one
+    } else if (m && isGrowCell(m.type)) {
+      // E is the quick way: harvest what is ripe, else plant the picked crop in the next empty bed
       let err: string | null = null;
-      if (!m.crop) err = plantCell(m, cropPick);
-      else if (cropStage(m.crop.growth).ripe) err = harvestCell(m);
+      const beds = bedsOf(m);
+      if (beds.some((c) => c && cropStage(c.growth).ripe)) err = harvestCell(m);
+      else if (beds.some((c) => !c)) err = plantCell(m, cropPick);
       if (err) toast(err);
     } else {
       const g = groundAim();
@@ -1651,7 +1683,7 @@ function nearbyMarksFor(src: Placed, bad: boolean): Mark[] {
 function plantCell(m: Machine, crop: CropKind): string | null {
   cropPick = crop;
   if (!applyCommand(world, { type: 'plantCrop', id: m.id, crop }))
-    return 'Planting needs 1 seed and 1 compost, in your backpack or in storage next to the Grow Cell';
+    return `Planting needs 1 seed and 1 ${growerOf(m.type)?.feed === 'fertilizer' ? 'Fertilizer' : 'compost'}, in your backpack or in storage next to the ${MACHINE_DATA[m.type].label}`;
   audio.play('seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
   return null;
 }
@@ -1665,9 +1697,21 @@ function harvestCell(m: Machine): string | null {
     toast('Harvested, and you saved a seed', 'good');
   return null;
 }
-/** Machines with a make/plant screen (Workbench recipes, Mender's Bench upgrades, Kitchen dishes, Grow Cell crops). */
+/** One bed's state in a line: empty, growing (stage and time left) or ripe. */
+function bedLine(c: Crop | undefined, g: GrowerDef): string {
+  if (!c) return 'empty bed';
+  const { stage, ripe } = cropStage(c.growth);
+  if (ripe) return `${CROP_LABEL[c.kind]} ripe`;
+  const left = Math.max(0, Math.ceil((CROP_STAGE_SECONDS * 3 - c.growth) / (world.growRate * g.speed)));
+  return `${CROP_LABEL[c.kind]} stage ${stage}/3 · ${left}s left`;
+}
+/**
+ * Machines with a make/plant screen (Workbench recipes, Mender's Bench upgrades, Kitchen dishes, Science Bench
+ * cultures, grower crops).
+ */
 const opensCrafter = (m: Machine) =>
-  ['workbench', 'menders_bench', 'kitchen'].includes(MACHINE_DATA[m.type].family) || m.type === 'grow_cell';
+  ['workbench', 'menders_bench', 'kitchen', 'science_bench'].includes(MACHINE_DATA[m.type].family) ||
+  isGrowCell(m.type);
 function openMachineSlots(m: Machine) {
   containerUI.open(
     `machine:${m.id}`,
@@ -1937,20 +1981,17 @@ function machineText(m: Machine | null): string {
     parts.push(t >= 1 ? 'fully grown' : `growing ${Math.floor(t * 100)}%`);
   }
   if (d.family === 'log_frame') parts.push(`${(world.logs ?? []).length} of ${LOG_COUNT} Warden logs found`);
-  if (m.type === 'grow_cell') {
-    if (!m.crop) parts.push(`E plant ${cropPick} · C change crop · click to open`);
-    else {
-      const { stage, ripe } = cropStage(m.crop.growth);
-      parts.push(
-        ripe
-          ? `${m.crop.kind} ripe · E harvest`
-          : `${m.crop.kind} stage ${stage}/3 · ${Math.max(0, Math.ceil((CROP_STAGE_SECONDS * 3 - m.crop.growth) / world.growRate))}s left`,
-      );
-    }
+  const grower = growerOf(m.type);
+  if (grower) {
+    const beds = bedsOf(m);
+    if (beds.length > 1 || m.crop) parts.push(beds.map((c) => bedLine(c, grower)).join(' · '));
+    if (beds.some((c) => c && cropStage(c.growth).ripe)) parts.push('E harvest');
+    else if (beds.some((c) => !c)) parts.push(`E plant ${cropPick} · C change crop · click to open`);
   }
   if (d.family === 'workbench') parts.push('Left click to craft');
   if (d.family === 'menders_bench') parts.push('Left click to upgrade');
   if (d.family === 'kitchen') parts.push('Left click to cook');
+  if (d.family === 'science_bench') parts.push('Left click to culture and mix');
   if (isScanner(m)) parts.push(`${sweepDone(m) ? 'sweep complete' : 'sweeping'} · Click or E open`);
   if (isAssembler(m)) {
     const s = assemblerState(m, world.machines, world.structures, world.containers);
@@ -2353,7 +2394,7 @@ function frame(now: number) {
     const cm = crafterUI.machine;
     if (
       cm !== null &&
-      world.machines.find((x) => x.id === cm)?.type === 'grow_cell' &&
+      isGrowCell(world.machines.find((x) => x.id === cm)?.type ?? '') &&
       ++containerTick % 5 === 0
     )
       crafterUI.refresh();

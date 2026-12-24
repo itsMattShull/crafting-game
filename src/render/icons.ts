@@ -101,6 +101,9 @@ const FOOD_GLB: Record<string, string> = {
   honey_tart: 'food_honey_tart',
   roast_potatoes: 'food_roast_potatoes',
   stuffed_gourd: 'food_stuffed_gourd',
+  // Science Bench products, pictured the same way (Matt, 2026-12-24)
+  bacteria: 'item_bacteria',
+  fertilizer: 'item_fertilizer',
 };
 const foodLoading = new Map<string, Promise<void>>();
 function loadFoodIcon(id: string): Promise<void> {

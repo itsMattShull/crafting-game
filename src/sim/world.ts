@@ -16,6 +16,9 @@ import {
   cropStage,
   findMachinePlacement,
   isGrowCell,
+  growerOf,
+  bedsOf,
+  setBed,
   levelOf,
   type CropKind,
   type Machine,
@@ -206,7 +209,8 @@ export type Command =
   | { type: 'setBed'; id: number }
   /** Switch a lamp on or off. */
   | { type: 'toggleLamp'; id: number }
-  | { type: 'plantCrop'; id: number; crop: CropKind }
+  /** Plant the first empty bed (or `bed`). */
+  | { type: 'plantCrop'; id: number; crop: CropKind; bed?: number }
   | { type: 'harvest'; id: number }
   | { type: 'setTime'; hour: number }
   | { type: 'equipGear'; id: string }
@@ -271,6 +275,8 @@ export type Command =
 const FOOD = new Set(['berry', 'potato', 'gourd']);
 /** What planting a Grow Cell takes. */
 export const PLANT_COST: Items = { seed: 1, compost: 1 };
+/** What planting one bed of a grower takes: a seed and its feed (compost, or Fertilizer for the later growers). */
+export const plantCost = (type: string): Items => ({ seed: 1, [growerOf(type)?.feed ?? 'compost']: 1 });
 /** Slots of a storage machine by level. */
 export const STORAGE_SLOTS = [16, 24, 32];
 
@@ -1007,22 +1013,37 @@ function runCommand(state: WorldState, cmd: Command): boolean {
     }
     case 'plantCrop': {
       const m = state.machines.find((x) => x.id === cmd.id);
-      if (!m || !isGrowCell(m.type) || m.crop || !CROP_KINDS.includes(cmd.crop)) return false;
-      // a seed and a scoop of compost (Matt, 2026-12-17), from the pack or the lockers next to the bed
-      if (!canAffordNear(state, m.id, PLANT_COST)) return false;
-      if (!state.free) spendNear(state, m.id, PLANT_COST);
-      m.crop = { kind: cmd.crop, growth: 0 };
+      if (!m || !isGrowCell(m.type) || !CROP_KINDS.includes(cmd.crop)) return false;
+      const beds = bedsOf(m);
+      const bed = cmd.bed ?? beds.findIndex((c) => !c);
+      if (bed < 0 || bed >= beds.length || beds[bed]) return false;
+      // a seed and a scoop of compost (Matt, 2026-12-17), or Fertilizer for the later growers, from the pack or the
+      // lockers next to the bed
+      const cost = plantCost(m.type);
+      if (!canAffordNear(state, m.id, cost)) return false;
+      if (!state.free) spendNear(state, m.id, cost);
+      setBed(m, bed, { kind: cmd.crop, growth: 0 });
       return true;
     }
     case 'harvest': {
       const m = state.machines.find((x) => x.id === cmd.id);
-      if (!m?.crop || !cropStage(m.crop.growth).ripe) return false;
-      // into the pack, or a locker next to the bed when the pack is full
-      if (giveNear(state, m.id, m.crop.kind, 1) < 1) return false;
-      // the bed empties; often a seed comes back so the loop can keep going
-      if (hash2(m.id, state.tick, state.seed) < SEED_RETURN_CHANCE) giveNear(state, m.id, 'seed', 1);
-      delete m.crop;
-      return true;
+      const g = m && growerOf(m.type);
+      if (!m || !g) return false;
+      // every ripe bed at once, into the pack or a locker next to the grower when the pack is full
+      let got = 0;
+      bedsOf(m).forEach((c, i) => {
+        if (!c || !cropStage(c.growth).ripe) return;
+        const [lo, hi] = g.yield;
+        const n = lo + Math.floor(hash2(m.id * 13 + i, state.tick, state.seed + 7) * (hi - lo + 1));
+        const k = giveNear(state, m.id, c.kind, n);
+        if (k < 1) return;
+        got += k;
+        // the bed empties; often a seed comes back so the loop can keep going
+        if (hash2(m.id + i * 31, state.tick, state.seed) < SEED_RETURN_CHANCE)
+          giveNear(state, m.id, 'seed', 1);
+        setBed(m, i, undefined);
+      });
+      return got > 0;
     }
     case 'remove': {
       const i = state.structures.findIndex((s) => s.id === cmd.id);

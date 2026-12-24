@@ -939,6 +939,24 @@ export const MACHINE_DATA: Record<string, MachineData> = {
     ],
     "emitters": []
   },
+  "science_bench": {
+    "glb": "mach_science_bench",
+    "family": "science_bench",
+    "level": 0,
+    "label": "Science Bench",
+    "category": "industry",
+    "w": 2.04,
+    "d": 0.847,
+    "h": 1.829,
+    "cx": 0,
+    "cz": 0.003,
+    "tris": 12708,
+    "clips": [
+      "anim_bubbles",
+      "anim_rotor"
+    ],
+    "emitters": []
+  },
   "compost_bin": {
     "glb": "mach_compost_bin",
     "family": "compost_bin",
@@ -970,6 +988,42 @@ export const MACHINE_DATA: Record<string, MachineData> = {
     "tris": 9860,
     "clips": [
       "anim_plants"
+    ],
+    "emitters": []
+  },
+  "grow_cell_mk2": {
+    "glb": "mach_grow_cell_mk2",
+    "family": "grow_cell_mk2",
+    "level": 0,
+    "label": "Grow Cell Mk2",
+    "category": "life",
+    "w": 3.08,
+    "d": 1.42,
+    "h": 2.225,
+    "cx": 0.19,
+    "cz": 0.075,
+    "tris": 14560,
+    "clips": [
+      "anim_plants",
+      "anim_mixer"
+    ],
+    "emitters": []
+  },
+  "farm_plot": {
+    "glb": "mach_farm_plot",
+    "family": "farm_plot",
+    "level": 0,
+    "label": "Farm Plot",
+    "category": "life",
+    "w": 3.353,
+    "d": 2.7,
+    "h": 2.145,
+    "cx": 0.027,
+    "cz": 0,
+    "tris": 18336,
+    "clips": [
+      "anim_plants",
+      "anim_head"
     ],
     "emitters": []
   },
