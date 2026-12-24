@@ -9,6 +9,8 @@ import { PlayerBody, type PlayerInput } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
 import { MachineRenderer, machineGlow, type MachineInstance } from './render/machines';
 import { BeaconRenderer } from './render/beacons';
+import { DecorRenderer, lampPosition } from './render/decor';
+import { bedSpawn, currentBed, isBed } from './sim/bed';
 import { beaconColor, beaconName, compassMarkers, isBeacon } from './sim/beacons';
 import { createCompass } from './ui/compass';
 import { createBeaconPanel } from './ui/beacon';
@@ -20,6 +22,7 @@ import {
   MACHINE_DATA,
   MACHINE_FAMILIES,
   aimMachineRay,
+  PLANT_POT_GROW,
   cropStage,
   findMachinePlacement,
   levelOf,
@@ -43,6 +46,7 @@ import {
   footprint,
   nearStructure,
   doorAtRay,
+  isWindow,
   structureAt,
   padOf,
   terrainHeight,
@@ -272,6 +276,7 @@ const machines = new MachineRenderer();
 scene.add(machines.group);
 const beaconLights = new BeaconRenderer();
 scene.add(beaconLights.group);
+const decor = new DecorRenderer();
 const crops = new CropVisuals();
 const mist = new Mist();
 scene.add(mist.points);
@@ -1178,8 +1183,16 @@ function blackOut() {
   containerUI.close();
   crafterUI.close();
   if (backpack.isOpen) backpack.close();
-  player.teleport(spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
-  yaw = SPAWN.yawRad;
+  // wake at the Bed if one stands with room beside it, else in bay 7
+  const bed = currentBed(world);
+  const atBed = bed ? bedSpawn(world, bed) : null;
+  if (atBed) {
+    player.teleport(atBed.x, atBed.y + 1.1, atBed.z);
+    yaw = atBed.yaw;
+  } else {
+    player.teleport(spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
+    yaw = SPAWN.yawRad;
+  }
   pitch = 0;
   vitalAlerts.reset();
   audio.play('alert-critical', { volume: 0.5 });
@@ -1189,10 +1202,11 @@ function blackOut() {
   void blackout.offsetWidth;
   blackout.style.transition = 'opacity 2.4s ease-in';
   blackout.style.opacity = '0';
+  const where = atBed ? 'in your bed' : 'in the Vault';
   vitalsToast(
     dropped
-      ? 'You blacked out and woke up in the Vault. Your bag is where you fell: follow the amber light to get your things back'
-      : 'You blacked out and woke up in the Vault',
+      ? `You blacked out and woke up ${where}. Your bag is where you fell: follow the amber light to get your things back`
+      : `You blacked out and woke up ${where}`,
   );
 }
 
@@ -1368,7 +1382,23 @@ addEventListener('keydown', (e) => {
     } else if (cache) openCache(cache);
     else if (m && isBeacon(m)) beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
     else if (m && isScanner(m)) scannerPanel.open(m.id);
-    else if (m && opensCrafter(m) && m.type !== 'grow_cell') {
+    else if (m && isBed(m)) {
+      if (currentBed(world)?.id === m.id) toast('You already wake up at this bed', 'good');
+      else if (applyCommand(world, { type: 'setBed', id: m.id })) {
+        audio.play('ui-notify', { volume: 0.5 });
+        toast(
+          bedSpawn(world, m)
+            ? 'You will wake up here after blacking out'
+            : 'You will wake up here after blacking out. Leave a clear spot beside the bed or you wake in the Vault',
+          'good',
+        );
+      }
+    } else if (m && MACHINE_DATA[m.type].light) {
+      if (applyCommand(world, { type: 'toggleLamp', id: m.id })) {
+        audio.play('ui-click', { pos: [m.x, m.y + 1, m.z], volume: 0.5 });
+        syncStructures();
+      }
+    } else if (m && opensCrafter(m) && m.type !== 'grow_cell') {
       crafterUI.open(m.id, MACHINE_DATA[m.type].label);
     } else if (m && opensSlots(m)) {
       openMachineSlots(m);
@@ -1441,6 +1471,7 @@ function updateDoors() {
   const px = player.pos.x;
   const pz = player.pos.z;
   for (const d of world.doors) {
+    if (isWindow(d)) continue;
     const dist = Math.hypot(d.x - px, d.z - pz);
     const want = dist < DOOR_OPEN_R ? true : dist > DOOR_CLOSE_R ? false : d.open;
     if (want === d.open) continue;
@@ -1461,7 +1492,7 @@ function deconstruct(aim: ReturnType<typeof currentAim>, door: ReturnType<typeof
     at = [aim.machine.x, aim.machine.y + 0.5, aim.machine.z];
     if (!applyCommand(world, { type: 'removeMachine', id: aim.machine.id })) return;
   } else if (door) {
-    what = 'Door';
+    what = isWindow(door) ? 'Window' : 'Door';
     at = [door.x, door.y + 1, door.z];
     if (!applyCommand(world, { type: 'removeDoor', id: door.id })) return;
   } else if (aim.hit?.structure) {
@@ -1762,6 +1793,15 @@ function machineText(m: Machine | null): string {
   const d = MACHINE_DATA[m.type];
   const parts = [`${d.label}${d.level ? ` · level ${d.level}` : ''}`];
   if (isBeacon(m)) parts[0] = `Beacon · ${beaconName(m, world.machines)} · E name and colour`;
+  if (isBed(m))
+    parts.push(currentBed(world)?.id === m.id ? 'you wake up here' : 'E wake up here after blacking out');
+  if (d.light)
+    parts.push(m.off ? 'off · E switch on' : m.working ? 'E switch off' : 'No power · E switch off');
+  if (d.family === 'plant_pot') {
+    const t = Math.min(1, (m.growth ?? 0) / PLANT_POT_GROW);
+    parts.push(t >= 1 ? 'fully grown' : `growing ${Math.floor(t * 100)}%`);
+  }
+  if (d.family === 'log_frame') parts.push(`${(world.logs ?? []).length} of ${LOG_COUNT} Warden logs found`);
   if (m.type === 'grow_cell') {
     if (!m.crop) parts.push(`E plant ${cropPick} · C change crop · click to open`);
     else {
@@ -1793,7 +1833,7 @@ function machineText(m: Machine | null): string {
       parts.push(`feeds ${[...new Set(fed.map((x) => MACHINE_DATA[x.type].label))].join(', ')}`);
   }
   if (opensSlots(m)) parts.push('Click or E open');
-  if (usesEnergy(m.type) && !m.working) parts.push('No power');
+  if (usesEnergy(m.type) && !m.working && !d.light) parts.push('No power');
   if (d.family === 'grass') {
     const n = Math.floor(m.grass ?? 0);
     parts.push(n > 0 ? `${n} grass to cut with the Shovel` : 'grass growing');
@@ -2092,6 +2132,9 @@ const VAULT_LAMPS = [
   [0, 2.4, 6],
 ];
 const vaultLampPos: [number, number, number][] = [];
+/** lampSort indices from here up are lamps the player built (entries of lampAt) */
+const LAMP_BASE = 1_000_000;
+const lampAt: { p: [number, number, number]; post: boolean }[] = [];
 
 function frame(now: number) {
   requestAnimationFrame(frame);
@@ -2231,6 +2274,7 @@ function frame(now: number) {
   buildings.animate(dt);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
   beaconLights.update(dt, world.machines, machines.all, camera, env.night, env.grade.sat);
+  decor.update(world.machines, machines.all, env.night, world.logs ?? []);
   compass.update(
     wearsCompass(world.player) && !isMenuOpen(),
     wearsCompass(world.player) ? compassMarkers(world) : [],
@@ -2289,11 +2333,28 @@ function frame(now: number) {
     vaultLampPos[k] = [x, y, z];
     lampSort.push({ d: Math.hypot(x - camera.position.x, z - camera.position.z), i: -1 - k });
   });
+  // lamps the player built: a real light for the nearest few, the rest glow on their own (render/decor.ts)
+  lampAt.length = 0;
+  for (const m of world.machines) {
+    if (!m.working) continue;
+    const p = lampPosition(m);
+    if (!p) continue;
+    lampAt.push({ p, post: m.type === 'light_post' });
+    // a little ahead of the building's own ceiling strip at the same distance, so a lamp in view gets its light
+    lampSort.push({
+      d: Math.hypot(p[0] - camera.position.x, p[2] - camera.position.z) - 1.5,
+      i: LAMP_BASE + lampAt.length - 1,
+    });
+  }
   lampSort.sort((a, b) => a.d - b.d);
   lamps.forEach((l, k) => {
     const e = k < activeLamps ? lampSort[k] : undefined;
     l.visible = k < activeLamps;
-    if (e && e.i < 0) {
+    if (e && e.i >= LAMP_BASE) {
+      const a = lampAt[e.i - LAMP_BASE];
+      l.position.set(a.p[0], a.p[1], a.p[2]);
+      l.intensity = a.post ? 3 + env.night * 13 : 1.5 + env.night * 7;
+    } else if (e && e.i < 0) {
       const p = vaultLampPos[-1 - e.i];
       l.position.set(p[0], p[1], p[2]);
       l.intensity = 45;
@@ -2345,7 +2406,7 @@ function frame(now: number) {
     const aimPiece = aim && !aim.machine && !aimDoor && buildMode ? aim.hit?.structure : null;
     const prompt = aimDoor
       ? buildMode
-        ? 'Door · F take apart'
+        ? `${isWindow(aimDoor) ? 'Window' : 'Door'} · F take apart`
         : ''
       : aim?.machine
         ? machineText(aim.machine)

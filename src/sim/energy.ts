@@ -49,6 +49,10 @@ const FAMILY_KW: Record<string, number[]> = {
   cloud_seeder: [14],
   weather_engine: [30],
   terra_scanner: [5],
+  // lamps (Matt, 2026-12-24); a lamp switched off with E draws nothing
+  wall_lamp: [1],
+  floor_lamp: [1],
+  light_post: [2],
 };
 
 /** kW a generator adds to the budget (0 for anything else). */
@@ -80,7 +84,7 @@ export function powerState(machines: readonly Machine[]): PowerState {
   let use = 0;
   for (const m of machines) {
     budget += energyMade(m.type);
-    use += energyCost(m.type);
+    if (!m.off) use += energyCost(m.type);
   }
   return { budget, use, ok: use <= budget + 1e-9 };
 }
@@ -88,7 +92,7 @@ export function powerState(machines: readonly Machine[]): PowerState {
 /** Switch every energy-using machine on or off to match the budget. Returns the power state. */
 export function applyPower(machines: Machine[]): PowerState {
   const p = powerState(machines);
-  for (const m of machines) m.working = usesEnergy(m.type) ? p.ok : true;
+  for (const m of machines) m.working = usesEnergy(m.type) ? p.ok && !m.off : true;
   return p;
 }
 

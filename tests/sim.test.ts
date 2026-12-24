@@ -45,7 +45,9 @@ describe('building', () => {
     expect(matched.length).toBe(8);
   });
   it('every piece type fits flush against every other type, on every side', () => {
-    const types = (Object.keys(PIECES) as (keyof typeof PIECES)[]).filter((t) => t !== 'door');
+    const types = (Object.keys(PIECES) as (keyof typeof PIECES)[]).filter(
+      (t) => t !== 'door' && t !== 'window',
+    );
     for (const a of types)
       for (const b of types)
         for (let v = 0; v < 4; v++) {
@@ -129,7 +131,7 @@ describe('building', () => {
     expect(w.structures.length).toBe(3);
     expect(applyCommand(w, { type: 'remove', id: 1 })).toBe(true);
     expect(applyCommand(w, { type: 'remove', id: 99 })).toBe(false);
-    expect(Object.keys(PIECES).length).toBe(7);
+    expect(Object.keys(PIECES).length).toBe(8);
   });
 });
 

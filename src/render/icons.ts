@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { buildDoor, buildPiece } from './buildings';
+import { buildDoor, buildPiece, buildWindow } from './buildings';
 import { loadMachineTemplate } from './machines';
 import { MACHINE_DATA } from '../sim/machine-defs';
 import type { StructureType } from '../sim/build';
@@ -43,7 +43,12 @@ function snap(obj: THREE.Object3D): string {
   const holder = new THREE.Group();
   holder.add(obj);
   scene.add(holder);
-  const box = new THREE.Box3().setFromObject(holder);
+  // frame what is drawn: hidden parts (a lamp's glow halos) would shrink the model to a speck
+  const box = new THREE.Box3();
+  holder.updateMatrixWorld(true);
+  holder.traverseVisible((o) => {
+    if ((o as THREE.Mesh).isMesh) box.expandByObject(o);
+  });
   const sphere = box.getBoundingSphere(new THREE.Sphere());
   const dist = (sphere.radius / Math.sin(THREE.MathUtils.degToRad(15))) * 1.02;
   const dir = new THREE.Vector3(0.75, 0.55, 1).normalize();
@@ -65,7 +70,13 @@ export async function recipeIcon(kind: 'piece' | 'machine', type: string): Promi
   if (hit) return hit;
   let url: string;
   if (kind === 'piece') {
-    url = snap(type === 'door' ? buildDoor().group : buildPiece(type as StructureType));
+    url = snap(
+      type === 'door'
+        ? buildDoor().group
+        : type === 'window'
+          ? buildWindow()
+          : buildPiece(type as StructureType),
+    );
   } else {
     const t = await loadMachineTemplate(MACHINE_DATA[type].glb);
     url = snap(t.root.clone(true));

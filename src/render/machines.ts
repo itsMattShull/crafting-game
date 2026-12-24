@@ -5,6 +5,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { MACHINE_DATA, machineBox, type Machine, type MachineType } from '../sim/machines';
 import { buildScreenModel, type ScreenKind } from './screens';
 import { buildBeaconModel } from './beacons';
+import { buildDecorModel } from './decor';
+import { machineGlow, patchedMaterial } from './merged';
+import type { DecorKind } from '../sim/machine-defs';
 
 /**
  * Machine models (public/models/machines, built by tools/build-machines.mjs). Each GLB has one material per
@@ -14,8 +17,7 @@ import { buildBeaconModel } from './beacons';
  * texture. Animated nodes (anim_*) stay separate groups so their clip still drives them.
  */
 
-/** Shared emissive multiplier (lamps glow more at night); main.ts drives it with the sun. */
-export const machineGlow = { value: 1 };
+export { machineGlow };
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 
@@ -26,34 +28,6 @@ export interface MachineTemplate {
   /** y-up bounding sphere in model space, for culling */
   center: THREE.Vector3;
   radius: number;
-}
-
-function patchedMaterial(ao: THREE.Texture | null): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    aoMap: ao,
-    aoMapIntensity: 1,
-    side: THREE.DoubleSide,
-  });
-  m.onBeforeCompile = (s) => {
-    s.uniforms.uGlow = machineGlow;
-    s.vertexShader = s.vertexShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nattribute vec3 aPbr;\nattribute vec3 aEmit;\nvarying vec3 vPbr;\nvarying vec3 vEmit;',
-      )
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = aPbr;\nvEmit = aEmit;');
-    s.fragmentShader = s.fragmentShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nvarying vec3 vPbr;\nvarying vec3 vEmit;\nuniform float uGlow;',
-      )
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.y;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.x;')
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vEmit * uGlow;');
-  };
-  m.customProgramCacheKey = () => 'machine-merged';
-  return m;
 }
 
 function blendMaterial(): THREE.MeshStandardMaterial {
@@ -109,16 +83,31 @@ function mergeNode(node: THREE.Object3D) {
 
 const templates = new Map<string, Promise<MachineTemplate>>();
 
-function proceduralTemplate(kind: ScreenKind | 'beacon'): MachineTemplate {
-  const root = kind === 'beacon' ? buildBeaconModel() : buildScreenModel(kind);
-  const sphere = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
-  return { root, clip: null, tris: 220, center: sphere.center, radius: sphere.radius };
+function proceduralTemplate(kind: string): MachineTemplate {
+  const root =
+    kind === 'beacon'
+      ? buildBeaconModel()
+      : kind.startsWith('decor_')
+        ? buildDecorModel(kind.slice(6) as DecorKind)
+        : buildScreenModel(kind as ScreenKind);
+  // halos and glow cones are not part of the solid model: leave them out of the culling sphere
+  const box = new THREE.Box3();
+  root.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && !o.name.startsWith('decor_halo')) box.expandByObject(o);
+  });
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  let tris = 0;
+  root.traverse((o) => {
+    const g = (o as THREE.Mesh).geometry;
+    if (g) tris += (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+  });
+  return { root, clip: null, tris: Math.round(tris), center: sphere.center, radius: sphere.radius };
 }
 
 export function loadMachineTemplate(glb: string): Promise<MachineTemplate> {
   let p = templates.get(glb);
   if (!p && glb.startsWith('proc_')) {
-    p = Promise.resolve(proceduralTemplate(glb.slice(5) as ScreenKind | 'beacon'));
+    p = Promise.resolve(proceduralTemplate(glb.slice(5)));
     templates.set(glb, p);
   }
   if (!p) {

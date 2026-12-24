@@ -2,7 +2,15 @@
  * Authoritative game state. Plain, JSON-serializable data only; no renderer, DOM or physics types.
  * All mutations go through commands so a server can later validate and replicate them.
  */
-import { cutsFor, findPlacement, isDoorType, type Door, type PieceType, type Structure } from './build';
+import {
+  cutsFor,
+  findPlacement,
+  isWallPiece,
+  isWindow,
+  type Door,
+  type PieceType,
+  type Structure,
+} from './build';
 import {
   CROP_KINDS,
   cropStage,
@@ -60,6 +68,7 @@ import { pruneTrees, stepGroves, type GroveTree } from './grove';
 import { BEACON_COLORS, BEACON_TYPE, cleanBeaconName, isBeacon, nextBeaconColor } from './beacons';
 import { nearbyStorage, usesNearby } from './nearby';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
+import { BED_TYPE, currentBed, isBed } from './bed';
 
 export const SIM_DT = 1 / 60;
 
@@ -124,6 +133,8 @@ export interface WorldState {
   scanned?: number[];
   /** Hand tool upgrades fitted at the Mender's Bench (items.ts TOOL_UPGRADES). Optional as above. */
   upgrades?: string[];
+  /** The Bed (a machine id) the player wakes at after blacking out; missing: bay 7 in the Vault. */
+  bed?: number;
   /** Trees Sapling Nurseries planted (sim/grove.ts); grown ones outlive their Nursery. Optional: older saves lack it. */
   trees?: GroveTree[];
 }
@@ -155,8 +166,27 @@ export interface Drop {
   z: number;
 }
 
-/** Real seconds for a full day/night cycle. */
+/** Real seconds a full day/night cycle would take at daytime speed (24 game hours). */
 export const DAY_SECONDS = 1200;
+/**
+ * Night is short (Matt, 2026-12-24: no sleeping through it, but about 5 real minutes of dark instead of 9). Between
+ * NIGHT_FROM and NIGHT_TO (the sun well below the horizon) the clock runs NIGHT_SPEED times faster, easing in and out
+ * over NIGHT_EASE hours so the stars do not jump. Dusk and dawn keep their daytime pace.
+ */
+export const NIGHT_FROM = 18.5;
+export const NIGHT_TO = 5.5;
+const NIGHT_EASE = 0.5;
+export const NIGHT_SPEED = 1.89;
+/** How many times faster than daytime the clock runs at `hour`. */
+export function clockRate(hour: number): number {
+  // hours into the night (wrapping past midnight); the night spans NIGHT_FROM .. 24 + NIGHT_TO
+  const into = (((hour - NIGHT_FROM) % 24) + 24) % 24;
+  const span = 24 - NIGHT_FROM + NIGHT_TO;
+  if (into >= span) return 1;
+  const edge = Math.min(into, span - into);
+  const k = Math.min(1, edge / NIGHT_EASE);
+  return 1 + (NIGHT_SPEED - 1) * k;
+}
 
 export type Command =
   | { type: 'setTerraform'; value: number }
@@ -170,6 +200,10 @@ export type Command =
   /** Swap a Grass Spreader / Flower Bloomer / Storage for its next (+1) or previous (-1) level. */
   | { type: 'levelMachine'; id: number; delta: number }
   | { type: 'toggleMachine'; id: number }
+  /** Wake up at this Bed from now on after blacking out. */
+  | { type: 'setBed'; id: number }
+  /** Switch a lamp on or off. */
+  | { type: 'toggleLamp'; id: number }
   | { type: 'plantCrop'; id: number; crop: CropKind }
   | { type: 'harvest'; id: number }
   | { type: 'setTime'; hour: number }
@@ -578,7 +612,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         spend(state.items, cost);
         prune(state.items);
       }
-      if (isDoorType(p.type)) {
+      if (isWallPiece(p.type)) {
         state.doors.push({
           id: state.nextId++,
           x: p.x,
@@ -586,6 +620,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
           z: p.z,
           rot: p.rot === 1 ? 1 : 0,
           open: false,
+          ...(p.type === 'window' ? { kind: 'window' as const } : {}),
         });
         return true;
       }
@@ -879,6 +914,22 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         ...(p.type === BEACON_TYPE ? { color: nextBeaconColor(state.machines) } : {}),
       });
       pruneTrees(state);
+      // the first bed built is where the player wakes (E on another bed picks that one)
+      if (p.type === BED_TYPE && !currentBed(state)) state.bed = state.machines[state.machines.length - 1].id;
+      return true;
+    }
+    case 'setBed': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !isBed(m)) return false;
+      state.bed = m.id;
+      return true;
+    }
+    case 'toggleLamp': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !MACHINE_DATA[m.type]?.light) return false;
+      if (m.off) delete m.off;
+      else m.off = true;
+      applyPower(state.machines);
       return true;
     }
     case 'setBeacon': {
@@ -907,6 +958,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         delete state.containers[`machine:${m.id}`];
       }
       state.machines.splice(i, 1);
+      if (state.bed === m.id) delete state.bed;
       // its saplings go with it; grown trees stay
       pruneTrees(state);
       return true;
@@ -970,13 +1022,13 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       const i = state.doors.findIndex((d) => d.id === cmd.id);
       if (i < 0) return false;
       const d = state.doors[i];
-      if (!state.free) refundOrDrop(state, pieceCost('door'), d.x, d.y, d.z);
+      if (!state.free) refundOrDrop(state, pieceCost(isWindow(d) ? 'window' : 'door'), d.x, d.y, d.z);
       state.doors.splice(i, 1);
       return true;
     }
     case 'toggleDoor': {
       const d = state.doors.find((x) => x.id === cmd.id);
-      if (!d) return false;
+      if (!d || isWindow(d)) return false;
       d.open = !d.open;
       return true;
     }
@@ -1042,7 +1094,7 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
     stepAssemblers(state.machines, state.structures, state.containers, SIM_DT * 30);
     stepScanners(state, SIM_DT * 30);
   }
-  if (advanceTime) state.time = (state.time + (SIM_DT * 24) / DAY_SECONDS) % 24;
+  if (advanceTime) state.time = (state.time + (SIM_DT * 24 * clockRate(state.time)) / DAY_SECONDS) % 24;
 }
 
 /** Fixed-timestep accumulator. Returns the render interpolation alpha. */

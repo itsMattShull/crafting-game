@@ -36,6 +36,7 @@ export interface Recipe {
 
 export const GROUPS = [
   'Base Building',
+  'Furnishing',
   'Power',
   'Water',
   'Industry',
@@ -50,6 +51,7 @@ const CATEGORY_GROUP: Record<string, string> = {
   life: 'Life',
   terraform: 'Terraforming',
   logistics: 'Logistics',
+  decor: 'Furnishing',
 };
 
 const PIECE_INFO: Record<PieceType, { cost: Cost; text: string }> = {
@@ -74,6 +76,10 @@ const PIECE_INFO: Record<PieceType, { cost: Cost; text: string }> = {
   door: {
     cost: { scrap: 3, alloy: 1 },
     text: 'A sliding door. Add it to an outside wall; rooms that touch open into each other on their own.',
+  },
+  window: {
+    cost: { scrap: 4, silica: 7 },
+    text: 'A glazed window for an outside wall, so you can see the basin from inside. Long walls take more than one.',
   },
 };
 
@@ -263,6 +269,62 @@ const FAMILIES: Record<string, FamilyInfo> = {
     cost: { alloy: 10, circuit: 8, cell: 4 },
     unlock: 10_000,
     text: 'Sweeps the ground around it. Buried caches within 150 m show as a ripple you can dig up, and its screen gives the direction of unopened lockers and seed boxes.',
+  },
+  // ---- Furnishing (Matt, 2026-12-24): the base's furniture, lights and decorations ----
+  bed: {
+    cost: { scrap: 7, fiber: 7 },
+    unlock: 0,
+    text: 'A bunk for inside your base. Press E on it to wake up here after you black out instead of in the Vault.',
+  },
+  wall_lamp: {
+    cost: { scrap: 4, silica: 4 },
+    unlock: 0,
+    text: 'A warm lamp for an inside wall. Press E to switch it on or off. Uses 1 kW while on.',
+  },
+  floor_lamp: {
+    cost: { scrap: 5, silica: 4 },
+    unlock: 0,
+    text: 'A standing lamp with a fabric shade. Press E to switch it on or off. Uses 1 kW while on.',
+  },
+  light_post: {
+    cost: { scrap: 8, alloy: 3, silica: 4 },
+    unlock: 2_000,
+    text: 'A tall outdoor light for paths and the ground around your base. Press E to switch it on or off. Uses 2 kW while on.',
+  },
+  table: {
+    cost: { scrap: 7, alloy: 3 },
+    unlock: 0,
+    text: 'A sturdy work table.',
+  },
+  chair: {
+    cost: { scrap: 4, fiber: 3 },
+    unlock: 0,
+    text: 'A padded chair.',
+  },
+  shelf: {
+    cost: { scrap: 7, alloy: 3 },
+    unlock: 0,
+    text: 'Open shelves that stand against an inside wall.',
+  },
+  rug: {
+    cost: { fiber: 10, clay: 3 },
+    unlock: 2_000,
+    text: 'A woven rug in Warden colours, dyed with clay. You can walk over it.',
+  },
+  plant_pot: {
+    cost: { clay: 5, seed: 2, compost: 2 },
+    unlock: 2_000,
+    text: 'A glazed pot with a seed planted in it. A leafy plant grows over the next few minutes.',
+  },
+  banner: {
+    cost: { fiber: 7, clay: 3 },
+    unlock: 2_000,
+    text: 'A cloth banner with the Warden sprout, for an inside wall.',
+  },
+  log_frame: {
+    cost: { scrap: 4, silica: 3, circuit: 1 },
+    unlock: 0,
+    text: 'A wall display that lists the Warden logs you have found.',
   },
 };
 
