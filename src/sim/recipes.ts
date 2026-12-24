@@ -146,6 +146,11 @@ const FAMILIES: Record<string, FamilyInfo> = {
     unlock: LATER_ZONE,
     text: 'A dense battery that holds far more charge.',
   },
+  beacon: {
+    cost: { scrap: 7, alloy: 3 },
+    unlock: 0,
+    text: 'A light post you can name and colour (E). Worn, the Compass shows it on its strip. Needs no power.',
+  },
   pylon: {
     cost: { scrap: 3, alloy: 1 },
     unlock: LATER_ZONE,
@@ -397,7 +402,7 @@ export function lockReason(
     return `Build a ${MACHINE_DATA[`${r.requires}_1`]?.label ?? r.requires} first`;
   return null;
 }
-const formatViShort = (v: number) =>
+export const formatViShort = (v: number) =>
   v >= 1e6 ? `${+(v / 1e6).toFixed(2)} MVi` : v >= 1e3 ? `${+(v / 1e3).toFixed(1)} kVi` : `${v} Vi`;
 
 /**

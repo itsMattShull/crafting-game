@@ -48,6 +48,9 @@ export interface Machine {
   stuck?: boolean;
   /** Destroyer: "Destroy when full" is on, so it empties itself whenever its slots fill up. */
   autoDestroy?: boolean;
+  /** Beacon: the name the player gave it (missing: "Beacon N") and its colour (index into BEACON_COLORS). */
+  label?: string;
+  color?: number;
 }
 
 export const MACHINE_ORDER = Object.keys(MACHINE_DATA);

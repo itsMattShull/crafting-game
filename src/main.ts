@@ -8,6 +8,10 @@ import { Physics } from './physics/physics';
 import { PlayerBody, type PlayerInput } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
 import { MachineRenderer, machineGlow, type MachineInstance } from './render/machines';
+import { BeaconRenderer } from './render/beacons';
+import { beaconColor, beaconName, compassMarkers, isBeacon } from './sim/beacons';
+import { createCompass } from './ui/compass';
+import { createBeaconPanel } from './ui/beacon';
 import { CropVisuals } from './render/crops';
 import { Mist } from './render/mist';
 import {
@@ -48,9 +52,10 @@ import {
 import { BASIN_CENTRE, heightAt, landmarkFloor, worldToLocal } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
 import { CacheRenderer } from './render/caches';
+import { BagRenderer } from './render/bags';
 import { Viewmodel } from './render/viewmodel';
-import { TOOLS, WORKBENCH_RECIPES, starterItems, type ToolId } from './sim/items';
-import { inventorySlots } from './sim/survival';
+import { TOOLS, WORKBENCH_RECIPES, craftsUnlockedBetween, starterItems, type ToolId } from './sim/items';
+import { inventorySlots, wearsCompass } from './sim/survival';
 import { GroundItems, type GroundTarget } from './render/resources';
 import { createContainerUI } from './ui/container';
 import { createCrafterUI } from './ui/crafter';
@@ -58,12 +63,12 @@ import { itemMeta } from './ui/itemmeta';
 import { slotsUsed } from './sim/inventory';
 import { DIG_SECONDS } from './sim/caches';
 import { LANDMARK_BY_ID, SPAWN, inLanternLane, inVaultAir, nearLandmark } from './sim/landmark-data';
-import { GEAR } from './data/gear';
+import { GEAR, sameGroupSlot } from './data/gear';
 import { getSettings, onSettingsChange } from './settings';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
-import { stepVitals, respawnPlayer } from './sim/survival';
+import { stepVitals } from './sim/survival';
 import { createHud } from './ui/hud';
 import { createGuide } from './ui/guide';
 import { createVitalAlerts } from './ui/alerts';
@@ -122,7 +127,7 @@ import { RadiusRing } from './render/radiusring';
 import { NearbyMarks, type Mark } from './render/nearbymarks';
 import { NEARBY_REACH, floorOf, isStorage, nearbyStorage, servedBy, usesNearby } from './sim/nearby';
 import type { NearInfo } from './ui/nearpanel';
-import { RECIPE_BY_KEY, lockReason, unlockedBetween } from './sim/recipes';
+import { RECIPE_BY_KEY, formatViShort, lockReason, unlockedBetween } from './sim/recipes';
 import { drawScreens } from './render/screens';
 import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
@@ -159,13 +164,14 @@ if (loadedSave) {
 if (!loadedSave && params.has('rich')) {
   world.items = { ...starterItems(), water_flask: 2, oxygen_canister: 1 };
   world.player.gear[1] = 'pack_mk2';
-  world.player.gear[2] = 'pack_mk2';
 }
 if (params.has('tools'))
   for (const t of params.get('tools')!.split(',') as ToolId[])
     if (!world.tools.includes(t)) world.tools.push(t);
 world.growRate = Number(params.get('grow') ?? 1);
 if (params.get('free') === '1') world.free = true; // debug: building costs nothing
+// debug: every recipe unlocked (always re-read from the URL, so it never sticks to a save)
+world.unlockAll = params.get('unlock') === 'all' || undefined;
 if (params.has('time') && !loadedSave)
   applyCommand(world, { type: 'setTime', hour: Number(params.get('time')) });
 const waterWarp = Number(params.get('waterwarp') ?? 1); // debug: speed up the water rise
@@ -241,6 +247,8 @@ water.material.uniforms.uFogColor.value = env.fog.color;
 
 const machines = new MachineRenderer();
 scene.add(machines.group);
+const beaconLights = new BeaconRenderer();
+scene.add(beaconLights.group);
 const crops = new CropVisuals();
 const mist = new Mist();
 scene.add(mist.points);
@@ -320,6 +328,10 @@ void landmarks.loadRest();
 const caches = new CacheRenderer(world.seed);
 scene.add(caches.group);
 void caches.load();
+// bags dropped where the player died (sim: world.bags, contents in containers['bag:<id>'])
+const bags = new BagRenderer();
+scene.add(bags.group);
+void bags.load();
 const viewmodel = new Viewmodel();
 void viewmodel.load();
 const spawnX = SPAWN.x;
@@ -555,6 +567,7 @@ document.getElementById('hud')!.appendChild(machinePrompt);
 const hud = createHud(document.getElementById('hud')!);
 // top left: Vitality Index and the opening to-do list; centre: low water/air/health warnings
 const guide = createGuide(document.getElementById('hud')!);
+const compass = createCompass(document.getElementById('hud')!);
 guide.onDone = () => audio.play('ui-notify', { volume: 0.55 });
 const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }));
 const unlockPopup = createUnlockPopup();
@@ -565,8 +578,9 @@ function checkUnlocks() {
   const vi = worldVi(world);
   if (viSeen !== null && vi > viSeen && params.get('unlock') !== 'all' && !world.free) {
     const fresh = unlockedBetween(viSeen, vi);
-    if (fresh.length) {
-      unlockPopup.show(fresh, vi);
+    const crafts = craftsUnlockedBetween(viSeen, vi);
+    if (fresh.length || crafts.length) {
+      unlockPopup.show(fresh, vi, crafts);
       audio.play('stage-up', { volume: 0.8 });
     }
   }
@@ -593,6 +607,7 @@ const packItems = () => {
 const moveSlot = (from: SlotRef, to: SlotRef): boolean => {
   const ok = applyCommand(world, { type: 'moveItem', from, to });
   if (ok) audio.play('place-item', { volume: 0.35, jitter: 0.08 });
+  if (ok) bagEmptied(from.inv);
   return ok;
 };
 const packGrid = () => slotGrid(world, PACK) ?? [];
@@ -602,7 +617,13 @@ const backpack = createBackpack(document.body, {
   grid: packGrid,
   move: movePack,
   player: () => world.player,
-  equip: (id) => void applyCommand(world, { type: 'equipGear', id }),
+  equip: (id) => {
+    if (applyCommand(world, { type: 'equipGear', id })) audio.play('place-item', { volume: 0.5 });
+    else if (world.player.gear.includes(id)) toast(`You are already wearing a ${GEAR[id].label}`);
+    else if (sameGroupSlot(world.player.gear, id) < 0 && !world.player.gear.includes(null))
+      toast('Every gear slot is full');
+    else toast('That smaller pack would not hold everything you carry');
+  },
   unequip: (slot) => {
     if (!applyCommand(world, { type: 'unequipGear', slot })) toast('Your backpack is full');
   },
@@ -647,6 +668,12 @@ const overlayHooks = {
   onClose: relock,
 };
 const logReader = createLogReader(overlayHooks);
+const beaconPanel = createBeaconPanel({
+  ...overlayHooks,
+  change: (id, label, color) => {
+    applyCommand(world, { type: 'setBeacon', id, label, color });
+  },
+});
 const comingSoon = createComingSoon(overlayHooks);
 const arkConsole = createArkConsole({
   ...overlayHooks,
@@ -690,6 +717,7 @@ const containerUI = createContainerUI(document.body, {
   take: (k, id) => {
     const ok = applyCommand(world, { type: 'transfer', container: k, id, dir: 'take' });
     if (ok) audio.play('pickup-small', { volume: 0.5, jitter: 0.06 });
+    if (ok) bagEmptied(k);
     return ok;
   },
   put: (k, id) => {
@@ -699,6 +727,7 @@ const containerUI = createContainerUI(document.body, {
   },
   refusePut: (k, id) => {
     if (containerAccepts(world, k, id)) return null;
+    if (k.startsWith('bag:')) return 'Nothing goes back in: take your things out of the bag';
     const m = machineOfKey(k);
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
@@ -706,6 +735,17 @@ const containerUI = createContainerUI(document.body, {
     return 'The Extractor fills itself: take things out';
   },
   machineInfo: (k) => {
+    if (k.startsWith('bag:')) {
+      const n = slotsUsed(world.containers[k] ?? {});
+      const room = inventorySlots(world.player) - slotsUsed(world.items, world.inventory);
+      return {
+        status:
+          room > 0
+            ? `What you were carrying when you blacked out · ${n} item${n === 1 ? '' : 's'} left`
+            : `Your backpack is full · ${n} item${n === 1 ? '' : 's'} still in the bag`,
+        actions: [{ id: 'take_all', label: 'Take all', disabled: room <= 0 }],
+      };
+    }
     const m = machineOfKey(k);
     if (!m || (!isExtractor(m) && !isCompost(m) && !isCondenser(m) && !isDestroyer(m))) return null;
     if (isDestroyer(m)) {
@@ -767,6 +807,12 @@ const containerUI = createContainerUI(document.body, {
     if (m) applyCommand(world, { type: 'setExtractorChoice', id: m.id, item: id });
   },
   act: (k, id) => {
+    if (k.startsWith('bag:') && id === 'take_all') {
+      if (applyCommand(world, { type: 'takeBag', id: Number(k.slice(4)) }))
+        audio.play('pickup-heavy', { volume: 0.6 });
+      bagEmptied(k);
+      return;
+    }
     const m = machineOfKey(k);
     if (m && id === 'destroy') applyCommand(world, { type: 'destroyItems', id: m.id });
   },
@@ -790,6 +836,15 @@ const containerUI = createContainerUI(document.body, {
   },
   onClose: relock,
 });
+/** Once a dropped bag has been emptied (the sim removes it), the transfer screen closes. */
+function bagEmptied(k: string) {
+  if (!k.startsWith('bag:') || (world.bags ?? []).some((b) => `bag:${b.id}` === k)) return;
+  // after the click handler has redrawn the screen
+  setTimeout(() => {
+    if (containerUI.key === k) containerUI.close();
+    toast('You got everything back from your bag', 'good');
+  }, 0);
+}
 function machineOfKey(k: string): Machine | null {
   if (!k.startsWith('machine:')) return null;
   return world.machines.find((x) => x.id === Number(k.slice(8))) ?? null;
@@ -856,7 +911,11 @@ const crafterUI = createCrafterUI(document.body, {
           out: r.id,
           label: itemMeta(r.id).label,
           cost: r.cost,
-          verb: 'Make',
+          verb: GEAR[r.id] ? 'Make · wear' : 'Make',
+          locked:
+            world.free || world.unlockAll || worldVi(world) >= (r.unlock ?? 0)
+              ? undefined
+              : `Unlocks at ${formatViShort(r.unlock!)}`,
         })),
       };
     // a Grow Cell: plant one of the crops, or harvest the ripe one
@@ -987,6 +1046,38 @@ function toast(text: string, tone: 'warn' | 'good' = 'warn') {
   setTimeout(() => t.remove(), 3800);
 }
 const vitalsToast = (text: string) => toast(text);
+
+// ---- Death: the pack drops as a bag where the player fell, and they wake in bay 7 (opening-hour design) ----------
+const blackout = document.createElement('div');
+blackout.style.cssText =
+  'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:38;transition:opacity 2.4s ease-in';
+document.body.appendChild(blackout);
+function blackOut() {
+  // where the feet were: the bag lies on whatever the player stood on (ground, a floor, a landmark deck)
+  const at = { x: player.pos.x, y: player.feetY, z: player.pos.z };
+  const before = (world.bags ?? []).length;
+  applyCommand(world, { type: 'die', ...at });
+  const dropped = (world.bags ?? []).length > before;
+  containerUI.close();
+  crafterUI.close();
+  if (backpack.isOpen) backpack.close();
+  player.teleport(spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
+  yaw = SPAWN.yawRad;
+  pitch = 0;
+  vitalAlerts.reset();
+  audio.play('alert-critical', { volume: 0.5 });
+  // wake up: the screen starts black and clears
+  blackout.style.transition = 'none';
+  blackout.style.opacity = '1';
+  void blackout.offsetWidth;
+  blackout.style.transition = 'opacity 2.4s ease-in';
+  blackout.style.opacity = '0';
+  vitalsToast(
+    dropped
+      ? 'You blacked out and woke up in the Vault. Your bag is where you fell: follow the amber light to get your things back'
+      : 'You blacked out and woke up in the Vault',
+  );
+}
 
 // ---- Reclaimer flashlight: F while holding the Reclaimer (outside build mode) toggles it -----------------------
 // One spot light that always exists, so switching it on or off never recompiles shaders (off = intensity 0). It
@@ -1152,8 +1243,13 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyE') {
-    const cache = !m && !door ? caches.aim(camera.position, fwd) : null;
-    if (cache) openCache(cache);
+    const bag = !m && !door ? bags.aim(camera.position, fwd) : null;
+    const cache = !m && !door && !bag ? caches.aim(camera.position, fwd) : null;
+    if (bag) {
+      audio.play('pickup-small', { volume: 0.45 });
+      containerUI.open(`bag:${bag.id}`, 'Your dropped bag');
+    } else if (cache) openCache(cache);
+    else if (m && isBeacon(m)) beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
     else if (m && opensCrafter(m) && m.type !== 'grow_cell') {
       crafterUI.open(m.id, MACHINE_DATA[m.type].label);
     } else if (m && opensSlots(m)) {
@@ -1444,6 +1540,10 @@ addEventListener('mousedown', (e) => {
         openMachineSlots(m);
         return;
       }
+      if (m && close && isBeacon(m)) {
+        beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
+        return;
+      }
       if (viewmodel.held === 'shovel' && !m && tryCutGrass()) return;
       mouseHeld = true;
       if (viewmodel.held !== 'reclaimer') {
@@ -1534,6 +1634,7 @@ function machineText(m: Machine | null): string {
   if (!m) return '';
   const d = MACHINE_DATA[m.type];
   const parts = [`${d.label}${d.level ? ` · level ${d.level}` : ''}`];
+  if (isBeacon(m)) parts[0] = `Beacon · ${beaconName(m, world.machines)} · E name and colour`;
   if (m.type === 'grow_cell') {
     if (!m.crop) parts.push(`E plant ${cropPick} · C change crop · click to open`);
     else {
@@ -1876,13 +1977,7 @@ function frame(now: number) {
       oxygen: !!breatherAt(world.machines, px, pz),
       terraform: world.terraform,
     });
-    if (world.player.dead) {
-      respawnPlayer(world.player);
-      player.teleport(spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
-      yaw = SPAWN.yawRad;
-      vitalAlerts.reset();
-      vitalsToast('You blacked out and woke up back at the start');
-    }
+    if (world.player.dead) blackOut();
   });
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
@@ -1910,7 +2005,10 @@ function frame(now: number) {
       );
     powerOk = p.ok;
     // wall screens redraw twice a second
-    if (++screenTick % 5 === 0 && world.machines.some((m) => MACHINE_DATA[m.type].procedural))
+    if (
+      ++screenTick % 5 === 0 &&
+      world.machines.some((m) => MACHINE_DATA[m.type].procedural?.endsWith('_screen'))
+    )
       drawScreens(world);
     if (containerUI.isOpen && containerUI.key?.startsWith('machine:') && ++containerTick % 5 === 0)
       containerUI.refresh();
@@ -1947,10 +2045,12 @@ function frame(now: number) {
   {
     camera.updateMatrixWorld();
     fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
-    const c = isMenuOpen() || buildMode ? null : caches.aim(camera.position, fwd);
-    const g = c || isMenuOpen() || buildMode ? null : groundAim();
+    const bag = isMenuOpen() || buildMode ? null : bags.aim(camera.position, fwd);
+    const c = bag || isMenuOpen() || buildMode ? null : caches.aim(camera.position, fwd);
+    const g = bag || c || isMenuOpen() || buildMode ? null : groundAim();
     let text = '';
-    if (c) {
+    if (bag) text = 'E  Open your dropped bag';
+    else if (c) {
       const opened = world.collected.includes(c.id);
       text = opened
         ? `E  Open ${CACHE_NAMES[c.kind] ?? 'cache'}`
@@ -1975,6 +2075,7 @@ function frame(now: number) {
     if (text) cachePrompt.textContent = text;
   }
   groundItems.update(player.pos.x, player.pos.z, world.gathered, world.drops, builtKey);
+  bags.update(dt, player.pos.x, player.pos.z, world.bags ?? []);
   updateReclaimer(dt);
   updateTorch(dt);
   {
@@ -1989,6 +2090,16 @@ function frame(now: number) {
   }
   buildings.animate(dt);
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
+  beaconLights.update(dt, world.machines, machines.all, camera, env.night, env.grade.sat);
+  compass.update(
+    wearsCompass(world.player) && !isMenuOpen(),
+    wearsCompass(world.player) ? compassMarkers(world) : [],
+    camera.position.x,
+    player.pos.y,
+    camera.position.z,
+    yaw,
+    camera,
+  );
   crops.update(world.machines, machines.all, camera, gameClock);
   {
     const near: MachineInstance[] = [];
@@ -2156,6 +2267,7 @@ requestAnimationFrame(frame);
   landmarks,
   machines,
   caches,
+  bags,
   physics,
   applyCommand,
   syncStructures,
@@ -2171,6 +2283,7 @@ requestAnimationFrame(frame);
   heightAt: (x: number, z: number) => heightAt(x, z, world.seed),
   containerUI,
   crafterUI,
+  beaconPanel,
   backpack,
   buildMenu,
   viewmodel,

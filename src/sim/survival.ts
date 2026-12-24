@@ -1,5 +1,5 @@
 /** Player survival meters: air, health, water and hazard exposure. Pure simulation, no DOM or three.js. */
-import { BASE_INVENTORY_SLOTS, GEAR, GEAR_SLOTS } from '../data/gear';
+import { BASE_INVENTORY_SLOTS, GEAR, GEAR_SLOTS, type GearDef } from '../data/gear';
 
 export interface Vitals {
   /** 0..100. Runs down outside, refills in sealed habitats. */
@@ -48,16 +48,34 @@ export function createPlayerState(): PlayerState {
 
 const clamp = (v: number) => Math.min(100, Math.max(0, v));
 
+/**
+ * The gear that counts: one per group (the best tier), so two packs or two Breathers never stack, even in an
+ * older save that wore both.
+ */
+function worn(p: PlayerState): GearDef[] {
+  const best = new Map<string, GearDef>();
+  for (const id of p.gear) {
+    const g = id ? GEAR[id] : undefined;
+    if (!g) continue;
+    const had = best.get(g.group);
+    if (!had || g.tier > had.tier) best.set(g.group, g);
+  }
+  return [...best.values()];
+}
+
 /** Product of one multiplier over the equipped gear. */
 function mult(p: PlayerState, key: 'airMult' | 'hazardMult' | 'waterMult'): number {
   let m = 1;
-  for (const id of p.gear) if (id && GEAR[id]?.[key]) m *= GEAR[id][key]!;
+  for (const g of worn(p)) if (g[key]) m *= g[key]!;
   return m;
 }
 
+/** Wearing a Compass: the heading strip and its markers show. */
+export const wearsCompass = (p: PlayerState): boolean => worn(p).some((g) => g.group === 'compass');
+
 export function inventorySlots(p: PlayerState): number {
   let n = BASE_INVENTORY_SLOTS;
-  for (const id of p.gear) if (id && GEAR[id]?.slots) n += GEAR[id].slots!;
+  for (const g of worn(p)) if (g.slots) n += g.slots;
   return n;
 }
 
@@ -87,9 +105,17 @@ export function stepVitals(p: PlayerState, dt: number, ctx: SurvivalContext): vo
   if (v.health <= 0) p.dead = true;
 }
 
+/**
+ * Meters on waking after a death (opening-hour design: half Food and Water; Health doubles as food). Air is full
+ * and hazard cleared, since the player wakes inside the Vault.
+ */
+export const RESPAWN_VITALS: Vitals = { air: 100, health: 50, water: 50, hazard: 0 };
+
+/** Wakes the player after a death: fresh meters, equipped gear kept. */
 export function respawnPlayer(p: PlayerState): void {
   const gear = p.gear;
   Object.assign(p, createPlayerState());
+  p.vitals = { ...RESPAWN_VITALS };
   p.gear = gear;
 }
 

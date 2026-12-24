@@ -15,12 +15,18 @@ import {
   machinesInside,
 } from './machines';
 import { GEAR_RECIPES, TOOL_RECIPES, WORKBENCH_RECIPES, type Items, type ToolId } from './items';
-import { addTo, roomFor, takeFrom } from './inventory';
+import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
 import { arrange, layoutOf, type Slot } from './layout';
 import { findResource } from './resources';
 import { inventorySlots } from './survival';
-import { applyConsumable, createPlayerState, isConsumable, type PlayerState } from './survival';
-import { GEAR } from '../data/gear';
+import {
+  applyConsumable,
+  createPlayerState,
+  isConsumable,
+  respawnPlayer,
+  type PlayerState,
+} from './survival';
+import { GEAR, sameGroupSlot } from '../data/gear';
 import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
 import { CACHE_SLOTS, cacheSites } from './caches';
@@ -48,6 +54,7 @@ import {
 } from './production';
 import { hash2 } from './rng';
 import { pruneTrees, stepGroves, type GroveTree } from './grove';
+import { BEACON_COLORS, BEACON_TYPE, cleanBeaconName, isBeacon, nextBeaconColor } from './beacons';
 import { nearbyStorage, usesNearby } from './nearby';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 
@@ -71,6 +78,8 @@ export interface WorldState {
   player: PlayerState;
   /** Debug/creative: building costs nothing and nothing is refunded. */
   free?: boolean;
+  /** Debug (?unlock=all): every Vi-gated recipe can be made now. Not saved. */
+  unlockAll?: boolean;
   /** Harvested food by crop. */
   inventory: Record<CropKind, number>;
   /** Ids of scavenge caches already opened (see sim/caches.ts). */
@@ -99,12 +108,28 @@ export interface WorldState {
   /** Seed Ark materials delivered at the Launch Platform, and whether it is built. */
   ark?: ArkState;
   /**
+   * Bags dropped where the player died, holding what was in the pack (contents in containers['bag:<id>']). A bag
+   * goes away once it is emptied. Optional: older saves lack it.
+   */
+  bags?: Bag[];
+  /**
    * How the player sorted each slot grid by drag and drop: item id per slot, keyed `pack` or a container key
    * (sim/layout.ts). Only an arrangement of the counts above; optional, older saves lack it.
    */
   layouts?: Record<string, (string | null)[]>;
   /** Trees Sapling Nurseries planted (sim/grove.ts); grown ones outlive their Nursery. Optional: older saves lack it. */
   trees?: GroveTree[];
+}
+
+/** What the player dropped on dying: lies where they fell until everything in it is taken back. */
+export interface Bag {
+  id: number;
+  /** feet position where the player fell */
+  x: number;
+  y: number;
+  z: number;
+  /** world tick of the death, so the newest bag can be told apart */
+  tick: number;
 }
 
 /** The layout key of the backpack grid (containers use their own keys, `cache:<id>` / `machine:<id>`). */
@@ -180,12 +205,21 @@ export type Command =
   | { type: 'destroyItems'; id: number }
   /** Turn a Destroyer's "Destroy when full" on or off. */
   | { type: 'setAutoDestroy'; id: number; on: boolean }
+  /** Name and colour a beacon (an empty name goes back to "Beacon N"). */
+  | { type: 'setBeacon'; id: number; label?: string; color?: number }
   /** Unseal the Vault Annex blast door (needs the Warden Key). */
   | { type: 'openAnnex' }
   /** Hand over every Seed Ark material in the pack that the Ark still needs (needs the Ark unlocked). */
   | { type: 'deliverArk' }
   /** Put the Seed Ark together once every material is delivered. */
-  | { type: 'buildArk' };
+  | { type: 'buildArk' }
+  /**
+   * The player died at (x, y, z) (feet): everything in the pack goes into a bag left there, and the player wakes
+   * with fresh meters (Health and Water at RESPAWN_VITALS). Gear, hand tools, key items and logs are kept.
+   */
+  | { type: 'die'; x: number; y: number; z: number }
+  /** Take as much out of a dropped bag as fits in the pack. */
+  | { type: 'takeBag'; id: number };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
 /** What planting a Grow Cell takes. */
@@ -218,6 +252,11 @@ function takeFromPack(state: WorldState, id: string, n: number): number {
 }
 /** Slots of a container key (opened cache or storage machine); 0 if it does not exist. */
 export function containerSlots(state: WorldState, key: string): number {
+  if (key.startsWith('bag:')) {
+    // a bag holds just what was in the pack: exactly as many slots as it still has things in
+    if (!(state.bags ?? []).some((b) => b.id === Number(key.slice(4)))) return 0;
+    return Math.max(1, slotsUsed(state.containers[key] ?? {}));
+  }
   if (key.startsWith('cache:')) return state.collected.includes(Number(key.slice(6))) ? CACHE_SLOTS : 0;
   if (key.startsWith('machine:')) {
     const m = state.machines.find((x) => x.id === Number(key.slice(8)));
@@ -229,6 +268,8 @@ export function containerSlots(state: WorldState, key: string): number {
 }
 /** May the player put `id` into container `key`? Caches and storage take anything; machines only their input. */
 export function containerAccepts(state: WorldState, key: string, id: string): boolean {
+  // nothing goes back into a dropped bag: it only empties
+  if (key.startsWith('bag:')) return false;
   if (!key.startsWith('machine:')) return true;
   const m = state.machines.find((x) => x.id === Number(key.slice(8)));
   if (!m) return false;
@@ -306,6 +347,43 @@ export function giveNear(state: WorldState, machine: number, id: string, n: numb
     k += Math.max(0, fit);
   }
   return k;
+}
+
+/** A dropped bag that has been emptied disappears. */
+function dropEmptyBag(state: WorldState, id: number): void {
+  const key = `bag:${id}`;
+  if (slotsUsed(state.containers[key] ?? {}) > 0) return;
+  delete state.containers[key];
+  state.bags = (state.bags ?? []).filter((b) => b.id !== id);
+}
+
+/** Everything carried still fits in the pack's slots (food shares them). */
+function packFits(state: WorldState): boolean {
+  return slotsUsed(state.items, state.inventory as Record<string, number>) <= inventorySlots(state.player);
+}
+
+/**
+ * Freshly made gear goes straight on when it is the first of its group and a gear slot is free, or when it is a
+ * better tier than the one worn (the old one goes in the pack, or a locker next to `machine`). Returns false, having
+ * changed nothing, when it should simply go in the pack.
+ */
+function wearNew(state: WorldState, machine: number, id: string): boolean {
+  const gear = state.player.gear;
+  const same = sameGroupSlot(gear, id);
+  if (same < 0) {
+    const free = gear.indexOf(null);
+    if (free < 0) return false;
+    gear[free] = id;
+    return true;
+  }
+  const old = gear[same]!;
+  if (GEAR[old].tier >= GEAR[id].tier) return false;
+  gear[same] = id;
+  if (giveNear(state, machine, old, 1) < 1) {
+    gear[same] = old;
+    return false;
+  }
+  return true;
 }
 
 /** The pack's contents as one list: carried items plus harvested food (both share the pack's slots). */
@@ -501,24 +579,37 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       return true;
     }
     case 'equipGear': {
-      if (!GEAR[cmd.id]) return false;
+      if (!GEAR[cmd.id] || (state.items[cmd.id] ?? 0) < 1) return false;
       const gear = state.player.gear;
-      const from = state.items[cmd.id] ?? 0;
-      const slot = gear.indexOf(null);
-      if (from < 1) return false;
+      // one of each group (Breather or Breather Mk2, one pack): another tier of it is swapped into the pack
+      const same = sameGroupSlot(gear, cmd.id);
+      if (same >= 0 && gear[same] === cmd.id) return false;
+      const slot = same >= 0 ? same : gear.indexOf(null);
       if (slot < 0) return false;
-      // one of each kind: replace an equipped item of the same id is pointless, so refuse duplicates of non-stacking gear
-      if (gear.includes(cmd.id)) return false;
-      state.items[cmd.id] = from - 1;
-      if (state.items[cmd.id] <= 0) delete state.items[cmd.id];
+      const old = gear[slot];
+      takeFrom(state.items, cmd.id, 1);
       gear[slot] = cmd.id;
+      if (old) addTo(state.items, old, 1);
+      if (!packFits(state)) {
+        // a smaller pack would leave things with nowhere to go
+        if (old) takeFrom(state.items, old, 1);
+        gear[slot] = old;
+        addTo(state.items, cmd.id, 1);
+        return false;
+      }
       return true;
     }
     case 'unequipGear': {
       const id = state.player.gear[cmd.slot];
-      if (!id || packRoom(state, id) < 1) return false;
+      if (!id) return false;
       state.player.gear[cmd.slot] = null;
-      state.items[id] = (state.items[id] ?? 0) + 1;
+      addTo(state.items, id, 1);
+      // taking a pack off loses its slots: everything carried (and the pack itself) must still fit
+      if (!packFits(state)) {
+        takeFrom(state.items, id, 1);
+        state.player.gear[cmd.slot] = id;
+        return false;
+      }
       return true;
     }
     case 'useItem': {
@@ -578,6 +669,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         takeFrom(box, cmd.id, 1);
         if (near === null) giveToPack(state, cmd.id, 1);
         else giveNear(state, near, cmd.id, 1);
+        if (cmd.container.startsWith('bag:')) dropEmptyBag(state, Number(cmd.container.slice(4)));
       } else {
         if (!containerAccepts(state, cmd.container, cmd.id) || roomFor(cmd.id, cap, box) < 1) return false;
         if (cmd.from === 'near') {
@@ -595,8 +687,12 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       }
       return true;
     }
-    case 'moveItem':
-      return moveItem(state, cmd.from, cmd.to);
+    case 'moveItem': {
+      if (!moveItem(state, cmd.from, cmd.to)) return false;
+      // dragging the last thing out of a dropped bag empties it
+      if (cmd.from.inv.startsWith('bag:')) dropEmptyBag(state, Number(cmd.from.inv.slice(4)));
+      return true;
+    }
     case 'craftTool': {
       const cost = TOOL_RECIPES[cmd.tool];
       if (!cost || state.tools.includes(cmd.tool)) return false;
@@ -613,7 +709,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (!cost || !GEAR[cmd.id]) return false;
       const gear = state.player.gear;
       const slot = gear.indexOf(null);
-      const equip = slot >= 0 && !gear.includes(cmd.id);
+      const equip = slot >= 0 && sameGroupSlot(gear, cmd.id) < 0;
       if (!state.free) {
         if (!canAfford(state.items, cost)) return false;
         spend(state.items, cost);
@@ -633,8 +729,10 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (!bench || MACHINE_DATA[bench.type]?.family !== 'workbench') return false;
       const r = WORKBENCH_RECIPES.find((x) => x.id === cmd.id);
       if (!r) return false;
+      if (!state.free && !state.unlockAll && worldVi(state) < (r.unlock ?? 0)) return false;
       if (!canAffordNear(state, bench.id, r.cost)) return false;
       const log = state.free ? [] : spendNear(state, bench.id, r.cost);
+      if (GEAR[r.id] && wearNew(state, bench.id, r.id)) return true;
       if (giveNear(state, bench.id, r.id, 1) < 1) {
         undoSpend(state, log);
         return false;
@@ -653,6 +751,34 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (i < 0 || giveToPack(state, state.drops[i].item, 1) < 1) return false;
       state.drops.splice(i, 1);
       return true;
+    }
+    case 'die': {
+      // the pack (resources and food) goes into a bag where the player fell; nothing is lost
+      const contents: Items = {};
+      for (const [k, n] of Object.entries(state.items)) if (n > 0) contents[k] = n;
+      for (const [k, n] of Object.entries(state.inventory)) if (n > 0) contents[k] = (contents[k] ?? 0) + n;
+      state.items = {};
+      for (const k of Object.keys(state.inventory)) (state.inventory as Record<string, number>)[k] = 0;
+      if (Object.keys(contents).length) {
+        const id = state.nextId++;
+        (state.bags ??= []).push({ id, x: cmd.x, y: cmd.y, z: cmd.z, tick: state.tick });
+        state.containers[`bag:${id}`] = contents;
+      }
+      respawnPlayer(state.player);
+      return true;
+    }
+    case 'takeBag': {
+      const key = `bag:${cmd.id}`;
+      const box = state.containers[key];
+      if (!box || !(state.bags ?? []).some((b) => b.id === cmd.id)) return false;
+      let moved = 0;
+      for (const id of Object.keys(box)) {
+        const k = giveToPack(state, id, box[id]);
+        if (k > 0) takeFrom(box, id, k);
+        moved += k;
+      }
+      dropEmptyBag(state, cmd.id);
+      return moved > 0;
     }
     case 'setTime':
       state.time = ((cmd.hour % 24) + 24) % 24;
@@ -705,8 +831,23 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         z: p.z,
         rot: p.rot,
         working: true,
+        ...(p.type === BEACON_TYPE ? { color: nextBeaconColor(state.machines) } : {}),
       });
       pruneTrees(state);
+      return true;
+    }
+    case 'setBeacon': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !isBeacon(m)) return false;
+      if (cmd.label !== undefined) {
+        const name = cleanBeaconName(String(cmd.label));
+        if (name) m.label = name;
+        else delete m.label;
+      }
+      if (cmd.color !== undefined) {
+        if (!Number.isInteger(cmd.color) || cmd.color < 0 || cmd.color >= BEACON_COLORS.length) return false;
+        m.color = cmd.color;
+      }
       return true;
     }
     case 'removeMachine': {

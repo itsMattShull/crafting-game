@@ -4,10 +4,12 @@
  */
 import { LANDMARK_BY_ID, type LandmarkId } from './landmark-data';
 import { STARTER_CACHE } from './caches';
-import type { WorldState } from './world';
+import type { Bag, WorldState } from './world';
 import { COBALT_COST, SEA_GLASS_COST } from './recipes';
 import { ARK_VI_GATE, LOG_COUNT } from './lore';
 import { formatVi } from './vitality';
+import { REACHABLE_LANDMARKS } from './beacons';
+import { craftUnlock } from './items';
 import { arkState, canBuildArk, worldVi } from './world';
 
 const SEA_GLASS_FOR_CONDENSER = SEA_GLASS_COST.water_condenser;
@@ -21,6 +23,8 @@ export interface Objective {
   progress?: (w: WorldState) => string;
   /** a place to walk to: the HUD shows its distance and direction */
   goal?: { x: number; z: number; landmark: LandmarkId };
+  /** a place that moves (a dropped bag): the HUD shows its distance and direction while it returns one */
+  target?: (w: WorldState) => { x: number; z: number } | null;
   /** only listed once this is true (it must never turn false again, or the step would look finished) */
   when?: (w: WorldState) => boolean;
 }
@@ -33,7 +37,19 @@ export const VISIT_RADIUS = 40;
 const lm = (id: LandmarkId) => ({ x: LANDMARK_BY_ID[id].x, z: LANDMARK_BY_ID[id].z, landmark: id });
 const hasGear = (w: WorldState, id: string) => w.player.gear.includes(id) || (w.items[id] ?? 0) > 0;
 
+/** The newest dropped bag, if any. */
+const newestBag = (w: WorldState) =>
+  (w.bags ?? []).reduce<Bag | null>((a, b) => (!a || b.tick >= a.tick ? b : a), null);
+
 export const OBJECTIVES: Objective[] = [
+  {
+    // death drops the pack where the player fell (opening-hour design); this step leads them back to it
+    id: 'bag',
+    text: 'Get your things back from your dropped bag',
+    when: (w) => (w.bags ?? []).length > 0,
+    done: (w) => (w.bags ?? []).length === 0,
+    target: newestBag,
+  },
   {
     id: 'locker',
     text: 'Open the supply locker outside the airlock (E)',
@@ -55,6 +71,13 @@ export const OBJECTIVES: Objective[] = [
     id: 'breather',
     text: 'Craft a Breather in your backpack to stay out longer',
     done: (w) => hasGear(w, 'breather'),
+  },
+  {
+    // the first gear upgrade, once the basin's Vi unlocks it (or the Lantern's Warden cache gives one early)
+    id: 'pack',
+    text: 'Make a Pack Mk1 at a Workbench for 4 more slots',
+    when: (w) => worldVi(w) >= craftUnlock('pack_mk1'),
+    done: (w) => ['pack_mk1', 'pack_mk2', 'pack_mk3'].some((id) => hasGear(w, id)),
   },
   {
     id: 'lantern',
@@ -120,11 +143,11 @@ export const openObjectives = (w: WorldState): Objective[] =>
 
 /** Landmarks the player is close enough to count as reached and has not been credited with yet. */
 export function reachedLandmarks(w: WorldState, x: number, z: number): LandmarkId[] {
+  // every landmark counts, not only the to-do goals: the Compass marks the places the player has been
   const out: LandmarkId[] = [];
-  for (const o of OBJECTIVES) {
-    if (!o.goal || o.goal.landmark === 'vault') continue;
-    if ((w.visited ?? []).includes(o.goal.landmark) || out.includes(o.goal.landmark)) continue;
-    if (Math.hypot(x - o.goal.x, z - o.goal.z) < VISIT_RADIUS) out.push(o.goal.landmark);
+  for (const l of REACHABLE_LANDMARKS) {
+    if ((w.visited ?? []).includes(l.id)) continue;
+    if (Math.hypot(x - l.x, z - l.z) < VISIT_RADIUS) out.push(l.id);
   }
   return out;
 }

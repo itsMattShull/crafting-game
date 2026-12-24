@@ -275,6 +275,23 @@ function materials() {
     cobaltBloom: std({ color: 0xa8708f, roughness: 0.85, metalness: 0, flatShading: true }),
     bottle: std({ color: 0xd8eef8, roughness: 0.18, metalness: 0, transparent: true, opacity: 0.42 }),
     capBlue: std({ color: 0x2c6fb0, roughness: 0.45, metalness: 0.1 }),
+    // gear: canvas packs, the Breather's mask and the canteen
+    canvas: std({ map: grain, color: 0xd29a52, roughness: 0.92, metalness: 0 }),
+    canvasDark: std({ map: grain, color: 0x8a5a2a, roughness: 0.95, metalness: 0 }),
+    canvasLight: std({ map: grain, color: 0xe6c27a, roughness: 0.9, metalness: 0 }),
+    maskBlack: std({ color: 0x232327, roughness: 0.55, metalness: 0.15 }),
+    cobaltPaint: std({ color: 0x3a5aa8, roughness: 0.32, metalness: 0.7 }),
+    canteenBody: std({ color: 0x5aa7c8, roughness: 0.4, metalness: 0.55 }),
+    // the wrist Compass: brass case, pale dial, red north needle
+    brass: std({ color: 0xc9a45a, roughness: 0.3, metalness: 0.85 }),
+    dial: std({ color: 0xece4cf, roughness: 0.6, metalness: 0, emissive: 0x3a3424, emissiveIntensity: 0.25 }),
+    needleRed: std({
+      color: 0xe0452e,
+      roughness: 0.4,
+      metalness: 0.1,
+      emissive: 0x7a1a0c,
+      emissiveIntensity: 0.4,
+    }),
   };
   return mats;
 }
@@ -656,12 +673,109 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
     ['steel', new THREE.TorusGeometry(0.03, 0.008, 8, 16).rotateX(Math.PI / 2).translate(0, 0.35, 0)],
     ['rubber', new THREE.CylinderGeometry(0.072, 0.072, 0.03, 24).translate(0, 0.12, 0)],
   ],
+  breather: () => breatherParts('filter'),
+  breather_mk2: () => [
+    ...breatherParts('cobaltPaint'),
+    // the sea glass sight on the Mk2
+    ['seaGlass', xf(new THREE.CylinderGeometry(0.03, 0.03, 0.012, 20), [0, 0.2, 0.1], [Math.PI / 2, 0, 0])],
+  ],
+  canteen: () => [
+    ['canteenBody', xf(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 28), [0, 0.13, 0], [Math.PI / 2, 0, 0])],
+    // the sea glass cooling coil wound round the flask
+    ['seaGlass', xf(new THREE.TorusGeometry(0.112, 0.01, 8, 32), [0, 0.13, 0.012])],
+    ['seaGlass', xf(new THREE.TorusGeometry(0.112, 0.01, 8, 32), [0, 0.13, -0.012])],
+    ['darkMetal', new THREE.CylinderGeometry(0.026, 0.03, 0.05, 16).translate(0, 0.26, 0)],
+    ['capBlue', new THREE.CylinderGeometry(0.032, 0.032, 0.03, 16).translate(0, 0.295, 0)],
+    [
+      'twine',
+      xf(new THREE.TorusGeometry(0.15, 0.008, 6, 32, Math.PI * 1.2), [0, 0.13, 0], [0, 0, -0.1 * Math.PI]),
+    ],
+  ],
+  compass: () => [
+    // a wrist compass lying flat on its strap
+    [
+      'rubber',
+      xf(
+        new THREE.TorusGeometry(0.1, 0.018, 6, 28, Math.PI * 1.25),
+        [0, 0.1, -0.02],
+        [0, 0, Math.PI * 0.875],
+      ),
+    ],
+    ['brass', new THREE.CylinderGeometry(0.085, 0.09, 0.035, 32).translate(0, 0.02, 0.02)],
+    ['brass', xf(new THREE.TorusGeometry(0.082, 0.008, 8, 32), [0, 0.04, 0.02], [Math.PI / 2, 0, 0])],
+    ['dial', new THREE.CylinderGeometry(0.074, 0.074, 0.006, 32).translate(0, 0.039, 0.02)],
+    ['needleRed', xf(new THREE.ConeGeometry(0.012, 0.06, 4), [0, 0.045, -0.01], [-Math.PI / 2, 0, 0])],
+    ['darkMetal', xf(new THREE.ConeGeometry(0.012, 0.06, 4), [0, 0.045, 0.05], [Math.PI / 2, 0, 0])],
+    ['darkMetal', new THREE.CylinderGeometry(0.008, 0.008, 0.01, 10).translate(0, 0.048, 0.02)],
+  ],
+  pack_mk1: () => packParts(1),
+  pack_mk2: () => packParts(2),
+  pack_mk3: () => packParts(3),
   filter_mk1: () => [
     ['filter', new THREE.CylinderGeometry(0.07, 0.07, 0.12, 24).translate(0, 0.06, 0)],
     ['darkMetal', new THREE.CylinderGeometry(0.073, 0.073, 0.02, 24).translate(0, 0.12, 0)],
     ['steel', new THREE.CylinderGeometry(0.03, 0.03, 0.03, 16).translate(0, 0.14, 0)],
   ],
 };
+
+/** The black-cup Breather mask: a rounded cup, a rim, two filter canisters (`can` material) and a strap. */
+function breatherParts(can: string): [string, THREE.BufferGeometry][] {
+  const cup = new THREE.SphereGeometry(0.11, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.42);
+  return [
+    ['maskBlack', xf(cup, [0, 0.13, 0.02], [Math.PI / 2, 0, 0], 1)],
+    ['rubber', xf(new THREE.TorusGeometry(0.1, 0.012, 8, 32), [0, 0.13, 0.03])],
+    ['darkMetal', xf(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 16), [0, 0.1, 0.12], [Math.PI / 2, 0, 0])],
+    [
+      can,
+      xf(new THREE.CylinderGeometry(0.045, 0.045, 0.06, 20), [-0.1, 0.08, 0.07], [Math.PI / 2, 0.5, 0.5]),
+    ],
+    [
+      can,
+      xf(new THREE.CylinderGeometry(0.045, 0.045, 0.06, 20), [0.1, 0.08, 0.07], [Math.PI / 2, -0.5, -0.5]),
+    ],
+    ['rubber', xf(new THREE.TorusGeometry(0.12, 0.008, 6, 32, Math.PI), [0, 0.13, -0.02], [0, 0, 0])],
+  ];
+}
+
+/** A frame pack: canvas body and flap on rails; Mk2 adds side pouches and a cobalt frame, Mk3 a glowing lifter. */
+function packParts(tier: number): [string, THREE.BufferGeometry][] {
+  const h = 0.34 + tier * 0.04;
+  const w = 0.24 + tier * 0.02;
+  const frame = tier >= 2 ? 'cobaltPaint' : 'steel';
+  const out: [string, THREE.BufferGeometry][] = [
+    [tier >= 3 ? 'canvasLight' : 'canvas', new THREE.BoxGeometry(w, h, 0.14).translate(0, h / 2 + 0.02, 0)],
+    ['canvasDark', xf(new THREE.BoxGeometry(w + 0.01, 0.1, 0.15), [0, h - 0.02, 0.008], [0.12, 0, 0])],
+    ['canvasDark', new THREE.BoxGeometry(w * 0.7, 0.1, 0.03).translate(0, h * 0.35, 0.085)],
+    [
+      frame,
+      new THREE.CylinderGeometry(0.01, 0.01, h + 0.08, 8).translate(-w / 2 - 0.012, h / 2 + 0.03, -0.075),
+    ],
+    [
+      frame,
+      new THREE.CylinderGeometry(0.01, 0.01, h + 0.08, 8).translate(w / 2 + 0.012, h / 2 + 0.03, -0.075),
+    ],
+    [
+      frame,
+      xf(new THREE.CylinderGeometry(0.009, 0.009, w + 0.03, 8), [0, h + 0.06, -0.075], [0, 0, Math.PI / 2]),
+    ],
+    ['twine', new THREE.BoxGeometry(0.03, h * 0.8, 0.012).translate(-w * 0.28, h / 2 + 0.03, -0.078)],
+    ['twine', new THREE.BoxGeometry(0.03, h * 0.8, 0.012).translate(w * 0.28, h / 2 + 0.03, -0.078)],
+  ];
+  if (tier >= 2)
+    for (const side of [-1, 1])
+      out.push([
+        'canvasDark',
+        new THREE.BoxGeometry(0.08, h * 0.55, 0.12).translate(side * (w / 2 + 0.045), h * 0.34, 0.01),
+      ]);
+  // a cobalt-blue load strap across the front marks the reinforced packs
+  if (tier >= 2)
+    out.push(['cobaltPaint', new THREE.BoxGeometry(w + 0.02, 0.03, 0.015).translate(0, h * 0.62, 0.075)]);
+  if (tier >= 3) {
+    out.push(['cellBody', new THREE.BoxGeometry(w * 0.6, 0.05, 0.05).translate(0, 0.02, -0.06)]);
+    out.push(['glowCyan', new THREE.BoxGeometry(w * 0.5, 0.012, 0.012).translate(0, 0.03, -0.032)]);
+  }
+  return out;
+}
 
 const cache = new Map<string, ItemPart[]>();
 /** Variants per item (different scrap piles, crystal clusters, clay lumps). */

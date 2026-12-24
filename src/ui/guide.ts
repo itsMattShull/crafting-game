@@ -108,9 +108,10 @@ export function createGuide(parent: HTMLElement): GuideView {
       for (const o of open) {
         const row = rows.get(o.id)!;
         let extra = o.progress ? o.progress(w) : '';
-        if (o.goal && o.goal.landmark !== 'vault') {
-          const dx = o.goal.x - px;
-          const dz = o.goal.z - pz;
+        const at = o.target ? o.target(w) : o.goal && o.goal.landmark !== 'vault' ? o.goal : null;
+        if (at) {
+          const dx = at.x - px;
+          const dz = at.z - pz;
           const d = Math.hypot(dx, dz);
           extra = `${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d / 5) * 5 + ' m'}`;
           if (row.arrow) {
@@ -124,7 +125,7 @@ export function createGuide(parent: HTMLElement): GuideView {
 
       function addRow(o: Objective) {
         const li = document.createElement('li');
-        const nav = !!o.goal && o.goal.landmark !== 'vault';
+        const nav = !!o.target || (!!o.goal && o.goal.landmark !== 'vault');
         li.innerHTML = `<span class="box"></span><span class="t"></span>${nav ? `<span class="arrow">${ARROW}</span>` : ''}<span class="x"></span>`;
         li.querySelector('.t')!.textContent = o.text;
         list.appendChild(li);
