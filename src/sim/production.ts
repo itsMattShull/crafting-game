@@ -94,6 +94,17 @@ export const HIVE_SEED_SECONDS = 240;
 export const MEADOW_SECONDS = 900;
 export const POLLEN_BOOST = 1.25;
 
+/**
+ * Algae Tower (Matt, 2026-12-24): over CRUST_SECONDS a damp green-teal crust spreads out from the tower to
+ * ALGAE_RADIUS, and the dust haze inside that radius thins. The lake only arrives later, so the tower needs no water;
+ * once the lake reaches its radius the water there tints with algae too.
+ */
+export const ALGAE_RADIUS = 14;
+export const CRUST_SECONDS = 300;
+/** It also grows Algae you take out of it: one every ALGAE_SECONDS, up to ALGAE_SLOTS (Matt, 2026-12-24). */
+export const ALGAE_SLOTS = 6;
+export const ALGAE_SECONDS = 180;
+
 /** Chance that a harvest also gives back a seed. */
 export const SEED_RETURN_CHANCE = 0.6;
 
@@ -121,6 +132,9 @@ export function pollenAt(hives: readonly Machine[], x: number, z: number): numbe
   for (const h of hives) if (Math.hypot(h.x - x, h.z - z) < HIVE_RADIUS) return POLLEN_BOOST;
   return 1;
 }
+export const isAlgae = (m: Pick<Machine, 'type'>) => family(m) === 'algae_tower';
+/** How far a tower's crust has spread, 0..1. */
+export const crustOf = (m: Pick<Machine, 'crust'>) => Math.min(1, (m.crust ?? 0) / CRUST_SECONDS);
 export const isAssembler = (m: Pick<Machine, 'type'>) => family(m) === 'assembler';
 
 /** Slots of a producing machine's container (0 when it has none). */
@@ -130,6 +144,7 @@ export function producerSlots(m: Pick<Machine, 'type'>): number {
   if (isCondenser(m)) return CONDENSER_SLOTS;
   if (isDestroyer(m)) return DESTROYER_SLOTS;
   if (isHive(m)) return HIVE_SLOTS;
+  if (isAlgae(m)) return ALGAE_SLOTS;
   if (isAssembler(m)) return ASSEMBLER_SLOTS;
   return 0;
 }
@@ -238,6 +253,16 @@ export function stepProduction(
         m.made = (m.made ?? 0) + 1;
         m.progress = 0;
       }
+    } else if (fam === 'algae_tower') {
+      m.crust = Math.min(CRUST_SECONDS, (m.crust ?? 0) + dt);
+      const box = (boxes[`machine:${m.id}`] ??= {});
+      if (roomFor('algae', ALGAE_SLOTS, box) <= 0) continue;
+      m.progress = (m.progress ?? 0) + dt;
+      if (m.progress >= ALGAE_SECONDS) {
+        addTo(box, 'algae', 1);
+        m.made = (m.made ?? 0) + 1;
+        m.progress = 0;
+      }
     } else if (fam === 'destroyer') {
       // "Destroy when full": a Destroyer that filled up while it had no power empties as soon as power is back
       if (m.autoDestroy && destroyerFull(m, boxes)) destroyContents(m, boxes);
@@ -291,5 +316,6 @@ export function groundRadius(type: string): number {
   if (d.family === 'grass') return GRASS_RADIUS[Math.max(1, d.level) - 1] ?? 0;
   if (d.family === 'sapling_nursery') return NURSERY_RADIUS;
   if (d.family === 'pollinator_hive') return HIVE_RADIUS;
+  if (d.family === 'algae_tower') return ALGAE_RADIUS;
   return 0;
 }

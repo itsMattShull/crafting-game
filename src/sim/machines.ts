@@ -46,6 +46,8 @@ export interface Machine {
   pod?: number;
   /** Pollinator Hive: seconds its bees have spread wildflowers (up to MEADOW_SECONDS, sim/production.ts). */
   meadow?: number;
+  /** Algae Tower: seconds its crust has been spreading (stops at CRUST_SECONDS) */
+  crust?: number;
   /** Sapling Nursery: its last try found no open, flat ground above the lake line to plant on. */
   stuck?: boolean;
   /** Destroyer: "Destroy when full" is on, so it empties itself whenever its slots fill up. */
