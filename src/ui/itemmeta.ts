@@ -43,6 +43,7 @@ const ITEM_DESC: Record<string, string> = {
   fiber: 'Tough plant fiber, cut from Grass Spreader grass with the Shovel. Feeds the Compost Bin.',
   seed: 'Plant one in a Grow Cell with one compost to grow food.',
   compost: 'Rich soil from the Compost Bin. A Grow Cell needs one with every seed.',
+  algae: 'Wet, green-teal algae grown by an Algae Tower. Take it out of the tower.',
   sea_glass:
     'Frosted glass worn smooth by a sea that dried up long ago. Found only around the Lantern, or dug by an Extractor standing near it. The Water Condenser and later machines need it.',
   cobalt:

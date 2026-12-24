@@ -222,6 +222,15 @@ function materials() {
       emissiveIntensity: 0.25,
     }),
     seedHusk: std({ color: 0xc9a24a, roughness: 0.55 }),
+    // algae from an Algae Tower: a wet, glossy clump in deep greens and teal
+    algae: std({ color: 0x2f6a34, roughness: 0.22, metalness: 0 }),
+    algaeTeal: std({
+      color: 0x2b8574,
+      roughness: 0.18,
+      metalness: 0,
+      emissive: 0x0c2e26,
+      emissiveIntensity: 0.25,
+    }),
     seedDark: std({ color: 0x5b4220, roughness: 0.7 }),
     water: std({
       color: 0x5fb7e5,
@@ -643,6 +652,41 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
       out.push([
         'polymer',
         xf(g, [Math.cos(a) * r, y, Math.sin(a) * r], [rnd(i, v, 1) * 3, rnd(i, v, 2) * 3, 0]),
+      ]);
+    }
+    return out;
+  },
+  algae: (v) => {
+    // a dripping clump: a few soft, flattened lobes with ribbon strands draped over and hanging off
+    const s = Math.floor(v * 1000);
+    const out: [string, THREE.BufferGeometry][] = [];
+    const lobes = [
+      [0, 0.05, 0, 0.11],
+      [0.09, 0.04, 0.05, 0.08],
+      [-0.08, 0.035, 0.06, 0.075],
+      [0.03, 0.035, -0.08, 0.08],
+    ];
+    lobes.forEach(([x, y, z, r], i) =>
+      out.push([
+        i % 2 ? 'algaeTeal' : 'algae',
+        lumpy(new THREE.SphereGeometry(r, 22, 14), r * 0.22, 26, s + i)
+          .scale(1, 0.55, 1)
+          .translate(x, y, z),
+      ]),
+    );
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.39996 + rnd(i, v, 1);
+      const r0 = 0.03 + rnd(i, v, 2) * 0.05;
+      const r1 = 0.14 + rnd(i, v, 3) * 0.06;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(Math.cos(a) * r0, 0.09, Math.sin(a) * r0),
+        new THREE.Vector3(Math.cos(a) * (r0 + r1) * 0.55, 0.085, Math.sin(a) * (r0 + r1) * 0.55),
+        new THREE.Vector3(Math.cos(a + 0.2) * r1, 0.035, Math.sin(a + 0.2) * r1),
+        new THREE.Vector3(Math.cos(a + 0.3) * (r1 + 0.02), 0.004, Math.sin(a + 0.3) * (r1 + 0.02)),
+      ]);
+      out.push([
+        i % 3 ? 'algae' : 'algaeTeal',
+        new THREE.TubeGeometry(curve, 16, 0.009 + rnd(i, v, 4) * 0.006, 6),
       ]);
     }
     return out;

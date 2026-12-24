@@ -48,7 +48,43 @@ export async function loadRockKit(url = `${import.meta.env.BASE_URL}models/terr_
 }
 
 function rockMaterial() {
-  material ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+  if (material) return material;
+  material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+  // Algae Tower crust (render/algae.ts) on the tops of rocks inside a tower's radius
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockW;\nvarying float vRockUp;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          mat4 rw = modelMatrix;
+          #ifdef USE_INSTANCING
+          rw = modelMatrix * instanceMatrix;
+          #endif
+          vRockW = (rw * vec4(position, 1.0)).xyz;
+          vRockUp = normalize(mat3(rw) * normal).y;
+        }`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockW;\nvarying float vRockUp;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float rockAlg = algaeCover(vRockW.xz) * smoothstep(0.35, 0.8, vRockUp);
+        if (rockAlg > 0.0) {
+          float h = fract(sin(dot(floor(vRockW * 2.3), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          float h2 = fract(sin(dot(floor(vRockW * 6.1), vec3(39.35, 11.13, 73.1))) * 24634.6345);
+          rockAlg *= smoothstep(0.2, 0.55, h * 0.6 + h2 * 0.4 + 0.15);
+          vec3 c = mix(vec3(0.05, 0.13, 0.09), vec3(0.11, 0.23, 0.15), h2);
+          diffuseColor.rgb = mix(diffuseColor.rgb, c * (0.8 + 0.6 * dot(diffuseColor.rgb, vec3(0.333))), rockAlg * 0.9);
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.55, rockAlg * 0.8);',
+      );
+  };
   return material;
 }
 

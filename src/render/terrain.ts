@@ -61,7 +61,7 @@ function makeTerrainMaterial(
         #ifdef FAR_TERRAIN
         if (vWPos.x > uNear.x && vWPos.x < uNear.z && vWPos.z > uNear.y && vWPos.z < uNear.w) discard;
         #endif
-        vec3 pNrm = vec3(0.0); vec2 pRH = vec2(0.92, 0.0);
+        vec3 pNrm = vec3(0.0); vec2 pRH = vec2(0.92, 0.0); float algA = 0.0;
         // ground lost in the haze (same height-aware fog as heightfog.ts) skips the texture work: it shows as fog
         bool hazed = false;
         #if defined(USE_FOG) && defined(FOG_EXP2)
@@ -155,6 +155,34 @@ function makeTerrainMaterial(
         // dull red-brown; the rock on slopes and the healed ground keep their colours
         ground *= mix(vec3(1.0), vec3(1.58, 1.6, 0.72), (wDust + wClay) * (1.0 - heal));
         albedo = mix(albedo, ground, 0.9);
+        // Algae Tower crust (render/algae.ts): a damp, dark green-teal film. Its edge is ragged (noise-warped), it
+        // breaks into islands near the edge and fills in towards the tower, and the ground's grain shows through.
+        {
+          vec2 warp = (vec2(mid, texture2D(tDetail, vWPos.xz * 0.05 + 0.21).r) - 0.5) * 7.0;
+          float inside = algaeInside(vWPos.xz + warp);
+          if (inside > -1.0) {
+            float n = mid * 0.4 + fine * 0.4 + fine2 * 0.2;
+            float deep = smoothstep(-1.0, 7.0, inside);
+            float crust = smoothstep(0.66 - deep * 0.28, 0.72 - deep * 0.28, n);
+            crust *= 1.0 - smoothstep(0.4, 0.7, slope) * 0.7;
+            crust *= smoothstep(uWaterY + 0.05, uWaterY + 0.5, vWPos.y);
+            float lum = dot(albedo, vec3(0.333));
+            float tone = texture2D(tDetail, vWPos.xz * 0.21 + 0.6).r;
+            float wet = texture2D(tDetail, vWPos.xz * 0.09 + 0.33).r;
+            vec3 crustC = mix(vec3(0.03, 0.075, 0.05), vec3(0.075, 0.17, 0.09), tone);
+            crustC = mix(crustC, vec3(0.035, 0.14, 0.13), smoothstep(0.5, 0.8, big) * 0.7);
+            crustC = mix(crustC, vec3(0.19, 0.23, 0.08), smoothstep(0.8, 0.94, fine2) * 0.5);
+            // darker, wetter blotches where the film is thickest
+            crustC *= mix(1.0, 0.5, smoothstep(0.45, 0.75, wet) * deep);
+            crustC *= 0.85 + 0.3 * mid;
+            crustC *= 0.8 + 0.4 * clamp(lum * 1.8, 0.0, 1.0);
+            // thin, half-dry film where it is just arriving
+            float a = crust * mix(0.7, 0.95, deep);
+            albedo = mix(albedo, crustC, a);
+            algA = a;
+            pRH.x = mix(pRH.x, 0.45, a * 0.85);
+          }
+        }
         // wet sand / mud shoreline and a pale sandy lake bed
         float shore = smoothstep(uWaterY + 1.4, uWaterY + 0.1, vWPos.y);
         albedo = mix(albedo, vec3(0.2, 0.17, 0.12) * (0.8 + 0.4 * fine), shore * 0.85);
@@ -193,8 +221,9 @@ function makeTerrainMaterial(
           float h0 = texture2D(tDetail, vWPos.xz * 0.37).r * 0.6 + texture2D(tDetail, vWPos.xz * 1.9).r * 0.4;
           float hx = texture2D(tDetail, (vWPos.xz + vec2(e, 0.0)) * 0.37).r * 0.6 + texture2D(tDetail, (vWPos.xz + vec2(e, 0.0)) * 1.9).r * 0.4;
           float hz = texture2D(tDetail, (vWPos.xz + vec2(0.0, e)) * 0.37).r * 0.6 + texture2D(tDetail, (vWPos.xz + vec2(0.0, e)) * 1.9).r * 0.4;
-          float k = mix(0.9, 0.45, uTerraform);
-          vec3 pn = normalize(vWNrm + vec3(-(hx - h0), 0.0, -(hz - h0)) * (k / e) * 0.04 + pNrm * 0.9);
+          // the algae film fills in the sand ripples, so it reads smooth and wet
+          float k = mix(0.9, 0.45, uTerraform) * (1.0 - algA * 0.75);
+          vec3 pn = normalize(vWNrm + vec3(-(hx - h0), 0.0, -(hz - h0)) * (k / e) * 0.04 + pNrm * 0.9 * (1.0 - algA * 0.6));
           normal = normalize(normal + (mat3(viewMatrix) * (pn - normalize(vWNrm))) * 1.0);
         }
         #endif`,

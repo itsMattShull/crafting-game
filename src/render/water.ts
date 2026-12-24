@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { waterLevel, waterTime } from './terrain';
+import { ALGAE_GLSL, ALGAE_SPOTS, algaeSpots } from './algae';
+
+/** Metres past an Algae Tower's crust that its algae spreads over the lake (at full spread). */
+const WATER_REACH = 12;
 
 /** Seven announced water levels (metres, world Y). Step 0 is the starting lake; each later step is announced, then rises. */
 export const WATER_STEPS = Array.from({ length: 7 }, (_, k) => {
@@ -37,6 +41,7 @@ export function createWater(scene: THREE.Scene) {
       uClean: { value: 0 },
       uDay: { value: 1 },
       uAlpha: { value: 0 },
+      uAlgae: algaeSpots,
     },
     vertexShader: /* glsl */ `
       varying vec3 vWP;
@@ -49,6 +54,14 @@ export function createWater(scene: THREE.Scene) {
       uniform float uTime, uFogDensity, uClean, uDay, uAlpha;
       uniform vec3 uHorizon, uZenith, uSunDir, uSunColor, uFogColor;
       varying vec3 vWP;
+      uniform vec4 uAlgae[${ALGAE_SPOTS}];
+      ${ALGAE_GLSL}
+      float aHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float aNoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(aHash(i), aHash(i + vec2(1.0, 0.0)), f.x), mix(aHash(i + vec2(0.0, 1.0)), aHash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
       float wave(vec2 p, vec2 d, float f, float s) { return sin(dot(p, d) * f + uTime * s); }
       void main() {
         vec2 p = vWP.xz;
@@ -72,18 +85,36 @@ export function createWater(scene: THREE.Scene) {
         vec3 deepClean = vec3(0.02, 0.11, 0.14);
         vec3 deepMurk = vec3(0.12, 0.1, 0.06);
         vec3 body = mix(deepMurk, deepClean, uClean) * (0.25 + 0.75 * uDay);
-        vec3 col = mix(body, refl, fres) + uSunColor * sp * 7.0 * uDay;
+        // algae near an Algae Tower: green-teal water with floating mats that drift slowly
+        // the algae runs further out over open water than over land: up to WATER_REACH past the crust's edge
+        float alg = 0.0;
+        for (int i = 0; i < ${ALGAE_SPOTS}; i++) {
+          vec4 s = uAlgae[i];
+          if (s.z <= 0.0) continue;
+          float reach = s.z * (1.0 + ${WATER_REACH.toFixed(1)} / 14.0);
+          alg = max(alg, s.w * clamp((reach - distance(vWP.xz, s.xy)) / 5.0, 0.0, 1.0));
+        }
+        float mats = 0.0;
+        if (alg > 0.0) {
+          vec2 q = vWP.xz * 0.9 + vec2(uTime * 0.04, uTime * 0.025);
+          float mn = aNoise(q) * 0.55 + aNoise(q * 2.7 + 3.1) * 0.3 + aNoise(q * 7.3) * 0.15;
+          mats = alg * smoothstep(0.56, 0.64, mn);
+          body = mix(body, vec3(0.03, 0.13, 0.08) * (0.25 + 0.75 * uDay), alg * 0.8);
+        }
+        vec3 col = mix(body, refl, fres * (1.0 - mats * 0.85)) + uSunColor * sp * 7.0 * uDay * (1.0 - mats);
+        col = mix(col, mix(vec3(0.1, 0.21, 0.06), vec3(0.2, 0.3, 0.1), aNoise(vWP.xz * 3.0)) * (0.3 + 0.7 * uDay), mats * 0.9);
         float d = length(cameraPosition - vWP);
-        col = mix(col, uFogColor, 1.0 - exp(-uFogDensity * uFogDensity * d * d));
+        float dA = d * (1.0 - 0.85 * algaeClear(cameraPosition.xz, vWP.xz));
+        col = mix(col, uFogColor, 1.0 - exp(-uFogDensity * uFogDensity * dA * dA));
         // looking steeply down the water is clearer, so the sandy lake bed and caustics show through
         float a = uAlpha * mix(0.5, 1.0, clamp(fres * 1.6, 0.0, 1.0));
         a = mix(a, uAlpha, smoothstep(30.0, 140.0, d));
         // sun glitter on the small ripples and a hint of whitecap on steep crests
         float glint = pow(max(dot(reflect(-V, normalize(vec3(dx * 3.0 * calm, 1.0, dz * 3.0 * calm))), uSunDir), 0.0), 900.0);
-        col += uSunColor * glint * 4.0 * uDay;
+        col += uSunColor * glint * 4.0 * uDay * (1.0 - mats);
         float crest = smoothstep(0.16, 0.26, abs(dx) + abs(dz)) * calm;
         col = mix(col, vec3(0.85, 0.9, 0.92) * (0.4 + 0.6 * uDay), crest * 0.2);
-        gl_FragColor = vec4(col, a);
+        gl_FragColor = vec4(col, max(a, mats * 0.95));
       }`,
   });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), mat);

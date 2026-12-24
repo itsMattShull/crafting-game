@@ -213,7 +213,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   algae_tower: {
     cost: { scrap: 8, silica: 10, polymer: 2 },
     unlock: 10_000,
-    text: 'Grows algae that clean the air and raise the oxygen meter.',
+    text: 'Spreads a damp algae crust over the ground and rocks within 14 m, clears the dust haze there, and grows Algae you can take out. Raises the air meter.',
   },
   fungal_bed: {
     cost: { clay: 8, fiber: 6, scrap: 3 },
