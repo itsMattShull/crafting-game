@@ -3,7 +3,7 @@
  * Enter or Done close it; E and Tab only close it when the name box is not being typed in.
  */
 import { BEACON_COLORS, BEACON_NAME_MAX } from '../sim/beacons';
-import { closeMenu, openMenu } from './uistate';
+import { closeMenu, escClosesMenus, openMenu } from './uistate';
 
 export interface BeaconPanel {
   readonly isOpen: boolean;
@@ -21,7 +21,7 @@ export function createBeaconPanel(hooks: {
   root.id = 'beacon-panel';
   root.className = 'lore-overlay beacon-panel';
   root.hidden = true;
-  root.innerHTML = `<div class="lore-panel"><button class="lore-close" aria-label="Close" title="Close (Esc)">×</button>
+  root.innerHTML = `<div class="lore-panel"><button class="lore-close" aria-label="Close" title="Close (Enter)">×</button>
     <div class="lore-found">Beacon</div><h2>Name and colour</h2>
     <label class="lore-by" for="beacon-name">Name</label>
     <input id="beacon-name" type="text" maxlength="${BEACON_NAME_MAX}" autocomplete="off" spellcheck="false" />
@@ -80,7 +80,7 @@ export function createBeaconPanel(hooks: {
       if (!isOpen) return;
       const typing = document.activeElement === input;
       if (
-        e.code === 'Escape' ||
+        (e.code === 'Escape' && escClosesMenus()) ||
         e.code === 'Enter' ||
         e.code === 'NumpadEnter' ||
         (!typing && (e.code === 'KeyE' || e.code === 'Tab'))

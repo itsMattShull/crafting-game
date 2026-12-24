@@ -74,7 +74,7 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
           <div class="bp-craft"><h3>Craft</h3><div class="bp-craft-list"></div></div>
         </div>
       </section>
-      <div class="bp-hint">Click an item to use or equip it · Drag items to sort them, or onto your gear to equip · Click gear to unequip · Tab or Esc to close</div>
+      <div class="bp-hint">Click an item to use or equip it · Drag items to sort them, or onto your gear to equip · Click gear to unequip · Tab or right-click to close</div>
     </div>`;
   parent.appendChild(root);
   const grid = root.querySelector<HTMLElement>('.bp-grid')!;

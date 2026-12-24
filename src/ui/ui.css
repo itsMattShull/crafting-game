@@ -385,6 +385,27 @@ body.ui-modal #start {
   opacity: 0.6;
   margin-top: 4px;
 }
+/* Take all: every item in the cache/locker/machine into the backpack */
+#container-ui .bp-inv h2 .take-all {
+  float: right;
+  margin: 2px 0 0 12px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(140, 240, 170, 0.6);
+  background: rgba(120, 220, 150, 0.2);
+  color: #eef8f0;
+  font: 700 13px system-ui;
+  font-variant: normal;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+#container-ui .bp-inv h2 .take-all:hover:not(:disabled) {
+  background: rgba(120, 220, 150, 0.34);
+}
+#container-ui .bp-inv h2 .take-all:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 #container-ui .bp-move {
   position: absolute;
   left: 50%;

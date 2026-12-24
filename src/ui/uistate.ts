@@ -33,6 +33,13 @@ export function onMenuChange(cb: () => void): () => void {
   return () => menuListeners.delete(cb);
 }
 
+/**
+ * May Esc close a menu? Only in full screen, where the keyboard lock keeps the mouse. In a window the browser frees
+ * the mouse on Esc and will not hand it back without a click, so menus close with Tab, E or a right click there
+ * instead (Matt, 2026-12-24) and Esc does nothing in them.
+ */
+export const escClosesMenus = (): boolean => !!document.fullscreenElement;
+
 export const isPaused = (): boolean => paused;
 export function setPaused(p: boolean): void {
   if (p === paused) return;

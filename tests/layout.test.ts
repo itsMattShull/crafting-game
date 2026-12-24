@@ -14,30 +14,34 @@ const move = (w: WorldState, a: string, i: number, b: string, j: number) =>
   applyCommand(w, { type: 'moveItem', from: { inv: a, slot: i }, to: { inv: b, slot: j } });
 
 describe('slot layouts', () => {
-  it('fills empty slots in count order and honours a stored layout', () => {
+  it('fills empty slots in count order, honours a stored order and closes up the gaps', () => {
     expect(layoutOf(arrange({ scrap: 2, clay: 1 }, 5))).toEqual(['scrap', 'scrap', 'clay', null, null]);
+    // the layout's order is kept, but nothing is left with an empty slot before it
     expect(layoutOf(arrange({ scrap: 2, clay: 1 }, 5, [null, null, null, 'clay', 'scrap']))).toEqual([
-      'scrap',
-      null,
-      null,
       'clay',
       'scrap',
+      'scrap',
+      null,
+      null,
     ]);
     // a stale entry whose item is gone is skipped; the grid grows when more is held than fits
     expect(layoutOf(arrange({ scrap: 3 }, 2, ['clay']))).toEqual(['scrap', 'scrap', 'scrap']);
   });
 
-  it('dragging inside the pack moves to an empty slot or swaps with an item', () => {
+  it('dragging inside the pack onto an empty slot moves it to the end, onto an item swaps', () => {
     const w = createWorld(3);
     w.items = { scrap: 2, clay: 1 };
-    expect(move(w, PACK, 2, PACK, 7)).toBe(true);
-    expect(ids(w, PACK).slice(0, 8)).toEqual(['scrap', 'scrap', null, null, null, null, null, 'clay']);
     expect(move(w, PACK, 0, PACK, 7)).toBe(true);
-    expect(ids(w, PACK).slice(0, 8)).toEqual(['clay', 'scrap', null, null, null, null, null, 'scrap']);
-    // the sorting is kept as items come and go: a new item takes the first empty slot
+    expect(ids(w, PACK).slice(0, 4)).toEqual(['scrap', 'clay', 'scrap', null]);
+    expect(move(w, PACK, 0, PACK, 1)).toBe(true);
+    expect(ids(w, PACK).slice(0, 4)).toEqual(['clay', 'scrap', 'scrap', null]);
+    // the sorting is kept as items come and go: a new item goes after the others
     w.items.silica = 1;
-    expect(slotGrid(w, PACK)![2]).toEqual({ id: 'silica', n: 1 });
-    expect(ids(w, PACK)[7]).toBe('scrap');
+    expect(ids(w, PACK).slice(0, 5)).toEqual(['clay', 'scrap', 'scrap', 'silica', null]);
+    // and taking one out of the middle closes the gap
+    w.items.clay = 0;
+    applyCommand(w, { type: 'setTime', hour: 9 });
+    expect(ids(w, PACK).slice(0, 4)).toEqual(['scrap', 'scrap', 'silica', null]);
   });
 
   it('forgets a spot once its item leaves, so the next item fills the first empty slot', () => {
@@ -45,9 +49,8 @@ describe('slot layouts', () => {
     const locker = put(w, 'storage_1');
     const key = `machine:${locker.id}`;
     w.items = { scrap: 1 };
-    expect(move(w, PACK, 0, PACK, 5)).toBe(true);
-    expect(move(w, PACK, 5, key, 3)).toBe(true);
-    expect(ids(w, key)[3]).toBe('scrap');
+    expect(move(w, PACK, 0, key, 3)).toBe(true);
+    expect(ids(w, key)[0]).toBe('scrap');
     expect(w.items.scrap).toBeUndefined();
     w.items.clay = 1;
     expect(ids(w, PACK)[0]).toBe('clay');
@@ -66,18 +69,7 @@ describe('slot layouts', () => {
     expect(ids(w, key)[0]).toBe('scrap');
     // into an empty slot further down
     expect(move(w, PACK, 0, key, 9)).toBe(true);
-    expect(ids(w, key).slice(0, 10)).toEqual([
-      'scrap',
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-      'clay',
-    ]);
+    expect(ids(w, key).slice(0, 3)).toEqual(['scrap', 'clay', null]);
   });
 
   it('swaps even when both sides are full', () => {
@@ -108,9 +100,9 @@ describe('slot layouts', () => {
     expect(move(w, PACK, 0, key, 2)).toBe(true);
     expect(w.inventory.berry).toBe(0);
     expect(w.containers[key]).toEqual({ berry: 1 });
-    expect(move(w, key, 2, PACK, 4)).toBe(true);
+    expect(move(w, key, 0, PACK, 4)).toBe(true);
     expect(w.inventory.berry).toBe(1);
-    expect(ids(w, PACK)[4]).toBe('berry');
+    expect(ids(w, PACK)[0]).toBe('berry');
   });
 
   it('respects what a machine takes: nothing it refuses goes in, by drop or by swap', () => {
@@ -134,5 +126,28 @@ describe('slot layouts', () => {
     expect(move(w, PACK, 0, PACK, 0)).toBe(false);
     expect(move(w, PACK, 0, 'machine:999', 0)).toBe(false);
     expect(move(w, 'cache:1', 0, 'machine:2', 0)).toBe(false);
+  });
+
+  it('Take all empties a cache or locker into the pack, as far as it fits', () => {
+    const w = createWorld(3);
+    const locker = put(w, 'storage_1');
+    const key = `machine:${locker.id}`;
+    w.containers[key] = { scrap: 3, clay: 2 };
+    expect(applyCommand(w, { type: 'takeAll', container: key })).toBe(true);
+    expect(w.items).toEqual({ scrap: 3, clay: 2 });
+    expect(Object.values(w.containers[key]).reduce((a, b) => a + b, 0)).toBe(0);
+    // nothing left: refused
+    expect(applyCommand(w, { type: 'takeAll', container: key })).toBe(false);
+    // a nearly full pack takes what fits and leaves the rest
+    const slots = inventorySlots(w.player);
+    w.items = { silica: slots - 2 };
+    w.containers[key] = { scrap: 5 };
+    expect(applyCommand(w, { type: 'takeAll', container: key })).toBe(true);
+    expect(w.items.scrap).toBe(2);
+    expect(w.containers[key].scrap).toBe(3);
+    // a full pack: refused
+    expect(applyCommand(w, { type: 'takeAll', container: key })).toBe(false);
+    expect(applyCommand(w, { type: 'takeAll', container: PACK })).toBe(false);
+    expect(applyCommand(w, { type: 'takeAll', container: 'machine:999' })).toBe(false);
   });
 });

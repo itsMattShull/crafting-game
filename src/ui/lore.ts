@@ -7,7 +7,7 @@ import { formatVi } from '../sim/vitality';
 import type { Items } from '../sim/items';
 import { itemMeta } from './itemmeta';
 import { iconHtml } from './slots';
-import { closeMenu, openMenu } from './uistate';
+import { closeMenu, escClosesMenus, openMenu } from './uistate';
 
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -26,7 +26,7 @@ function overlay(id: string, cls: string, onOpen: () => void, onClose: () => voi
   root.id = id;
   root.className = `lore-overlay ${cls}`;
   root.hidden = true;
-  root.innerHTML = `<div class="lore-panel"><button class="lore-close" aria-label="Close" title="Close (Esc)">×</button><div class="lore-body"></div></div>`;
+  root.innerHTML = `<div class="lore-panel"><button class="lore-close" aria-label="Close" title="Close (Tab or E)">×</button><div class="lore-body"></div></div>`;
   document.body.appendChild(root);
   const o: Overlay = {
     root,
@@ -52,7 +52,7 @@ function overlay(id: string, cls: string, onOpen: () => void, onClose: () => voi
     'keydown',
     (e) => {
       if (!o.isOpen) return;
-      if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyE') {
+      if ((e.code === 'Escape' && escClosesMenus()) || e.code === 'Tab' || e.code === 'KeyE') {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (!e.repeat) o.close();
@@ -96,7 +96,7 @@ export function createLogReader(hooks: { onOpen(): void; onClose(): void }): Log
         .map((p) => `<p>${esc(p)}</p>`)
         .join(
           '',
-        )}${key}<div class="lore-hint">Read it again any time in your backpack (Tab) · Esc to close</div>`;
+        )}${key}<div class="lore-hint">Read it again any time in your backpack (Tab) · Tab or E to close</div>`;
       o.open();
     },
   };
@@ -195,7 +195,7 @@ export function createComingSoon(hooks: { onOpen(): void; onClose(): void }): { 
       o.body.innerHTML = `<div class="lore-found">Seed Ark</div><h2>The next zone is coming soon</h2>
         <p>The Ark's engines hum, but the course past the rim isn't charted yet. The next zone is still being built.</p>
         <p>Your basin keeps growing while you wait, so keep restoring it.</p>
-        <div class="lore-hint">Esc to close</div>`;
+        <div class="lore-hint">Tab or E to close</div>`;
       o.open();
     },
   };

@@ -1,7 +1,7 @@
 /**
  * Two-panel transfer screen for caches and storage: the backpack on the left, the container on the right.
  * Clicking an item moves one of it to the other side; dragging puts it in the slot it is dropped on, swapping with
- * what is there (ui/drag.ts, sim moveItem). Esc, Tab or E closes it and play resumes.
+ * what is there (ui/drag.ts, sim moveItem). Tab, E or a right click closes it (Esc too in full screen) and play resumes.
  */
 import { slotsUsed } from '../sim/inventory';
 import type { Slot } from '../sim/layout';
@@ -27,6 +27,8 @@ export interface ContainerHooks {
   take(key: string, id: string): boolean;
   /** pack -> container; false if refused (container full) */
   put(key: string, id: string): boolean;
+  /** Everything the container holds -> pack (as far as it fits); how many items moved. */
+  takeAll(key: string): number;
   onOpen(): void;
   onClose(): void;
   /** Why `id` cannot go into this container (a machine that only takes its input), or null. */
@@ -63,8 +65,8 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
       <section class="bp-inv pack"><h2>Backpack<small>Click to store · drag to sort</small></h2><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
       <div class="bp-move">⇄</div>
       ${NEAR_SECTION}
-      <section class="bp-inv box"><h2><span class="title">Container</span><small>Click to take · drag to sort</small></h2><div class="bp-machine"><div class="bp-status"></div><div class="bp-choices"></div><div class="bp-actions"></div></div><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
-      <div class="bp-hint">Click an item to move it · Drag it onto any slot to put it there or swap · Esc, Tab or E to close</div>
+      <section class="bp-inv box"><h2><button type="button" class="take-all" title="Move everything here into your backpack">Take all</button><span class="title">Container</span><small>Click to take · drag to sort</small></h2><div class="bp-machine"><div class="bp-status"></div><div class="bp-choices"></div><div class="bp-actions"></div></div><div class="bp-grid"></div><div class="bp-count"></div><div class="bp-full"></div></section>
+      <div class="bp-hint">Click an item to move it · Drag it onto another item to swap, or onto an empty slot to put it last · Tab, E or right-click to close</div>
     </div>`;
   parent.appendChild(root);
   const frame = root.querySelector<HTMLElement>('.bp-frame')!;
@@ -82,6 +84,17 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
   const choicesEl = root.querySelector<HTMLElement>('.bp-choices')!;
   const actionsEl = root.querySelector<HTMLElement>('.bp-actions')!;
   const nearSec = root.querySelector<HTMLElement>('.near')!;
+  const takeAllBtn = root.querySelector<HTMLButtonElement>('.take-all')!;
+  takeAllBtn.addEventListener('click', () => {
+    const k = key;
+    if (!k) return;
+    const before = slotsUsed(hooks.box(k));
+    const moved = hooks.takeAll(k);
+    const left = key === k ? slotsUsed(hooks.box(k)) : 0;
+    if (moved === 0 && before > 0) say(packSide, 'Your backpack is full');
+    else if (left > 0) say(packSide, `Your backpack is full · ${left} left here`);
+    render();
+  });
   const near = nearPanel(root, tip);
   let key: string | null = null;
   let flash = 0;
@@ -208,6 +221,7 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
         render();
       });
     }
+    takeAllBtn.disabled = slotsUsed(box) === 0;
     const info = hooks.machineInfo?.(k) ?? null;
     machineEl.hidden = !info;
     if (info) {

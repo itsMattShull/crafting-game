@@ -221,6 +221,8 @@ export type Command =
    * not fit in the pack goes into a linked locker.
    */
   | { type: 'transfer'; container: string; id: string; dir: 'take' | 'put'; from?: 'near' }
+  /** Everything out of a cache, locker, machine or dropped bag into the pack, in slot order, as far as it fits. */
+  | { type: 'takeAll'; container: string }
   /**
    * Drag and drop: move what is in slot `from` to slot `to`. In the same grid the two slots swap. Between the pack
    * and a container the item moves over, and if `to` holds a different item the two swap sides (when the container
@@ -740,6 +742,20 @@ function runCommand(state: WorldState, cmd: Command): boolean {
           destroyContents(hostM, state.containers);
       }
       return true;
+    }
+    case 'takeAll': {
+      const k = cmd.container;
+      if (k.startsWith('bag:')) return runCommand(state, { type: 'takeBag', id: Number(k.slice(4)) });
+      const grid = slotGrid(state, k);
+      if (k === PACK || !grid) return false;
+      let moved = 0;
+      // one at a time through the plain take, so a machine's output still overflows into its nearby lockers
+      for (const s of grid)
+        for (let i = 0; s && i < s.n; i++) {
+          if (!runCommand(state, { type: 'transfer', container: k, id: s.id, dir: 'take' })) break;
+          moved++;
+        }
+      return moved > 0;
     }
     case 'moveItem': {
       if (!moveItem(state, cmd.from, cmd.to)) return false;

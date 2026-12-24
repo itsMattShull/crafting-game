@@ -172,7 +172,7 @@ import { RECIPE_BY_KEY, formatViShort, lockReason, unlockedBetween } from './sim
 import { drawScreens } from './render/screens';
 import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
-import { closeMenu, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
+import { closeMenu, escClosesMenus, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
 
 const params = new URLSearchParams(location.search);
 // Debug/screenshot URLs skip the start menu and never write saves. ?menu=0 forces this.
@@ -782,6 +782,14 @@ const containerUI = createContainerUI(document.body, {
     if (ok) audio.play('place-item', { volume: 0.45, jitter: 0.06 });
     return ok;
   },
+  takeAll: (k) => {
+    const before = slotsUsed(world.containers[k] ?? {});
+    if (!applyCommand(world, { type: 'takeAll', container: k })) return 0;
+    audio.play('pickup-heavy', { volume: 0.6 });
+    const moved = before - slotsUsed(world.containers[k] ?? {});
+    bagEmptied(k);
+    return moved;
+  },
   refusePut: (k, id) => {
     if (containerAccepts(world, k, id)) return null;
     if (k.startsWith('bag:')) return 'Nothing goes back in: take your things out of the bag';
@@ -803,7 +811,6 @@ const containerUI = createContainerUI(document.body, {
           room > 0
             ? `What you were carrying when you blacked out · ${n} item${n === 1 ? '' : 's'} left`
             : `Your backpack is full · ${n} item${n === 1 ? '' : 's'} still in the bag`,
-        actions: [{ id: 'take_all', label: 'Take all', disabled: room <= 0 }],
       };
     }
     const m = machineOfKey(k);
@@ -883,12 +890,6 @@ const containerUI = createContainerUI(document.body, {
     else if (m) applyCommand(world, { type: 'setExtractorChoice', id: m.id, item: id });
   },
   act: (k, id) => {
-    if (k.startsWith('bag:') && id === 'take_all') {
-      if (applyCommand(world, { type: 'takeBag', id: Number(k.slice(4)) }))
-        audio.play('pickup-heavy', { volume: 0.6 });
-      bagEmptied(k);
-      return;
-    }
     const m = machineOfKey(k);
     if (m && id === 'destroy') applyCommand(world, { type: 'destroyItems', id: m.id });
   },
@@ -1355,13 +1356,13 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'KeyQ') {
     if (buildMenu.isOpen() || !isMenuOpen()) buildMenu.toggle();
-  } else if (e.code === 'Escape' && buildMenu.isOpen()) buildMenu.close();
+  } else if (e.code === 'Escape' && buildMenu.isOpen() && escClosesMenus()) buildMenu.close();
 });
 addEventListener('keydown', (e) => {
   if (isPaused()) return;
   // the transfer screen closes with Esc, Tab or E and play resumes
   if (containerUI.isOpen || crafterUI.isOpen) {
-    if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyE') {
+    if ((e.code === 'Escape' && escClosesMenus()) || e.code === 'Tab' || e.code === 'KeyE') {
       e.preventDefault();
       if (!e.repeat) {
         containerUI.close();
@@ -1378,7 +1379,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Escape' && backpack.isOpen) {
-    backpack.close();
+    if (escClosesMenus()) backpack.close();
     return;
   }
   if (isMenuOpen()) return;
@@ -1490,7 +1491,17 @@ addEventListener('blur', () => {
   keys.clear();
   mouseHeld = false;
 });
-addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  // a right click closes the backpack, a machine or cache screen, or the construction menu; being a click, it lets
+  // the browser hand the mouse straight back (Esc in a window cannot)
+  if (isPaused()) return;
+  if (containerUI.isOpen || crafterUI.isOpen) {
+    containerUI.close();
+    crafterUI.close();
+  } else if (backpack.isOpen) backpack.close();
+  else if (buildMenu.isOpen()) buildMenu.close();
+});
 addEventListener(
   'wheel',
   (e) => {
