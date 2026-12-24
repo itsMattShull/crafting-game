@@ -1251,3 +1251,29 @@ body.perf-detail #hud #stats {
   border-color: rgba(201, 146, 58, 0.8);
   color: #f0c27a;
 }
+
+/* drag and drop sorting (ui/drag.ts) */
+.bp-slot.full {
+  touch-action: none;
+}
+.bp-slot.dragging {
+  opacity: 0.35;
+}
+.bp-slot.drop-over {
+  border-color: #ffd66b;
+  background: linear-gradient(145deg, rgba(255, 214, 107, 0.55), rgba(190, 150, 60, 0.5));
+  filter: brightness(1.15);
+}
+.slot-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 10000;
+  pointer-events: none;
+  opacity: 0.92;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.5));
+}
+body.slot-dragging,
+body.slot-dragging * {
+  cursor: grabbing !important;
+}
