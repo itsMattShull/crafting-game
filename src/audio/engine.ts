@@ -41,6 +41,7 @@ const PRELOAD = [
   'dig-stroke',
   'cache-open',
   'destroyer-shred',
+  'kitchen-sizzle',
   'pry',
   'seed-plant',
   'bloom-growth',

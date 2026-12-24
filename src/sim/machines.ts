@@ -46,6 +46,8 @@ export interface Machine {
   pod?: number;
   /** Pollinator Hive: seconds its bees have spread wildflowers (up to MEADOW_SECONDS, sim/production.ts). */
   meadow?: number;
+  /** Pollinator Hive: seconds towards its next jar of Honey (sim/production.ts). */
+  honey?: number;
   /** Algae Tower: seconds its crust has been spreading (stops at CRUST_SECONDS) */
   crust?: number;
   /** Sapling Nursery: its last try found no open, flat ground above the lake line to plant on. */
@@ -143,6 +145,8 @@ const GAP = 0.25;
 export const INDOOR_FAMILIES: ReadonlySet<string> = new Set([
   'workbench',
   'menders_bench',
+  // the Kitchen stands in the base beside its storage (Matt, 2026-12-24)
+  'kitchen',
   'assembler',
   'storage',
   'vi_screen',

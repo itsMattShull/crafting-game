@@ -18,6 +18,8 @@ export interface PlayerState {
   gear: (string | null)[];
   /** Set when health hit zero; the game respawns the player and clears it. */
   dead: boolean;
+  /** Seconds of Well Fed left from a honey food: health drains half as fast (missing in older saves: none). */
+  wellFed?: number;
 }
 
 export interface SurvivalContext {
@@ -97,6 +99,10 @@ export function stepVitals(p: PlayerState, dt: number, ctx: SurvivalContext): vo
   v.water = clamp(v.water);
 
   let hurt = HEALTH_DRAIN * (ctx.indoors ? 0.5 : 1);
+  if (p.wellFed) {
+    hurt *= WELL_FED_DRAIN;
+    p.wellFed = Math.max(0, p.wellFed - dt);
+  }
   if (v.air <= 0) hurt += 4;
   if (v.water <= 0) hurt += 1;
   if (v.hazard >= 100) hurt += 2;
@@ -117,6 +123,7 @@ export function respawnPlayer(p: PlayerState): void {
   Object.assign(p, createPlayerState());
   p.vitals = { ...RESPAWN_VITALS };
   p.gear = gear;
+  p.wellFed = 0;
 }
 
 /** Consumables: what they restore. Ids match world.items keys. */
@@ -125,15 +132,26 @@ export const CONSUMABLES: Record<string, Partial<Vitals>> = {
   berry: { water: 5, health: 15 },
   potato: { water: 2, health: 30 },
   gourd: { water: 15, health: 20 },
+  // honey foods from the Kitchen (Matt, 2026-12-24): more than the raw food that goes in, and they leave you Well Fed
+  honey_tart: { health: 45, water: 10 },
+  roast_potatoes: { health: 70 },
+  stuffed_gourd: { health: 60, water: 30 },
   oxygen_canister: { air: 60 },
   medkit: { health: 50, hazard: -30 },
 };
 export const isConsumable = (id: string): boolean => id in CONSUMABLES;
+
+/** Cooked honey foods leave the player Well Fed for WELL_FED_SECONDS: health drains WELL_FED_DRAIN times as fast. */
+export const WELL_FED_FOODS: ReadonlySet<string> = new Set(['honey_tart', 'roast_potatoes', 'stuffed_gourd']);
+export const WELL_FED_SECONDS = 600;
+export const WELL_FED_DRAIN = 0.5;
 
 export function applyConsumable(p: PlayerState, id: string): boolean {
   const e = CONSUMABLES[id];
   if (!e) return false;
   const v = p.vitals;
   for (const k of Object.keys(e) as (keyof Vitals)[]) v[k] = clamp(v[k] + (e[k] ?? 0));
+  // another honey food tops the timer back up; it never stacks past one full spell
+  if (WELL_FED_FOODS.has(id)) p.wellFed = WELL_FED_SECONDS;
   return true;
 }

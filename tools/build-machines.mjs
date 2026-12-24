@@ -41,6 +41,7 @@ add('assembler', 'Assembler', 'industry');
 add('workbench', 'Workbench', 'industry');
 add('menders_bench', "Mender's Bench", 'industry');
 add('destroyer', 'Destroyer', 'industry');
+add('kitchen', 'Kitchen', 'life');
 add('compost_bin', 'Compost Bin', 'life');
 add('grow_cell', 'Grow Cell', 'life');
 add('algae_tower', 'Algae Tower', 'life');

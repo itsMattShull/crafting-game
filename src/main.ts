@@ -62,6 +62,7 @@ import { BagRenderer } from './render/bags';
 import { Viewmodel } from './render/viewmodel';
 import {
   MENDER_RECIPES,
+  KITCHEN_RECIPES,
   TOOLS,
   TOOL_UPGRADES,
   WORKBENCH_RECIPES,
@@ -74,7 +75,7 @@ import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from './sim/asse
 import { isScanner, scanReport, sweepDone } from './sim/scanner';
 import { createScannerPanel, scanSummary } from './ui/scanner';
 import { updateRipples } from './render/ripples';
-import { inventorySlots, wearsCompass } from './sim/survival';
+import { inventorySlots, wearsCompass, WELL_FED_FOODS } from './sim/survival';
 import { GroundItems, type GroundTarget } from './render/resources';
 import { createContainerUI, type MachineInfo } from './ui/container';
 import { createCrafterUI } from './ui/crafter';
@@ -89,6 +90,7 @@ import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
 import { stepVitals } from './sim/survival';
 import { createHud } from './ui/hud';
+import { preloadFoodIcons } from './render/icons';
 import { createGuide } from './ui/guide';
 import { createVitalAlerts } from './ui/alerts';
 import { createUnlockPopup } from './ui/unlocks';
@@ -142,7 +144,9 @@ import {
   hiveFlowers,
   busyHives,
   HIVE_RADIUS,
-  HIVE_SLOTS,
+  HIVE_SEED_CAP,
+  HIVE_HONEY_CAP,
+  HIVE_HONEY_SECONDS,
   HIVE_SEED_SECONDS,
   MEADOW_SECONDS,
   isDestroyer,
@@ -621,6 +625,8 @@ document.getElementById('hud')!.appendChild(machinePrompt);
 
 // ---- survival HUD, backpack, containers -------------------------------------------------------------
 const hud = createHud(document.getElementById('hud')!);
+// food and honey are pictured from their 3D models: load those in the background before the pack is first opened
+void preloadFoodIcons();
 // top left: Vitality Index and the opening to-do list; centre: low water/air/health warnings
 const guide = createGuide(document.getElementById('hud')!);
 const compass = createCompass(document.getElementById('hud')!);
@@ -683,7 +689,10 @@ const backpack = createBackpack(document.body, {
   unequip: (slot) => {
     if (!applyCommand(world, { type: 'unequipGear', slot })) toast('Your backpack is full');
   },
-  use: (id) => void applyCommand(world, { type: 'useItem', id }),
+  use: (id) => {
+    if (applyCommand(world, { type: 'useItem', id }) && WELL_FED_FOODS.has(id))
+      toast('Well Fed: your health drains half as fast for 10 minutes', 'good');
+  },
   tools: () => world.tools,
   craftGear: (id) => {
     const ok = applyCommand(world, { type: 'craftGear', id });
@@ -796,7 +805,7 @@ const containerUI = createContainerUI(document.body, {
     const m = machineOfKey(k);
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
-    if (m && isHive(m)) return 'The bees fill the Hive with Seeds: take them out';
+    if (m && isHive(m)) return 'The bees fill the Hive with Seeds and Honey: take them out';
     if (m && isAlgae(m)) return 'The Algae Tower fills itself with Algae: take it out';
     if (m && isDestroyer(m)) return null;
     if (m && isAssembler(m)) return 'The Assembler takes what it needs from the storage next to it';
@@ -1068,6 +1077,18 @@ const crafterUI = createCrafterUI(document.body, {
           };
         }),
       };
+    if (MACHINE_DATA[m.type].family === 'kitchen')
+      return {
+        hint: 'Honey cooked with your crops: more filling, and you stay Well Fed',
+        options: KITCHEN_RECIPES.map((r) => ({
+          id: r.id,
+          out: r.id,
+          label: itemMeta(r.id).label,
+          cost: r.cost,
+          verb: 'Cook',
+          locked: lockedAt(r.unlock),
+        })),
+      };
     if (m.type !== 'grow_cell')
       return {
         hint: 'Click a recipe to make one',
@@ -1118,8 +1139,13 @@ const crafterUI = createCrafterUI(document.body, {
     if (m.type === 'grow_cell') return what === 'harvest' ? harvestCell(m) : plantCell(m, what as CropKind);
     if (applyCommand(world, { type: 'craftItem', machine: id, id: what })) {
       audio.play('craft-complete', { volume: 0.7 });
-      // the Mender's Bench welds for a moment
-      if (MACHINE_DATA[m.type].family === 'menders_bench') machines.burst(id, 2.7);
+      // the Mender's Bench welds for a moment; the Kitchen's pot boils up and the hood fan runs hard
+      const fam = MACHINE_DATA[m.type].family;
+      if (fam === 'menders_bench') machines.burst(id, 2.7);
+      if (fam === 'kitchen') {
+        machines.burst(id, 3);
+        audio.play('kitchen-sizzle', { pos: [m.x, m.y + 1, m.z], volume: 0.8 });
+      }
       return null;
     }
     return roomNear(world, id, what) < 1
@@ -1639,9 +1665,9 @@ function harvestCell(m: Machine): string | null {
     toast('Harvested, and you saved a seed', 'good');
   return null;
 }
-/** Machines with a make/plant screen (Workbench recipes, Mender's Bench upgrades, Grow Cell crops). */
+/** Machines with a make/plant screen (Workbench recipes, Mender's Bench upgrades, Kitchen dishes, Grow Cell crops). */
 const opensCrafter = (m: Machine) =>
-  ['workbench', 'menders_bench'].includes(MACHINE_DATA[m.type].family) || m.type === 'grow_cell';
+  ['workbench', 'menders_bench', 'kitchen'].includes(MACHINE_DATA[m.type].family) || m.type === 'grow_cell';
 function openMachineSlots(m: Machine) {
   containerUI.open(
     `machine:${m.id}`,
@@ -1924,6 +1950,7 @@ function machineText(m: Machine | null): string {
   }
   if (d.family === 'workbench') parts.push('Left click to craft');
   if (d.family === 'menders_bench') parts.push('Left click to upgrade');
+  if (d.family === 'kitchen') parts.push('Left click to cook');
   if (isScanner(m)) parts.push(`${sweepDone(m) ? 'sweep complete' : 'sweeping'} · Click or E open`);
   if (isAssembler(m)) {
     const s = assemblerState(m, world.machines, world.structures, world.containers);
@@ -1961,13 +1988,17 @@ function hiveStatus(m: Machine): string {
   if (!m.working) return "No power: the zone's machines need more energy than its generators make";
   if (!hiveFlowers(world.machines, m).length)
     return `No flowers nearby: build a Flower Bloomer within ${HIVE_RADIUS} m`;
-  const n = world.containers[`machine:${m.id}`]?.seed ?? 0;
+  const box = world.containers[`machine:${m.id}`] ?? {};
   const spread = Math.round(((m.meadow ?? 0) / MEADOW_SECONDS) * 100);
   const seeds =
-    n >= HIVE_SLOTS
-      ? 'full of Seeds: take some out'
+    (box.seed ?? 0) >= HIVE_SEED_CAP
+      ? 'Seeds full'
       : `next Seed in ${Math.max(1, Math.ceil(HIVE_SEED_SECONDS - (m.progress ?? 0)))}s`;
-  return `Bees out · wildflowers ${spread}% spread · ${seeds}`;
+  const honey =
+    (box.honey ?? 0) >= HIVE_HONEY_CAP
+      ? 'Honey full'
+      : `next Honey in ${Math.max(1, Math.ceil(HIVE_HONEY_SECONDS - (m.honey ?? 0)))}s`;
+  return `Bees out · wildflowers ${spread}% spread · ${seeds} · ${honey}`;
 }
 let hudKey = '';
 
@@ -2286,7 +2317,7 @@ function frame(now: number) {
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
   farTerrain.update(...terrain.completeSquare(player.pos.x, player.pos.z));
-  hud.update(world.player.vitals);
+  hud.update(world.player.vitals, world.player.wellFed);
   if (!isPaused()) vitalAlerts.update(world.player.vitals);
   unlockPopup.update(dt, isPaused() || isMenuOpen());
   guideAcc += dt;
@@ -2526,7 +2557,9 @@ function frame(now: number) {
   }
   {
     const f = world.inventory;
-    const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}`;
+    // cooked honey foods join the line once you carry some
+    const meals = [...WELL_FED_FOODS].reduce((n, id) => n + (world.items[id] ?? 0), 0);
+    const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}${meals ? ` · meals ${meals}` : ''}`;
     const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
     // "F take apart" only while building; doors open by themselves
     const aimPiece = aim && !aim.machine && !aimDoor && buildMode ? aim.hit?.structure : null;

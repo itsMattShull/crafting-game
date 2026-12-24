@@ -178,9 +178,12 @@ export interface MachineInstance {
 }
 
 /** Clip speed while a machine just idles along; the Destroyer's rollers turn slowly until it shreds something. */
-const IDLE_SPEED: Record<string, number> = { destroyer: 0.25, menders_bench: 0 };
-/** Clip speed during a burst. The Mender's Bench only welds when something is made at it. */
-const BURST_SPEED: Record<string, number> = { menders_bench: 1.5 };
+const IDLE_SPEED: Record<string, number> = { destroyer: 0.25, menders_bench: 0, kitchen: 0.3 };
+/**
+ * Clip speed during a burst. The Mender's Bench only welds when something is made at it; the Kitchen simmers along
+ * slowly and boils up (lid jumping, hood fan racing) while a dish cooks.
+ */
+const BURST_SPEED: Record<string, number> = { menders_bench: 1.5, kitchen: 2.2 };
 const BURST_DEFAULT = 7;
 
 /** Does its clip play: powered, and for an Assembler only while it is making something. */

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   HIVE_RADIUS,
+  HIVE_HONEY_CAP,
+  HIVE_SEED_CAP,
   HIVE_SEED_SECONDS,
   HIVE_SLOTS,
   MEADOW_SECONDS,
@@ -48,7 +50,9 @@ describe('Pollinator Hive', () => {
     expect(w.containers[`machine:${h.id}`].seed).toBe(1);
     expect(h.meadow).toBeCloseTo(HIVE_SEED_SECONDS);
     run(w, HIVE_SEED_SECONDS * (HIVE_SLOTS + 3));
-    expect(w.containers[`machine:${h.id}`].seed).toBe(HIVE_SLOTS);
+    // seeds and honey each fill their own share of the slots
+    expect(w.containers[`machine:${h.id}`].seed).toBe(HIVE_SEED_CAP);
+    expect(w.containers[`machine:${h.id}`].honey).toBe(HIVE_HONEY_CAP);
     expect(h.meadow).toBe(MEADOW_SECONDS);
     expect(producerSlots(h)).toBe(HIVE_SLOTS);
     expect(groundRadius(h.type)).toBe(HIVE_RADIUS);

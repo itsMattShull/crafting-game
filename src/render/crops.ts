@@ -13,7 +13,8 @@ import type { MachineInstance } from './machines';
  */
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const cache = new Map<string, Promise<THREE.Object3D>>();
-const load = (name: string) => {
+/** A crop or food model (textured, as exported), loaded once; the item pictures use the food ones too. */
+export const loadCropModel = (name: string) => {
   let p = cache.get(name);
   if (!p) {
     p = loader.loadAsync(`${import.meta.env.BASE_URL}models/machines/${name}.glb`).then((g) => {
@@ -124,7 +125,7 @@ export class CropVisuals {
     const { stage, ripe } = cropStage(crop.growth);
     const models = CROP_MODELS[crop.kind];
     const names = [models.stages[stage - 1], ...(ripe ? [models.food] : [])];
-    void Promise.all(names.map(load)).then(([plantSrc, foodSrc]) => {
+    void Promise.all(names.map(loadCropModel)).then(([plantSrc, foodSrc]) => {
       const group = new THREE.Group();
       group.name = 'crops';
       const plants: THREE.Object3D[] = [];

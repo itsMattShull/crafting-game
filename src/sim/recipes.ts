@@ -199,6 +199,11 @@ const FAMILIES: Record<string, FamilyInfo> = {
     unlock: 50_000,
     text: 'Upgrade your gear and tools: bigger Packs, the Breather Mk2, a faster and longer-reaching Reclaimer, a sharper Shovel.',
   },
+  kitchen: {
+    cost: { scrap: 10, alloy: 2, polymer: 2, circuit: 1 },
+    unlock: 1_200_000,
+    text: 'Cooks Honey from a Pollinator Hive with your crops into better food: Honey Berry Tarts, Honey-Roast Potatoes and Stuffed Gourds. They fill you up more, and leave you Well Fed: health drains half as fast for 10 minutes. Uses the storage right next to it.',
+  },
   compost_bin: {
     cost: { scrap: 5, clay: 3 },
     unlock: 0,
@@ -228,7 +233,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   pollinator_hive: {
     cost: { scrap: 8, fiber: 10, polymer: 3 },
     unlock: 1_200_000,
-    text: 'Bees that work 20 m around the Hive once a Flower Bloomer stands in reach: they spread wildflowers, fill the Hive with Seeds, and make Grow Cells and trees nearby grow faster.',
+    text: 'Bees that work 20 m around the Hive once a Flower Bloomer stands in reach: they spread wildflowers, fill the Hive with Seeds and Honey for the Kitchen, and make Grow Cells and trees nearby grow faster.',
   },
   animal_habitat: {
     cost: { scrap: 14, silica: 10, fiber: 12 },
