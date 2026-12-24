@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The Sapling Nursery now plants a grove of up to 12 trees that grow from saplings, and grown trees drop seed pods. Living trees only come from Nurseries, while the old dead trees, shrubs and logs slowly green over as the basin heals.',
   'Craft a Compass at the Workbench to get a heading strip showing home, places you have been and your beacons. Build Beacons (Q, Logistics) and press E on one to name it and pick its colour.',
   'If you black out, your pack drops as a bag where you fell and you wake in the Vault. Follow the amber light to get your things back.',
   "Gear upgrades: make a bigger Pack, a Cooling Canteen and the Breather Mk2 at the Workbench as the basin's Vi rises, and look for gear in the Warden caches outside each landmark.",

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { loadRockKit } from './render/rocks';
 import { loadVegKit } from './render/vegkit';
 import { GroundCover } from './render/groundcover';
+import { GroveRenderer } from './render/grove';
+import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
 import { PlayerBody, type PlayerInput } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
@@ -60,7 +62,7 @@ import { createCrafterUI } from './ui/crafter';
 import { itemMeta } from './ui/itemmeta';
 import { slotsUsed } from './sim/inventory';
 import { DIG_SECONDS } from './sim/caches';
-import { LANDMARKS, LANDMARK_BY_ID, SPAWN, inVaultAir } from './sim/landmark-data';
+import { LANDMARK_BY_ID, SPAWN, inLanternLane, inVaultAir, nearLandmark } from './sim/landmark-data';
 import { GEAR, sameGroupSlot } from './data/gear';
 import { getSettings, onSettingsChange } from './settings';
 import { createBuildMenu } from './ui/buildmenu';
@@ -211,6 +213,11 @@ scene.add(groundCover.group);
       z: Number(z),
     });
   });
+// Sapling Nursery trees: the only living trees (sim/grove.ts); they keep out of rocks and the dead trees
+const grove = new GroveRenderer(terrain.terraform);
+scene.add(grove.group);
+setGroveObstacles((x, z) => terrain.propAt(x, z));
+let groveSolids = '';
 const post = createPost(renderer, scene, camera, terrain.terraform, { ao: params.get('ao') !== '0' });
 const water = createWater(scene);
 {
@@ -280,32 +287,11 @@ qualitySelect.addEventListener('change', () => {
 });
 applyQuality(quality);
 
-// Keep a clear lane of sight from the airlock to the Lantern: no trees or big rocks in it, so the lighthouse is the
-// first thing the player sees on stepping out (Matt, 2026-12-17)
-const LANE = (() => {
-  const l = LANDMARKS.find((d) => d.id === 'lantern')!;
-  const ox = 0;
-  const oz = 12;
-  const len = Math.hypot(l.x - ox, l.z - oz);
-  return { ox, oz, ux: (l.x - ox) / len, uz: (l.z - oz) / len, reach: 320 };
-})();
-const inLanternLane = (x: number, z: number) => {
-  const dx = x - LANE.ox;
-  const dz = z - LANE.oz;
-  const along = dx * LANE.ux + dz * LANE.uz;
-  if (along < 4 || along > LANE.reach) return false;
-  return Math.abs(dx * LANE.uz - dz * LANE.ux) < 5 + along * 0.035;
-};
 terrain.blocked = (x, z) =>
   inLanternLane(x, z) ||
   nearStructure(world.structures, x, z, 2.5) ||
   nearMachine(world.machines, x, z, 1.2) ||
-  LANDMARKS.some((l) => {
-    const dx = x - l.x;
-    const dz = z - l.z;
-    const r = Math.hypot(l.foot.x1 - l.foot.x0, l.foot.z1 - l.foot.z0) / 2 + 3;
-    return dx * dx + dz * dz < r * r;
-  });
+  nearLandmark(x, z);
 const buildings = new BuildingRenderer();
 scene.add(buildings.group);
 
@@ -1676,6 +1662,7 @@ function machineText(m: Machine | null): string {
     parts.push(n > 0 ? `${n} grass to cut with the Shovel` : 'grass growing');
   }
   if (d.family === 'breather') parts.push(m.working ? `air within ${BREATHER_RADIUS} m` : 'no air');
+  if (isNursery(m)) parts.push(nurseryStatus(world, m));
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage' || d.family === 'extractor')
     parts.push('U upgrade · J downgrade');
   if (buildMode) parts.push('F take apart');
@@ -2040,6 +2027,11 @@ function frame(now: number) {
   for (const m of world.machines)
     if (MACHINE_DATA[m.type].family === 'grass') groundCover.setFullness(`m${m.id}`, grassFullness(m));
   groundCover.update(dt);
+  grove.update(world.trees ?? [], camera.position, dt);
+  if (grove.solidsKey !== groveSolids) {
+    groveSolids = grove.solidsKey;
+    physics.setProps('grove', grove.solids);
+  }
   syncLandmarks(dt, now / 1000);
   caches.update(dt, player.pos.x, player.pos.z, world.collected);
   viewmodel.update(
@@ -2297,6 +2289,7 @@ requestAnimationFrame(frame);
   viewmodel,
   torchLight: torch,
   groundItems,
+  grove,
   isMenuOpen,
   isPaused,
   state: () => ({
