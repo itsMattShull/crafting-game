@@ -147,7 +147,8 @@ export class Physics {
       }
     }
     for (const m of machines) {
-      if (this.machineColliders.has(m.id)) continue;
+      // rugs and things hung high on a wall are walked through (or under)
+      if (this.machineColliders.has(m.id) || MACHINE_DATA[m.type].solid === false) continue;
       const b = machineBox(m);
       const h = MACHINE_DATA[m.type].h;
       const collider = this.world.createCollider(

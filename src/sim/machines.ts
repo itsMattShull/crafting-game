@@ -51,7 +51,14 @@ export interface Machine {
   /** Beacon: the name the player gave it (missing: "Beacon N") and its colour (index into BEACON_COLORS). */
   label?: string;
   color?: number;
+  /** Lamps: switched off with E (draws no power, gives no light). */
+  off?: boolean;
+  /** Plant Pot: seconds its plant has grown (see PLANT_POT_GROW). */
+  growth?: number;
 }
+
+/** Seconds a Plant Pot's plant takes to grow to full size. */
+export const PLANT_POT_GROW = 300;
 
 export const MACHINE_ORDER = Object.keys(MACHINE_DATA);
 /** Placeable families in menu order (one entry per family; leveled families cycle through their levels). */
@@ -136,6 +143,17 @@ export const INDOOR_FAMILIES: ReadonlySet<string> = new Set([
   'energy_screen',
   // a bin for junk belongs in the base too (Matt, 2026-12-23)
   'destroyer',
+  // furniture, lamps and decorations (Matt, 2026-12-24); the light post is for outside only
+  'bed',
+  'wall_lamp',
+  'floor_lamp',
+  'table',
+  'chair',
+  'shelf',
+  'rug',
+  'plant_pot',
+  'banner',
+  'log_frame',
 ]);
 /** Screens are thin and go flat against an inside wall; everything else keeps clear of the corner posts. */
 const WALL_HUGGERS: ReadonlySet<string> = new Set(['vi_screen', 'energy_screen']);
@@ -149,13 +167,17 @@ const DOORWAY_CLEAR = 1.0;
 
 const SIDES: Side[] = ['E', 'W', 'N', 'S'];
 
-/** World rectangles in front of each opening of building `s` that machines must leave clear. */
-function doorwayZones(s: Structure, state: MachineState): MachineBox[] {
+/**
+ * World rectangles in front of each opening of building `s` that machines must leave clear. Windows only count for
+ * things hung on the wall (a lamp or banner would cover the glass); a bed or a table may stand under a window.
+ */
+function doorwayZones(s: Structure, state: MachineState, windows: boolean): MachineBox[] {
   const def = PIECES[s.type];
   const cuts = cutsFor(s, { structures: state.structures, doors: state.doors ?? [] });
   const out: MachineBox[] = [];
   for (const side of SIDES)
     for (const c of cuts[side] ?? []) {
+      if (c.window && !windows) continue;
       // local rectangle: the opening's span along the wall, DOORWAY_CLEAR deep into the room
       const a0 = c.a0 - 0.1;
       const a1 = c.a1 + 0.1;
@@ -199,7 +221,11 @@ function fitsIndoors(state: MachineState, type: MachineType, box: MachineBox, ho
   if (!canGoIndoors(type) || !INDOOR_PIECES.has(host.type)) return false;
   if (MACHINE_DATA[type].h > PIECES[host.type].h - 0.2) return false;
   const f = structureFootprint(host);
-  const edge = WALL_HUGGERS.has(MACHINE_DATA[type].family) ? 0.16 : INDOOR_EDGE;
+  const edge = WALL_HUGGERS.has(MACHINE_DATA[type].family)
+    ? 0.16
+    : MACHINE_DATA[type].wallMount
+      ? WALL_INNER - 0.01
+      : INDOOR_EDGE;
   if (
     box.cx - box.hx < f.x0 + edge ||
     box.cx + box.hx > f.x1 - edge ||
@@ -207,9 +233,59 @@ function fitsIndoors(state: MachineState, type: MachineType, box: MachineBox, ho
     box.cz + box.hz > f.z1 - edge
   )
     return false;
-  return !doorwayZones(host, state).some(
+  return !doorwayZones(host, state, !!MACHINE_DATA[type].wallMount).some(
     (z) => Math.abs(box.cx - z.cx) < box.hx + z.hx && Math.abs(box.cz - z.cz) < box.hz + z.hz,
   );
+}
+
+/** The inside face of a wall lies this far in from the building's footprint edge (the wall thickness). */
+const WALL_INNER = 0.3;
+/** Wall-mounted things keep this far from the side walls, clear of the corner posts. */
+const MOUNT_CORNER = 0.46;
+
+/**
+ * A wall-mounted thing (lamp, banner, shelf, log frame) goes on the inside wall nearest the aim point: turned to
+ * face into the room, its back flat on the wall, and slid along the wall to stay clear of the corners.
+ */
+function wallMountPlacement(
+  state: MachineState,
+  type: MachineType,
+  host: Structure,
+  ax: number,
+  az: number,
+): MachinePlacement {
+  const d = MACHINE_DATA[type];
+  const f = structureFootprint(host);
+  const sides = [
+    { dist: az - f.z0, rot: 0 as const }, // north wall: face +z
+    { dist: ax - f.x0, rot: 1 as const }, // west wall: face +x
+    { dist: f.z1 - az, rot: 2 as const }, // south wall: face -z
+    { dist: f.x1 - ax, rot: 3 as const }, // east wall: face -x
+  ];
+  const { rot } = sides.reduce((a, b) => (b.dist < a.dist ? b : a));
+  const back = WALL_INNER + d.d / 2;
+  const half = d.w / 2 + MOUNT_CORNER;
+  const clampTo = (v: number, lo: number, hi: number) =>
+    lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v));
+  let x: number;
+  let z: number;
+  if (rot === 0 || rot === 2) {
+    z = rot === 0 ? f.z0 + back : f.z1 - back;
+    x = clampTo(ax, f.x0 + half, f.x1 - half);
+  } else {
+    x = rot === 1 ? f.x0 + back : f.x1 - back;
+    z = clampTo(az, f.z0 + half, f.z1 - half);
+  }
+  const p: MachinePlacement = { type, x, y: host.y, z, rot, valid: false };
+  const box = machineBox({ type, x, z, rot });
+  if (state.machines.length >= MAX_MACHINES || !fitsIndoors(state, type, box, host)) return p;
+  p.valid = !overlapsMachine(state.machines, box);
+  return p;
+}
+
+/** The building whose floor (x, z) is over, if any. */
+function buildingAt(state: MachineState, x: number, z: number): Structure | null {
+  return hostOf(state, { cx: x, cz: z, hx: 0, hz: 0 });
 }
 
 /** Where `type` would go if the player aims at (ax, az): the footprint centre follows the aim point. */
@@ -222,6 +298,11 @@ export function findMachinePlacement(
 ): MachinePlacement {
   const rot = (((rotIn % 4) + 4) % 4) as Machine['rot'];
   const d = MACHINE_DATA[type];
+  if (d.wallMount) {
+    const s = buildingAt(state, ax, az);
+    if (s) return wallMountPlacement(state, type, s, ax, az);
+    return { type, x: ax, y: terrainHeight(state)(ax, az), z: az, rot, valid: false };
+  }
   const [ox, oz] = rotXZ(d.cx, d.cz, rot);
   const x = ax - ox;
   const z = az - oz;
@@ -246,6 +327,8 @@ export function findMachinePlacement(
   // sit on the lowest corner so nothing floats; the uphill side is buried a little
   const p: MachinePlacement = { type, x, y: lo, z, rot, valid: false };
   if (state.machines.length >= MAX_MACHINES || hi - lo > MACHINE_MAX_DEV) return p;
+  // beds, rugs and things hung on walls belong inside a building
+  if (d.place === 'indoor') return p;
   for (const s of state.structures) {
     const f = structureFootprint(s);
     if (

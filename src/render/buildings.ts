@@ -3,6 +3,10 @@ import {
   HATCH_H,
   HATCH_W,
   PIECES,
+  WIN_SILL,
+  WIN_TOP,
+  WIN_W,
+  isWindow,
   cutsFor,
   cutsKey,
   pieceBoxes,
@@ -302,13 +306,22 @@ export function buildPiece(type: StructureType, cuts: Cuts = {}): THREE.Group {
   const def = PIECES[type];
   const g = new THREE.Group();
   const isGlass = type === 'greenhouse';
+  // walls with a real window get no painted window slits
+  const glazed = new Set((Object.keys(cuts) as Side[]).filter((k) => cuts[k]!.some((c) => c.window)));
   if (isGlass) buildGreenhouse(g, def, cuts);
   else
     for (const b of pieceBoxes(type, cuts)) {
       box(g, b.kind === 'floor' ? floorMat : hull, b.cx, b.cy, b.cz, b.hx * 2, b.hy * 2, b.hz * 2, true);
-      if (b.kind === 'wall' && type !== 'airlock' && b.hy > 1 && Math.max(b.hx, b.hz) > 0.9) {
+      const alongX = b.hx > b.hz;
+      const wallSide: Side = alongX ? (b.cz > 0 ? 'S' : 'N') : b.cx > 0 ? 'E' : 'W';
+      if (
+        b.kind === 'wall' &&
+        type !== 'airlock' &&
+        b.hy > 1 &&
+        Math.max(b.hx, b.hz) > 0.9 &&
+        !glazed.has(wallSide)
+      ) {
         // recessed window slit on the outside face of larger wall segments
-        const alongX = b.hx > b.hz;
         const side = alongX ? Math.sign(b.cz) : Math.sign(b.cx);
         const len = Math.max(b.hx, b.hz) * 2 * 0.55;
         const off = 0.16;
@@ -400,6 +413,48 @@ export function buildDoor(): { group: THREE.Group; leaf: THREE.Mesh } {
   return { group: g, leaf };
 }
 
+/**
+ * A window: a graphite frame inset into the opening (same rule as the door frame: no face coplanar with the cut
+ * wall), a deep sill ledge with an ochre lip, a centre mullion and two panes of faintly tinted glass.
+ */
+export function buildWindow(): THREE.Group {
+  const g = new THREE.Group();
+  const fw = 0.12 + DOOR_INSET;
+  const thick = PIECES.window.d + 0.02;
+  const iw = WIN_W - DOOR_INSET * 2;
+  const y0 = WIN_SILL + DOOR_INSET;
+  const y1 = WIN_TOP - DOOR_INSET;
+  const ih = y1 - y0;
+  for (const sx of [-1, 1])
+    box(g, hullDark, sx * (iw / 2 + fw / 2), (y0 + y1) / 2, 0, fw, ih + fw * 2, thick, false);
+  box(g, hullDark, 0, y1 + fw / 2, 0, iw, fw, thick, false);
+  box(g, hullDark, 0, y0 - fw / 2, 0, iw, fw, thick, false);
+  // sill ledge, proud of the frame inside and out, with an ochre lip
+  box(g, hull, 0, y0 + 0.02, 0, iw - 0.01, 0.04, thick + 0.16, false);
+  box(g, accent, 0, y0 + 0.02, (thick + 0.16) / 2 + 0.012, iw - 0.01, 0.045, 0.024, false);
+  box(g, accent, 0, y0 + 0.02, -(thick + 0.16) / 2 - 0.012, iw - 0.01, 0.045, 0.024, false);
+  // centre mullion and a slim transom
+  box(g, hullDark, 0, (y0 + y1) / 2, 0, 0.06, ih, 0.1, false);
+  box(g, hullDark, 0, y1 - 0.34, 0, iw, 0.05, 0.1, false);
+  const pane = new THREE.Mesh(boxGeo, windowGlass);
+  pane.scale.set(iw, ih, 0.02);
+  pane.position.set(0, (y0 + y1) / 2, 0);
+  pane.renderOrder = 2;
+  g.add(pane);
+  return g;
+}
+/** Window glass: clearer than the greenhouse's, with a faint blue-green cast so it reads as glass. */
+const windowGlass = new THREE.MeshStandardMaterial({
+  color: 0xa9d2d8,
+  roughness: 0.05,
+  metalness: 0.2,
+  transparent: true,
+  opacity: 0.22,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  envMapIntensity: 1.8,
+});
+
 const ghostMat = (color: number) =>
   new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.38, depthWrite: false });
 
@@ -409,7 +464,8 @@ interface PieceView {
 }
 interface DoorView {
   g: THREE.Group;
-  leaf: THREE.Mesh;
+  /** null for windows */
+  leaf: THREE.Mesh | null;
   t: number;
 }
 
@@ -458,20 +514,21 @@ export class BuildingRenderer {
     for (const d of doors) {
       let v = this.doorById.get(d.id);
       if (!v) {
-        const m = buildDoor();
+        const m = isWindow(d) ? { group: buildWindow(), leaf: null } : buildDoor();
         m.group.position.set(d.x, d.y, d.z);
         m.group.rotation.y = d.rot === 1 ? Math.PI / 2 : 0;
         v = { g: m.group, leaf: m.leaf, t: d.open ? 1 : 0 };
         this.doorById.set(d.id, v);
         this.group.add(m.group);
       }
-      v.leaf.userData.open = d.open;
+      if (v.leaf) v.leaf.userData.open = d.open;
     }
   }
 
   /** Slide door leaves toward their open/closed state. */
   animate(dt: number) {
     for (const v of this.doorById.values()) {
+      if (!v.leaf) continue;
       const target = v.leaf.userData.open ? 1 : 0;
       v.t += Math.sign(target - v.t) * Math.min(Math.abs(target - v.t), dt * 2.2);
       const e = v.t * v.t * (3 - 2 * v.t);
@@ -501,7 +558,18 @@ export class BuildingRenderer {
                 hz: PIECES.door.d / 2,
               },
             ]
-          : pieceBoxes(p.type);
+          : p.type === 'window'
+            ? [
+                {
+                  cx: 0,
+                  cy: (WIN_SILL + WIN_TOP) / 2,
+                  cz: 0,
+                  hx: WIN_W / 2 + 0.1,
+                  hy: (WIN_TOP - WIN_SILL) / 2 + 0.1,
+                  hz: PIECES.window.d / 2,
+                },
+              ]
+            : pieceBoxes(p.type);
       for (const b of boxes) {
         const m = new THREE.Mesh(boxGeo, this.ok);
         m.position.set(b.cx, b.cy, b.cz);
@@ -514,7 +582,8 @@ export class BuildingRenderer {
     }
     this.ghost.visible = true;
     this.ghost.position.set(p.x, p.y, p.z);
-    this.ghost.rotation.y = p.type === 'door' ? (p.rot === 1 ? Math.PI / 2 : 0) : (p.rot * Math.PI) / 2;
+    this.ghost.rotation.y =
+      p.type === 'door' || p.type === 'window' ? (p.rot === 1 ? Math.PI / 2 : 0) : (p.rot * Math.PI) / 2;
     const mat = p.valid ? this.ok : this.bad;
     this.ghost.children.forEach((c) => ((c as THREE.Mesh).material = mat));
   }
