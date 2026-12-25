@@ -292,7 +292,9 @@ function upland(x: number, z: number, d: number, seed: number): number {
     if (rise > 0) {
       const n1 = 1 - Math.abs(fbm(x * 0.0035, z * 0.0035, seed + 107, 4));
       const n2 = 1 - Math.abs(fbm(x * 0.011, z * 0.011, seed + 109, 3));
-      h += rise * (110 + 190 * n1 * n1 * n1 + 40 * n2 * n2) * smooth(0, 40, d);
+      // they come down to the sea in long broken spurs; a short drop would end them in a straight edge
+      const spur = smooth(20, 420, d + fbm(x * 0.009, z * 0.009, seed + 113, 3) * 110);
+      h += rise * (110 + 190 * n1 * n1 * n1 + 40 * n2 * n2) * smooth(0, 40, d) * (0.08 + 0.92 * spur);
     }
   }
   // the summit above the glacier and the spine behind it

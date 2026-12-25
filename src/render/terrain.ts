@@ -366,10 +366,7 @@ export class TerrainRenderer {
         c.mesh.geometry.dispose();
         c.mesh.geometry = new THREE.BufferGeometry();
         this.fill(c.mesh.geometry, cx, cz);
-        c.mesh.geometry.boundingSphere = new THREE.Sphere(
-          new THREE.Vector3(CHUNK_SIZE / 2, 0, CHUNK_SIZE / 2),
-          CHUNK_SIZE * 1.2,
-        );
+        c.mesh.geometry.computeBoundingSphere();
         this.dropVeg(c);
       }
     }
@@ -429,10 +426,7 @@ export class TerrainRenderer {
   private load(cx: number, cz: number) {
     const g = new THREE.BufferGeometry();
     this.fill(g, cx, cz);
-    g.boundingSphere = new THREE.Sphere(
-      new THREE.Vector3(CHUNK_SIZE / 2, 0, CHUNK_SIZE / 2),
-      CHUNK_SIZE * 1.2,
-    );
+    g.computeBoundingSphere(); // from the mesh: the Spine's high ground is far above y = 0
     const mesh = new THREE.Mesh(g, this.material);
     const [ox, oz] = chunkOrigin(cx, cz);
     mesh.position.set(ox, 0, oz);
