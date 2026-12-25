@@ -278,11 +278,27 @@ if (loadedSave) {
 const zone = zoneOf(world);
 setActiveZone(zone);
 const frost = zone === 'frost';
+// every three.js loader reports here: the end of a flight waits for this to go quiet
+let assetsLoading = false;
+THREE.DefaultLoadingManager.onStart = () => (assetsLoading = true);
+THREE.DefaultLoadingManager.onLoad = () => (assetsLoading = false);
+/** Resolves once nothing has been loading for a second. */
+function assetsIdle(): Promise<void> {
+  return new Promise((done) => {
+    let quiet = 0;
+    const poll = setInterval(() => {
+      quiet = assetsLoading ? 0 : quiet + 1;
+      if (quiet < 4) return;
+      clearInterval(poll);
+      done();
+    }, 250);
+  });
+}
 // Ending a flight (or reopening a game closed during one): the crossing covers the screen while this zone builds.
 const veil = createVeil();
 const arriving = !!world.travel?.pending;
 if (arriving) veil.set(1, 'white');
-const crossing = arriving ? startCrossing(!frost, veil) : null;
+const crossing = arriving ? startCrossing(world.travel!.pending!, zone, veil) : null;
 document.documentElement.classList.remove('arriving');
 // The player wakes with an empty pack (the supply locker outside holds a Reclaimer's worth). ?rich=1 for testing.
 if (!loadedSave && params.has('rich')) {
@@ -3174,11 +3190,12 @@ function frame(now: number) {
 arkScene.clearOfHull();
 if (arriving) {
   arkScene.beginArrival(crossing);
-  // lift the crossing once this zone is drawn and its models are in (or after 45 s, whatever happened)
+  // The crossing loops for as long as this zone takes: until it is drawn, its landmarks and the Ark are in, and no
+  // model or texture is still on its way. (The five-minute backstop is only for a download that never ends.)
   const drawn = new Promise<void>((done) => whenZoneReady(done));
   void Promise.race([
-    Promise.allSettled([drawn, landmarksLoaded, arkScene.ark.load()]),
-    new Promise((done) => setTimeout(done, 45000)),
+    Promise.allSettled([drawn, landmarksLoaded, arkScene.ark.load()]).then(assetsIdle),
+    new Promise((done) => setTimeout(done, 300_000)),
   ]).then(() => arkScene.zoneReady());
   audio.unlock(); // the engines, if the browser carries the last page's permission over
 }

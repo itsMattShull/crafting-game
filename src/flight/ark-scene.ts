@@ -22,6 +22,7 @@ import {
 import { ZONES, zoneOf, type ZoneId } from '../sim/zone';
 import { CROSS_SECONDS, type Crossing, type Veil } from './crossing';
 import { Puffs } from './puffs';
+import { FLIGHT_LOOKS } from './looks';
 import { FrostPad } from './frost-pad';
 
 export type ArkTarget = 'hold' | 'chart' | 'ramp' | 'platform';
@@ -107,6 +108,9 @@ export class ArkScene {
 
   private get frost() {
     return zoneOf(this.hooks.world) === 'frost';
+  }
+  private get look() {
+    return FLIGHT_LOOKS[zoneOf(this.hooks.world)];
   }
 
   private spot(): Spot {
@@ -223,7 +227,7 @@ export class ArkScene {
     if (this.busy) return;
     this.to = to;
     this.placeCamera();
-    this.puffs.setColor(this.frost ? 0xeef5ff : 0xc9a176);
+    this.puffs.setColor(this.look.dust);
     this.enter('launch');
     this.veil.set(1, 'black', 0.35);
   }
@@ -234,7 +238,7 @@ export class ArkScene {
     this.ready = false;
     this.skipOffered = false;
     this.placeCamera();
-    this.puffs.setColor(this.frost ? 0xeef5ff : 0xc9a176);
+    this.puffs.setColor(this.look.dust);
     this.enter('crossing');
     this.crossing = crossing;
     if (travelOf(this.hooks.world).flights <= 1) this.cues.add('first');
@@ -245,15 +249,13 @@ export class ArkScene {
     this.ready = true;
   }
 
-  /** The crossing has gone white: swap to the landing underneath. */
-  private land(skipped: boolean) {
+  /** The crossing has gone white: swap to the landing underneath. Every flight ends with one, skipped or not. */
+  private land() {
     this.veil.set(1, 'white');
     this.crossing?.dispose();
     this.crossing = null;
     this.enter('landing');
-    if (skipped)
-      this.t = LAND_TIME + 1.8; // straight to stepping aboard
-    else this.veil.set(0, 'white', 1.6);
+    this.veil.set(0, 'white', 1.6);
   }
 
   /** The platform has just been finished: the Ark hops across from the old deck to it. */
@@ -261,7 +263,7 @@ export class ArkScene {
     this.hopFrom = from;
     const to = this.spot();
     this.camPos.set((from.x + to.x) / 2 - 6, to.y + 11, to.z + 36);
-    this.puffs.setColor(0xeef5ff);
+    this.puffs.setColor(this.look.dust);
     this.enter('hop');
     this.veil.set(1, 'black', 0.3);
   }
@@ -332,10 +334,7 @@ export class ArkScene {
   }
 
   private title() {
-    const frost = this.frost;
-    this.card.innerHTML = `<div class="zc-name">${ZONES[zoneOf(this.hooks.world)].name}</div><div class="zc-sub">${
-      frost ? 'The old coast. Extreme cold, indoors too.' : 'Home. Your machines kept working.'
-    }</div>`;
+    this.card.innerHTML = `<div class="zc-name">${this.look.name}</div><div class="zc-sub">${this.look.arrival}</div>`;
     this.card.classList.add('show');
     setTimeout(() => this.card.classList.remove('show'), 4500);
   }
@@ -405,9 +404,9 @@ export class ArkScene {
         this.skipOffered = true;
         c?.allowSkip();
       }
-      if (c?.state.white) this.land(c.state.skipped);
+      if (c?.state.white) this.land();
       else if (this.ready && t >= (c ? CROSS_SECONDS : 3))
-        this.cue('finish', 0, () => (c ? c.finish() : this.land(false)));
+        this.cue('finish', 0, () => (c ? c.finish() : this.land()));
     } else if (this.state === 'landing') {
       const left = clamp01(1 - t / LAND_TIME);
       const h = LAND_HEIGHT * Math.pow(left, 2.1);
