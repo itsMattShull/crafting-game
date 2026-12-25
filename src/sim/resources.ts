@@ -137,7 +137,12 @@ export function resourceNodes(cx: number, cz: number, seed: number): ResourceNod
   }
   for (const n of fieldNodes(seed))
     if (Math.floor(n.x / CHUNK_SIZE) === cx && Math.floor(n.z / CHUNK_SIZE) === cz) out.push(n);
-  if (zone === 'frost') out.push(...frostExtraNodes(cx, cz, seed));
+  if (zone === 'frost')
+    out.push(
+      ...frostExtraNodes(cx, cz, seed).filter(
+        (n) => !out.some((o) => Math.hypot(o.x - n.x, o.z - n.z) < 1.2),
+      ),
+    );
   else
     for (const n of [...seaGlassNodes(seed), ...cobaltNodes(seed)])
       if (Math.floor(n.x / CHUNK_SIZE) === cx && Math.floor(n.z / CHUNK_SIZE) === cz) out.push(n);

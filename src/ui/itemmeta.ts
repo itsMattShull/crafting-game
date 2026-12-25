@@ -55,6 +55,11 @@ const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
     desc: 'A baked custard of egg and honey topped with berries, cooked at the Kitchen. Restores 55 health and 15 water, and leaves you Well Fed: health drains half as fast for 10 minutes.',
     color: '#e9cf7a',
   },
+  lichen_broth: {
+    label: 'Lichen Broth',
+    desc: 'A steaming broth of frost lichen from the Kitchen. Takes 50 off the hazard meter (the cold, in Frost Spine) and restores 20 health and 15 water.',
+    color: '#6fc1a8',
+  },
   oxygen_canister: {
     label: 'Oxygen Canister',
     desc: 'A sealed canister of breathable air. Use it to restore 60 air.',
@@ -68,6 +73,14 @@ const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
 };
 
 const ITEM_DESC: Record<string, string> = {
+  emberstone:
+    'A warm orange crystal that glows through the snow. Every heater is built round it. Common on the shore and round the harbour of Frost Spine.',
+  frost_lichen:
+    'Teal and silver growth that clings to rocks in the cold. On the shore and round Saltfall, the old fishing town.',
+  ice_core:
+    'A clear blue cylinder of old glacier ice, pulled by a Core Drill on the glacier. The bigger heaters need it; use one to drink it (50 water).',
+  titanium:
+    'Bright silver-violet ore, found only round High Camp. The top heaters and the Thermal Lining Mk2 need it.',
   alloy:
     'A light, strong metal. Found now and then on the ground, or made at a Workbench from dust silica and scrap metal.',
   fiber: 'Tough plant fiber, cut from Grass Spreader grass with the Shovel. Feeds the Compost Bin.',

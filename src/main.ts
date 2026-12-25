@@ -73,12 +73,14 @@ import {
   KITCHEN_RECIPES,
   SCIENCE_RECIPES,
   TOOLS,
+  TOOL_PATTERN_LOG,
   TOOL_UPGRADES,
   WORKBENCH_RECIPES,
   craftsUnlockedBetween,
   starterItems,
   toolStats,
   type ToolId,
+  type CraftRecipe,
 } from './sim/items';
 import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from './sim/assembler';
 import { isScanner, scanReport, sweepDone } from './sim/scanner';
@@ -111,6 +113,10 @@ import { ARK_COST, LOG_COUNT, WARDEN_KEY, type LogId } from './sim/lore';
 import { ANNEX_DOOR, INTERIOR_LAMPS } from './render/landmarks';
 import { SeedArk } from './render/ark';
 import './ui/ui.css';
+import { createFrozenTags } from './render/frozen';
+import { createColdFx } from './ui/coldfx';
+import { coldRate, isHeated, isHeater, isNight, surgeAt } from './sim/cold';
+import { Grapple, type GrappleTarget } from './render/grapple';
 import {
   FixedStepper,
   SIM_DT,
@@ -716,14 +722,23 @@ machinePrompt.id = 'machine-prompt';
 document.getElementById('hud')!.appendChild(machinePrompt);
 
 // ---- survival HUD, backpack, containers -------------------------------------------------------------
-const hud = createHud(document.getElementById('hud')!);
+const frozenTags = frost ? createFrozenTags() : null;
+if (frozenTags) scene.add(frozenTags.group);
+const hud = createHud(document.getElementById('hud')!, frost);
 // food and honey are pictured from their 3D models: load those in the background before the pack is first opened
 void preloadFoodIcons();
 // top left: Vitality Index and the opening to-do list; centre: low water/air/health warnings
 const guide = createGuide(document.getElementById('hud')!);
 const compass = createCompass(document.getElementById('hud')!);
 guide.onDone = () => audio.play('ui-notify', { volume: 0.55 });
-const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }));
+const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }), frost);
+const coldFx = frost
+  ? createColdFx(document.body, (phase) =>
+      audio.play(phase === 'warning' ? 'surge-warning' : 'surge-hit', { volume: 0.9 }),
+    )
+  : null;
+/** Frost Spine: does a heat source reach the player (a heater, or the Ark's cabin)? */
+let warmNow = false;
 const unlockPopup = createUnlockPopup();
 /** Highest Vi already checked for new blueprints; null until the first check, so a loaded game announces nothing. */
 let viSeen: number | null = null;
@@ -758,6 +773,14 @@ const LANDMARK_NAMES: Record<string, string> = {
   glacier_camp: 'Glacier Camp',
   high_camp: 'High Camp',
 };
+/** Say so once when the Grapple's pattern turns up (it comes with a log, not with Vi). */
+let grapplePatternSeen: boolean | null = null;
+function checkGrapplePattern() {
+  const has = !!world.logs?.includes(TOOL_PATTERN_LOG.grapple!);
+  if (grapplePatternSeen === false && has && !world.tools.includes('grapple'))
+    toast('New pattern: the Grapple. Craft it in your backpack (Tab)', 'good');
+  grapplePatternSeen = has;
+}
 const foodIds = ['berry', 'potato', 'gourd'] as const;
 const packItems = () => {
   const all: Record<string, number> = {};
@@ -806,6 +829,11 @@ const backpack = createBackpack(document.body, {
       );
     }
     return ok;
+  },
+  toolLock: (tool) => {
+    const pattern = TOOL_PATTERN_LOG[tool];
+    if (!pattern || world.free || world.unlockAll || world.logs?.includes(pattern)) return null;
+    return frost ? 'Pattern not found yet: look for it at the Lock and Engine Works' : 'hide';
   },
   craft: (tool) => {
     const ok = applyCommand(world, { type: 'craftTool', tool });
@@ -977,7 +1005,7 @@ const containerUI = createContainerUI(document.body, {
     const period = EXTRACTOR_SECONDS[lvl - 1];
     const full = (m.progress ?? 0) >= period;
     const next = extractorOutput(m, world.seed);
-    const glass = extractChoices(m).includes('sea_glass');
+    const glass = extractChoices(m, world.seed).includes('sea_glass');
     const what =
       lvl >= 3
         ? itemMeta(next).label
@@ -990,7 +1018,7 @@ const containerUI = createContainerUI(document.body, {
         : `Digging ${what} · next in ${Math.max(0, Math.ceil(period - (m.progress ?? 0)))}s`,
       choices:
         lvl >= 3
-          ? extractChoices(m).map((id) => ({ id, label: itemMeta(id).label, on: next === id }))
+          ? extractChoices(m, world.seed).map((id) => ({ id, label: itemMeta(id).label, on: next === id }))
           : undefined,
     };
   },
@@ -1146,6 +1174,8 @@ function nearInfo(m: Machine): NearInfo {
   };
 }
 const CROP_LABEL: Record<CropKind, string> = { berry: 'Berries', potato: 'Potatoes', gourd: 'Gourds' };
+/** Lining and broth are listed once the player has been to the Frost Spine. */
+const craftListed = (r: CraftRecipe) => !r.frostOnly || frost || !!world.away?.frost;
 const crafterUI = createCrafterUI(document.body, {
   pack: packItems,
   packSlots: () => inventorySlots(world.player),
@@ -1166,7 +1196,7 @@ const crafterUI = createCrafterUI(document.body, {
     if (MACHINE_DATA[m.type].family === 'menders_bench')
       return {
         hint: 'Click an upgrade to fit it',
-        options: MENDER_RECIPES.map((r) => {
+        options: MENDER_RECIPES.filter(craftListed).map((r) => {
           const fitted = !!r.upgrade && (world.upgrades ?? []).includes(r.id);
           const tool = TOOL_UPGRADES[r.id]?.tool;
           return {
@@ -1185,7 +1215,7 @@ const crafterUI = createCrafterUI(document.body, {
     if (MACHINE_DATA[m.type].family === 'science_bench')
       return {
         hint: 'Culture Bacteria from Algae, then mix it into Fertilizer for the later growers',
-        options: SCIENCE_RECIPES.map((r) => ({
+        options: SCIENCE_RECIPES.filter(craftListed).map((r) => ({
           id: r.id,
           out: r.id,
           label: itemMeta(r.id).label,
@@ -1197,7 +1227,7 @@ const crafterUI = createCrafterUI(document.body, {
     if (MACHINE_DATA[m.type].family === 'kitchen')
       return {
         hint: 'Honey cooked with your crops: more filling, and you stay Well Fed',
-        options: KITCHEN_RECIPES.map((r) => ({
+        options: KITCHEN_RECIPES.filter(craftListed).map((r) => ({
           id: r.id,
           out: r.id,
           label: itemMeta(r.id).label,
@@ -1209,7 +1239,7 @@ const crafterUI = createCrafterUI(document.body, {
     if (!isGrowCell(m.type))
       return {
         hint: 'Click a recipe to make one',
-        options: WORKBENCH_RECIPES.map((r) => ({
+        options: WORKBENCH_RECIPES.filter(craftListed).map((r) => ({
           id: r.id,
           out: r.id,
           label: itemMeta(r.id).label,
@@ -1447,8 +1477,54 @@ function updateTorch(dt: number) {
   torch.intensity = TORCH_CANDELA * (0.2 + 0.8 * torchNear);
 }
 
+// ---- the Grapple (Frost Spine): anchor posts on the ice cliffs ---------------------------------------------
+const grapple = frost ? new Grapple(world.seed) : null;
+if (grapple) scene.add(grapple.group);
+const grappleHand = new THREE.Vector3();
+const grappleFwd = new THREE.Vector3();
+let grappleAim: GrappleTarget | null = null;
+function fireGrapple() {
+  if (!grapple || grapple.active) return;
+  if (!grappleAim) {
+    toast('The Grapple needs an anchor post: look up at one on top of an ice cliff');
+    return;
+  }
+  grapple.fire(grappleAim, player.pos);
+  viewmodel.fireGrapple();
+  audio.play('grapple-fire', { volume: 0.9 });
+}
+function updateGrapple(dt: number) {
+  if (!grapple) return;
+  grappleFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const holding = viewmodel.held === 'grapple' && !buildMode && !isMenuOpen();
+  grappleAim = holding ? grapple.aim(camera.position, grappleFwd) : null;
+  grapple.highlight(grappleAim, gameClock);
+  if (!grapple.active) {
+    audio.sustain('grapple-reel', false);
+    return;
+  }
+  const ndc = viewmodel.muzzleNdc;
+  grappleHand
+    .set(ndc.x, ndc.y, 0.5)
+    .unproject(camera)
+    .sub(camera.position)
+    .normalize()
+    .multiplyScalar(0.7)
+    .add(camera.position);
+  const step = grapple.update(dt, grappleHand);
+  if (step.hit) audio.play('grapple-hit', { volume: 0.9 });
+  if (step.pos) player.teleport(step.pos.x, step.pos.y, step.pos.z);
+  audio.sustain('grapple-reel', step.reeling && !isPaused(), { volume: 0.6 });
+  if (step.done) {
+    audio.play('grapple-release', { volume: 0.8 });
+    viewmodel.stowGrapple();
+  }
+}
+
 // ---- hand tools: hotbar at the bottom (number keys or mouse wheel) ---------------------------------------
-const TOOL_ORDER: ToolId[] = ['reclaimer', 'shovel'];
+const TOOL_ORDER: ToolId[] = ['reclaimer', 'shovel', 'grapple'];
+/** The Grapple's slot shows once it can matter: in the Frost Spine, or once it is owned. */
+const toolSlots = () => TOOL_ORDER.filter((t) => t !== 'grapple' || frost || world.tools.includes(t));
 const ownedTools = () => TOOL_ORDER.filter((t) => world.tools.includes(t));
 const toolKey = (t: ToolId) => String(TOOL_ORDER.indexOf(t) + 1);
 const TOOL_SVG: Record<ToolId, string> = {
@@ -1456,6 +1532,8 @@ const TOOL_SVG: Record<ToolId, string> = {
     '<svg viewBox="0 0 28 28"><rect x="3" y="9" width="17" height="8" rx="2" fill="#d6d9db"/><rect x="18" y="10.5" width="7" height="5" rx="1" fill="#5ad1e6"/><path d="M7 17l-2 8h5l2-8z" fill="#3b3f44"/><circle cx="11" cy="13" r="2" fill="#5ad1e6"/></svg>',
   shovel:
     '<svg viewBox="0 0 28 28"><path d="M6 22l12-12" stroke="#a8875a" stroke-width="3" stroke-linecap="round"/><path d="M17 5l6 6-4 4-6-6z" fill="#9aa3ab"/><path d="M4 20l4 4" stroke="#3b3f44" stroke-width="3" stroke-linecap="round"/></svg>',
+  grapple:
+    '<svg viewBox="0 0 28 28"><rect x="3" y="11" width="14" height="7" rx="2" fill="#d6d9db"/><path d="M6 18l-2 8h5l2-8z" fill="#3b3f44"/><circle cx="9" cy="14.5" r="2" fill="#ff9a3c"/><path d="M17 14.5h4" stroke="#8b929a" stroke-width="2"/><path d="M26 9q-5 1-5 5.500t5 5.500" fill="none" stroke="#c8ccd2" stroke-width="2.200" stroke-linecap="round"/></svg>',
 };
 const TORCH_SVG =
   '<svg viewBox="0 0 16 12"><path d="M1 4.5h5v3H1z" fill="currentColor"/><path d="M6 3.5l3-2v9l-3-2z" fill="currentColor"/><path d="M11 2l4-1.5M11 6h4.5M11 10l4 1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" class="rays"/></svg>';
@@ -1463,10 +1541,12 @@ const toolbar = document.createElement('div');
 toolbar.id = 'toolbar';
 document.body.appendChild(toolbar);
 function renderToolbar() {
-  toolbar.innerHTML = TOOL_ORDER.map(
-    (t, i) =>
-      `<div class="tb${viewmodel.held === t ? ' on' : ''}${world.tools.includes(t) ? '' : ' none'}" title="${world.tools.includes(t) ? '' : 'Not crafted yet'}"><span class="k">${i + 1}</span>${TOOL_SVG[t]}<span class="n">${TOOLS[t].label}</span>${t === 'reclaimer' && viewmodel.held === t ? `<span class="fl${torchOn ? ' lit' : ''}" title="F: flashlight">F ${TORCH_SVG}</span>` : ''}</div>`,
-  ).join('');
+  toolbar.innerHTML = toolSlots()
+    .map(
+      (t, i) =>
+        `<div class="tb${viewmodel.held === t ? ' on' : ''}${world.tools.includes(t) ? '' : ' none'}" title="${world.tools.includes(t) ? '' : 'Not crafted yet'}"><span class="k">${i + 1}</span>${TOOL_SVG[t]}<span class="n">${TOOLS[t].label}</span>${t === 'reclaimer' && viewmodel.held === t ? `<span class="fl${torchOn ? ' lit' : ''}" title="F: flashlight">F ${TORCH_SVG}</span>` : ''}</div>`,
+    )
+    .join('');
 }
 function holdTool(t: ToolId | 'hand') {
   viewmodel.equip(viewmodel.held === t ? 'hand' : t);
@@ -1948,6 +2028,10 @@ addEventListener('mousedown', (e) => {
         return;
       }
       if (viewmodel.held === 'shovel' && !m && tryCutGrass()) return;
+      if (viewmodel.held === 'grapple') {
+        fireGrapple();
+        return;
+      }
       mouseHeld = true;
       if (viewmodel.held !== 'reclaimer') {
         const g = groundAim();
@@ -2063,6 +2147,31 @@ function updateHives(dt: number) {
     buzz = Math.max(buzz, Math.pow(Math.max(0, 1 - d / 11), 2));
   }
   audio.sustain('bee-buzz', buzz > 0.01 && !isPaused(), { volume: buzz * 0.55 });
+}
+
+/** Frost Spine: the nearest stove crackles and the nearest electric heater hums; a cold player's teeth chatter. */
+let shiverT = 4;
+function updateColdSounds(dt: number) {
+  if (!frost) return;
+  let stove = 0;
+  let hum = 0;
+  for (const m of world.machines) {
+    if (!isHeater(m.type) || !m.working) continue;
+    const reach = m.type === 'ember_stove' ? 9 : 14;
+    const d = Math.hypot(m.x - player.pos.x, m.y - player.pos.y, m.z - player.pos.z);
+    const near = Math.pow(Math.max(0, 1 - d / reach), 1.5);
+    if (m.type === 'ember_stove') stove = Math.max(stove, near);
+    else hum = Math.max(hum, near);
+  }
+  audio.sustain('heater-stove', stove > 0.01 && !isPaused(), { volume: stove * 0.7 });
+  audio.sustain('heater-hum', hum > 0.01 && !isPaused(), { volume: hum * 0.5 });
+  if (world.player.vitals.hazard > 60 && !isPaused()) {
+    shiverT -= dt;
+    if (shiverT <= 0) {
+      shiverT = 7 + Math.random() * 6;
+      audio.play('shiver', { volume: 0.5, jitter: 0.06 });
+    }
+  }
 }
 
 /** Dune hoppers round each Animal Habitat, and their chirps and paw thumps when the player is close. */
@@ -2659,7 +2768,7 @@ function frame(now: number) {
     stepWorld(world, !freezeTime);
     listenForDestroyers();
     if (isPaused()) return;
-    player.step(step, isMenuOpen() ? noInput() : input());
+    player.step(step, isMenuOpen() || grapple?.active ? noInput() : input());
     const px = player.pos.x;
     const pz = player.pos.z;
     stepVitals(world.player, step, {
@@ -2668,13 +2777,28 @@ function frame(now: number) {
         (!frost && inVaultAir(...landmarks.vaultLocal(px, pz))),
       oxygen: !!breatherAt(world.machines, px, pz),
       terraform: world.terraform,
+      cold: frost
+        ? coldRate({
+            indoors: !!structureAt(world.structures, px, player.pos.y, pz),
+            warm: (warmNow = isHeated(world, px, player.pos.y - 1, pz)),
+            night: isNight(world.time),
+            surge: surgeAt(world.coldClock ?? 0).phase === 'surge',
+          })
+        : undefined,
     });
     if (world.player.dead) blackOut();
   });
+  updateGrapple(dt);
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
   farTerrain.update(...terrain.completeSquare(player.pos.x, player.pos.z));
-  hud.update(world.player.vitals, world.player.wellFed);
+  hud.update(world.player.vitals, world.player.wellFed, warmNow);
+  coldFx?.update({
+    dt,
+    cold: world.player.vitals.hazard,
+    warm: warmNow,
+    surge: surgeAt(world.coldClock ?? 0),
+  });
   if (!isPaused()) vitalAlerts.update(world.player.vitals);
   unlockPopup.update(dt, isPaused() || isMenuOpen());
   guideAcc += dt;
@@ -2686,6 +2810,7 @@ function frame(now: number) {
     guide.update(world, viPerSecond(world.machines, worldVi(world)), player.pos.x, player.pos.z, yaw);
     checkLore();
     checkUnlocks();
+    checkGrapplePattern();
     listenForStations();
     // the zone just ran out of energy (or got it back)
     const p = powerState(world.machines);
@@ -2725,6 +2850,8 @@ function frame(now: number) {
   updateHives(dt);
   updateAlgae(dt);
   updateHabitats(dt);
+  updateColdSounds(dt);
+  frozenTags?.update(world.machines, camera.position);
   if (grove.solidsKey !== groveSolids) {
     groveSolids = grove.solidsKey;
     physics.setProps('grove', grove.solids);
@@ -2747,7 +2874,9 @@ function frame(now: number) {
     const c = bag || isMenuOpen() || buildMode ? null : caches.aim(camera.position, fwd);
     const g = bag || c || isMenuOpen() || buildMode ? null : groundAim();
     let text = '';
-    if (bag) text = 'E  Open your dropped bag';
+    const stood = frost && !bag && !c && !g && !isMenuOpen() && !buildMode ? currentAim().machine : null;
+    if (stood?.frozen) text = `${MACHINE_DATA[stood.type].label} · Frozen: it needs a heater within reach`;
+    else if (bag) text = 'E  Open your dropped bag';
     else if (c) {
       const opened = world.collected.includes(c.id);
       text = opened
@@ -2811,7 +2940,7 @@ function frame(now: number) {
   terrain.terraform.value = shown;
   const eye = player.eye(alpha);
   camera.position.set(eye[0], eye[1], eye[2]);
-  euler.set(pitch, yaw, 0);
+  euler.set(pitch + (coldFx?.shiver.x ?? 0), yaw + (coldFx?.shiver.y ?? 0), 0);
   camera.quaternion.setFromEuler(euler);
 
   fwdTmp.set(0, 0, -1).applyQuaternion(camera.quaternion);
@@ -2828,6 +2957,7 @@ function frame(now: number) {
     terraform: shown,
     hour: world.time,
     surface: surfaceAt(player.pos.x, player.pos.z),
+    frost,
     indoors: structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
   });
   env.apply(shown, world.time, camera.position);

@@ -58,6 +58,13 @@ add('mineral_spreader', 'Mineral Spreader', 'terraform');
 add('cloud_seeder', 'Cloud Seeder', 'terraform');
 add('weather_engine', 'Weather Engine', 'terraform');
 add('terra_scanner', 'Terra Scanner', 'terraform');
+// Frost Spine (art/tools/mach_frost.py)
+add('ember_stove', 'Ember Stove', 'terraform');
+add('radiant_heater', 'Radiant Heater', 'terraform');
+add('thermal_tower', 'Thermal Tower', 'terraform');
+add('thaw_engine', 'Thaw Engine', 'terraform');
+add('core_drill', 'Core Drill', 'industry');
+add('melt_tower', 'Melt Tower', 'water');
 
 /** Deliberately static (no work animation) even if a clip were ever exported. */
 const STATIC_FAMILIES = new Set(['storage', 'battery', 'solar_cell_array']);

@@ -32,6 +32,8 @@ const FAMILY_RATES: Record<string, Rates[]> = {
   breather: [{ air: 0.8 }],
   water_condenser: [{ water: 0.6 }],
   well_pump: [{ water: 1.8 }],
+  // Frost Spine: melts the snow beside a heater
+  melt_tower: [{ water: 4 }],
   compost_bin: [{ soil: 0.2 }],
   grow_cell: [{ life: 0.3 }],
   grow_cell_mk2: [{ life: 0.8 }],

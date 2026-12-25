@@ -3,8 +3,8 @@
  * `world.collected` and `cache:<id>` containers are swapped with the zone, so they start at 1 here too.
  */
 import type { CacheSite } from './caches';
+import { arrivalCrate } from './frost-crate';
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- a stub until the caches are placed
-export function frostCacheSites(_seed: number): CacheSite[] {
-  return [];
+export function frostCacheSites(seed: number): CacheSite[] {
+  return [arrivalCrate(seed)];
 }

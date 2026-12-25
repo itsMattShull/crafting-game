@@ -26,7 +26,10 @@ import {
 } from './machines';
 import { hash2 } from './rng';
 import { inCobaltZone, inSeaGlassZone } from './resources';
+import { inEmberGround, inLichenGround, inTitaniumGround } from './frost-resources';
+import { isFrost } from './zone';
 import { NURSERY_RADIUS } from './grove';
+import { heaterRadius } from './cold';
 
 export const EXTRACTOR_SLOTS = [4, 8, 12];
 /** Seconds per item by level. */
@@ -56,20 +59,37 @@ export const EXTRACT_CHOICES: readonly string[] = BASIC_RESOURCES;
  * Landmark-only materials an Extractor also digs when it stands near their landmark, with their weight in the level 1
  * and level 2 pools.
  */
-const ZONE_EXTRAS: { item: string; near: (x: number, z: number) => boolean; weight: [number, number] }[] = [
-  { item: 'sea_glass', near: inSeaGlassZone, weight: [1, 1.5] },
-  { item: 'cobalt', near: inCobaltZone, weight: [1, 1.5] },
+const ZONE_EXTRAS: {
+  item: string;
+  near: (x: number, z: number, seed: number) => boolean;
+  weight: [number, number];
+}[] = [
+  // the landmark coordinates are the basin's: never in another zone
+  { item: 'sea_glass', near: (x, z) => !isFrost() && inSeaGlassZone(x, z), weight: [1, 1.5] },
+  { item: 'cobalt', near: (x, z) => !isFrost() && inCobaltZone(x, z), weight: [1, 1.5] },
+  // Frost Spine: an Extractor standing in a material's own ground digs it too (Ice Cores are the Core Drill's)
+  { item: 'emberstone', near: (x, z, seed) => isFrost() && inEmberGround(x, z, seed), weight: [1, 1.5] },
+  { item: 'frost_lichen', near: (x, z, seed) => isFrost() && inLichenGround(x, z, seed), weight: [1, 1.5] },
+  { item: 'titanium', near: (x, z) => isFrost() && inTitaniumGround(x, z), weight: [1, 1.5] },
 ];
-const zoneExtras = (m: Pick<Machine, 'x' | 'z'>) => ZONE_EXTRAS.filter((e) => e.near(m.x, m.z));
+/** The game's world seed: only the Frost Spine's shore line moves with it. */
+const DEFAULT_SEED = 1337;
+const zoneExtras = (m: Pick<Machine, 'x' | 'z'>, seed: number) =>
+  ZONE_EXTRAS.filter((e) => e.near(m.x, m.z, seed));
 /** What this level 3 Extractor may be set to dig: the basics, plus the material of the landmark it stands near. */
-export function extractChoices(m: Pick<Machine, 'x' | 'z'>): readonly string[] {
-  const extra = zoneExtras(m);
+export function extractChoices(m: Pick<Machine, 'x' | 'z'>, seed = DEFAULT_SEED): readonly string[] {
+  const extra = zoneExtras(m, seed);
   return extra.length ? [...EXTRACT_CHOICES, ...extra.map((e) => e.item)] : EXTRACT_CHOICES;
 }
 
 export const CONDENSER_SLOTS = 4;
 /** Seconds the Water Condenser takes to fill one Water Flask. */
 export const CONDENSER_SECONDS = 120;
+
+/** The Core Drill on the glacier: an Ice Core every CORE_SECONDS into its rack. */
+export const CORE_SLOTS = 4;
+export const CORE_SECONDS = 90;
+export const isCoreDrill = (m: Pick<Machine, 'type'>) => family(m) === 'core_drill';
 
 /** Slots of the Destroyer. */
 export const DESTROYER_SLOTS = 8;
@@ -188,6 +208,7 @@ export function producerSlots(m: Pick<Machine, 'type'>): number {
   if (isExtractor(m)) return EXTRACTOR_SLOTS[levelOfMachine(m) - 1] ?? EXTRACTOR_SLOTS[0];
   if (isCompost(m)) return COMPOST_SLOTS;
   if (isCondenser(m)) return CONDENSER_SLOTS;
+  if (isCoreDrill(m)) return CORE_SLOTS;
   if (isDestroyer(m)) return DESTROYER_SLOTS;
   if (isHive(m)) return HIVE_SLOTS;
   if (isCoop(m)) return COOP_SLOTS;
@@ -234,11 +255,11 @@ function pick(pool: [string, number][], r: number): string {
 /** The next thing an Extractor digs up (deterministic from the seed, the machine and its count). */
 export function extractorOutput(m: Machine, seed: number): string {
   const lvl = levelOfMachine(m);
-  if (lvl >= 3 && m.choice && extractChoices(m).includes(m.choice)) return m.choice;
+  if (lvl >= 3 && m.choice && extractChoices(m, seed).includes(m.choice)) return m.choice;
   if (lvl >= 3) return 'scrap';
   const r = hash2(m.id * 7 + 3, m.made ?? 0, seed);
   const pool = lvl === 2 ? L2_POOL : L1_POOL;
-  const extra = zoneExtras(m).map((e): [string, number] => [e.item, e.weight[lvl - 1]]);
+  const extra = zoneExtras(m, seed).map((e): [string, number] => [e.item, e.weight[lvl - 1]]);
   return pick(extra.length ? [...pool, ...extra] : pool, r);
 }
 
@@ -276,6 +297,15 @@ export function stepProduction(
       m.progress = Math.min(period, (m.progress ?? 0) + dt);
       if (m.progress >= period && roomFor(next, producerSlots(m), box) > 0) {
         addTo(box, next, 1);
+        m.made = (m.made ?? 0) + 1;
+        m.progress = 0;
+      }
+    } else if (fam === 'core_drill') {
+      const box = (boxes[`machine:${m.id}`] ??= {});
+      // a full rack waits with the next core drilled
+      m.progress = Math.min(CORE_SECONDS, (m.progress ?? 0) + dt);
+      if (m.progress >= CORE_SECONDS && roomFor('ice_core', CORE_SLOTS, box) > 0) {
+        addTo(box, 'ice_core', 1);
         m.made = (m.made ?? 0) + 1;
         m.progress = 0;
       }
@@ -419,6 +449,7 @@ export function grassFullness(m: Machine): number {
 export function groundRadius(type: string): number {
   const d = MACHINE_DATA[type];
   if (!d) return 0;
+  if (heaterRadius(type)) return heaterRadius(type);
   if (d.family === 'breather') return BREATHER_RADIUS;
   if (d.family === 'grass') return GRASS_RADIUS[Math.max(1, d.level) - 1] ?? 0;
   if (d.family === 'sapling_nursery') return NURSERY_RADIUS;

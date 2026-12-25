@@ -7,7 +7,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
  * space, vertical FOV 60, near 0.1. Tools attach to the hand's grip socket (`ar_grip_R`) through their own
  * `grip` node. The arm has idle, hold and dig clips; the world's lighting is mimicked with two lights.
  */
-export type HeldTool = 'hand' | 'shovel' | 'reclaimer';
+export type HeldTool = 'hand' | 'shovel' | 'reclaimer' | 'grapple';
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const base = `${import.meta.env.BASE_URL}models/gear/`;
@@ -23,6 +23,9 @@ export class Viewmodel {
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
   private shovel: THREE.Object3D | null = null;
   private reclaimer: THREE.Object3D | null = null;
+  private grapple: THREE.Object3D | null = null;
+  private grappleMixer: THREE.AnimationMixer | null = null;
+  private grappleActions = new Map<string, THREE.AnimationAction>();
   private toolMixer: THREE.AnimationMixer | null = null;
   private toolActions = new Map<string, THREE.AnimationAction>();
   private beaming = false;
@@ -45,6 +48,16 @@ export class Viewmodel {
       loader.loadAsync(`${base}gear_shovel.glb`),
       loader.loadAsync(`${base}gear_fp_reclaimer.glb`).catch(() => null),
     ]);
+    // the Grapple is only for the Frost Spine: it loads behind the rest
+    void loader
+      .loadAsync(`${base}gear_fp_grapple.glb`)
+      .then((g) => {
+        this.grapple = attach(g.scene) ?? null;
+        if (this.grapple) this.grapple.visible = this.tool === 'grapple';
+        this.grappleMixer = new THREE.AnimationMixer(g.scene);
+        for (const c of g.animations) this.grappleActions.set(c.name, this.grappleMixer.clipAction(c));
+      })
+      .catch((e) => console.warn('grapple model failed', e));
     arm.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) m.frustumCulled = false;
@@ -54,7 +67,7 @@ export class Viewmodel {
     for (const c of arm.animations) this.actions.set(c.name, this.mixer.clipAction(c));
     // tools: put each tool's `grip` node on the hand's grip socket (fp_viewmodel_standard.md section 4)
     const socket = arm.scene.getObjectByName('ar_grip_R');
-    const attach = (root: THREE.Object3D) => {
+    function attach(root: THREE.Object3D) {
       root.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh) m.frustumCulled = false;
@@ -69,7 +82,7 @@ export class Viewmodel {
       socket.add(holder);
       holder.visible = false;
       return holder;
-    };
+    }
     this.shovel = attach(shovel.scene) ?? null;
     if (reclaimer) {
       this.reclaimer = attach(reclaimer.scene) ?? null;
@@ -153,8 +166,9 @@ export class Viewmodel {
   /** World-ish point of the tool muzzle in viewmodel camera space (for effects drawn in the world pass). */
   get muzzleNdc(): THREE.Vector3 {
     const out = new THREE.Vector3(0.55, -0.45, 0.5);
-    const aim = this.reclaimer?.getObjectByName('aim');
-    if (aim && this.reclaimer?.visible) {
+    const held = this.tool === 'grapple' ? this.grapple : this.reclaimer;
+    const aim = held?.getObjectByName('aim');
+    if (aim && held?.visible) {
       aim.getWorldPosition(out);
       out.project(this.camera);
     }
@@ -177,6 +191,25 @@ export class Viewmodel {
     this.current = a;
   }
 
+  /** Fire the Grapple: the trigger pulls and the hook leaves the muzzle until `stowGrapple`. */
+  fireGrapple() {
+    const t = this.grappleActions.get('grapple_trigger');
+    t?.reset().setLoop(THREE.LoopOnce, 1).play();
+    this.showHook(false);
+  }
+
+  /** The line is wound back in: the hook sits in the muzzle again. */
+  stowGrapple() {
+    this.showHook(true);
+  }
+
+  private showHook(on: boolean) {
+    for (const n of ['hook', 'line']) {
+      const o = this.grapple?.getObjectByName(n);
+      if (o) o.visible = on;
+    }
+  }
+
   get held(): HeldTool {
     return this.tool;
   }
@@ -186,6 +219,7 @@ export class Viewmodel {
     this.tool = tool;
     if (this.shovel) this.shovel.visible = tool === 'shovel';
     if (this.reclaimer) this.reclaimer.visible = tool === 'reclaimer';
+    if (this.grapple) this.grapple.visible = tool === 'grapple';
     if (tool !== 'reclaimer') this.setBeam(false);
     this.play(this.holdClip());
   }
@@ -195,7 +229,9 @@ export class Viewmodel {
       ? 'arm_hold_shovel'
       : this.tool === 'reclaimer'
         ? 'arm_hold_reclaimer'
-        : 'arm_rest';
+        : this.tool === 'grapple'
+          ? 'arm_hold_grapple'
+          : 'arm_rest';
   }
 
   /** Swing the shovel for `seconds` (digging a mound). */
@@ -220,6 +256,7 @@ export class Viewmodel {
     }
     this.mixer!.update(dt);
     this.toolMixer?.update(dt);
+    this.grappleMixer?.update(dt);
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     // walk bob only while the player is walking, from a smoothed speed: the raw per-step speed jitters when the

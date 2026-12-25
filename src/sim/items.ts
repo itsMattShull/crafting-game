@@ -1,4 +1,5 @@
 /** Resource items the player carries and spends. Pure data. */
+import { isFrost } from './zone';
 export type ItemId =
   | 'scrap'
   | 'alloy'
@@ -18,7 +19,11 @@ export type ItemId =
   | 'bacteria'
   | 'fertilizer'
   | 'egg'
-  | 'feather';
+  | 'feather'
+  | 'emberstone'
+  | 'frost_lichen'
+  | 'ice_core'
+  | 'titanium';
 
 export interface ItemDef {
   label: string;
@@ -54,6 +59,11 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   // laid by the Hen Coop's hens (Matt, 2026-12-24): the Kitchen cooks Eggs; Feathers are kept for later recipes
   egg: { label: 'Eggs', color: '#c99463', glyph: 'Eg' },
   feather: { label: 'Feathers', color: '#a4532a', glyph: 'Ft' },
+  // Frost Spine's four (Matt, 2026-12-25): each lies in its own part of the zone
+  emberstone: { label: 'Emberstone', color: '#ff8a2a', glyph: 'Em' },
+  frost_lichen: { label: 'Frost Lichen', color: '#63c4b4', glyph: 'Fl' },
+  ice_core: { label: 'Ice Core', color: '#9fd4ff', glyph: 'Ic' },
+  titanium: { label: 'Titanium Ore', color: '#b7a9e6', glyph: 'Ti' },
 };
 export const ITEM_ORDER = Object.keys(ITEMS) as ItemId[];
 
@@ -70,7 +80,7 @@ export const MAX_STACK = 1;
 export const BASIC_RESOURCES = ['scrap', 'silica', 'clay', 'alloy', 'water_crystal'] as const;
 
 /** Hand tools: held in the right hand, chosen from the hotbar, never take backpack slots. */
-export type ToolId = 'reclaimer' | 'shovel';
+export type ToolId = 'reclaimer' | 'shovel' | 'grapple';
 export const TOOLS: Record<ToolId, { label: string; desc: string }> = {
   reclaimer: {
     label: 'Reclaimer',
@@ -80,11 +90,21 @@ export const TOOLS: Record<ToolId, { label: string; desc: string }> = {
     label: 'Shovel',
     desc: 'Digs up the buried caches a Terra Scanner finds, and cuts plant fiber from the grass around a Grass Spreader.',
   },
+  grapple: {
+    label: 'Grapple',
+    desc: 'Fires a hook at a Warden anchor ring and winches you up to it: the way up the glacier and to High Camp. Aim at a ring and click.',
+  },
 };
 /** What crafting a hand tool costs (from the backpack). */
 export const TOOL_RECIPES: Partial<Record<ToolId, Items>> = {
   reclaimer: { scrap: 2, circuit: 1, cell: 1 },
+  grapple: { alloy: 2, circuit: 1, cell: 1, frost_lichen: 2 },
 };
+/**
+ * Tools whose pattern has to be found first: a Warden log (world.logs) that carries it. The Grapple's is with the
+ * second Frost Spine log, at the Lock and Engine Works.
+ */
+export const TOOL_PATTERN_LOG: Partial<Record<ToolId, string>> = { grapple: 'frost_works' };
 
 /** Gear crafted from the backpack (equipped straight away when a gear slot is free). Basic ground resources only. */
 export const GEAR_RECIPES: Record<string, Items> = {
@@ -154,6 +174,8 @@ export interface CraftRecipe {
   from?: string;
   /** Fits an upgrade to a hand tool (TOOL_UPGRADES) instead of making an item. Once per upgrade. */
   upgrade?: true;
+  /** made of Frost Spine finds: not listed until the player has been there */
+  frostOnly?: true;
 }
 
 /**
@@ -228,6 +250,23 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   { id: 'fried_eggs', cost: { egg: 2 }, station: 'kitchen' },
   { id: 'egg_hash', cost: { egg: 1, potato: 2 }, station: 'kitchen' },
   { id: 'egg_custard', cost: { egg: 1, honey: 1, berry: 1 }, station: 'kitchen' },
+  // Frost Spine (Matt, 2026-12-25): the lining slows the cold, and the broth takes the edge off it
+  {
+    id: 'lining_mk1',
+    cost: { frost_lichen: 3, fiber: 2, alloy: 1 },
+    station: 'workbench',
+    unlock: 10_000,
+    frostOnly: true,
+  },
+  {
+    id: 'lining_mk2',
+    cost: { titanium: 2, frost_lichen: 3, polymer: 2, circuit: 1 },
+    station: 'menders_bench',
+    unlock: 300_000,
+    from: 'lining_mk1',
+    frostOnly: true,
+  },
+  { id: 'lichen_broth', cost: { frost_lichen: 2, water_flask: 1 }, station: 'kitchen', frostOnly: true },
   // the Science Bench (Matt, 2026-12-24): Algae + water grow a Bacteria Culture; Bacteria, fiber and compost make
   // Fertilizer, which the Grow Cell Mk2 and the Farm Plot plant with instead of compost
   { id: 'bacteria', cost: { algae: 1, water_flask: 1 }, station: 'science_bench' },
@@ -246,9 +285,9 @@ export const SCIENCE_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.stat
 /** Station recipes whose Vi unlock lies in (from, to], in unlock order (for the "new blueprint" card). */
 export function craftsUnlockedBetween(from: number, to: number): CraftRecipe[] {
   if (!(to > from)) return [];
-  return CRAFT_RECIPES.filter((r) => (r.unlock ?? 0) > from + 1e-9 && (r.unlock ?? 0) <= to + 1e-9).sort(
-    (a, b) => a.unlock! - b.unlock!,
-  );
+  return CRAFT_RECIPES.filter(
+    (r) => (!r.frostOnly || isFrost()) && (r.unlock ?? 0) > from + 1e-9 && (r.unlock ?? 0) <= to + 1e-9,
+  ).sort((a, b) => a.unlock! - b.unlock!);
 }
 
 /** Vi a station recipe needs, 0 when it is there from the start. */

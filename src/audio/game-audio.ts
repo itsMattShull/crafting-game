@@ -19,6 +19,8 @@ export interface AudioFrame {
   /** 0..24 hour of day. */
   hour: number;
   surface: Surface;
+  /** in the Frost Spine: its own wind */
+  frost?: boolean;
   indoors: boolean;
   /** Optional: true while a menu is open. Omit to leave pausing to audio.setPaused / the 'game-pause' event. */
   paused?: boolean;
@@ -128,7 +130,8 @@ export class GameAudio {
     const night = f.hour < 5.5 || f.hour >= 20;
     const dusk = f.hour >= 17.5 && f.hour < 20;
     let bed: string;
-    if (f.terraform < 0.2) bed = night ? 'amb-ruined-night' : 'amb-ruined-day';
+    if (f.frost) bed = night || dusk ? 'amb-frost-night' : 'amb-frost-day';
+    else if (f.terraform < 0.2) bed = night ? 'amb-ruined-night' : 'amb-ruined-day';
     else if (f.terraform < 0.5) bed = night ? 'amb-ruined-night' : 'amb-recovering-day';
     else bed = night ? 'amb-restored-night' : dusk ? 'amb-restored-dusk' : 'amb-restored-day';
     // only push a new mix when the level has moved noticeably (each call schedules gain ramps)

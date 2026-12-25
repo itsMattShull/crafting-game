@@ -15,19 +15,29 @@ export const ALERT_LEVELS = [20, 10] as const;
 /** Climb this far back above a level before it can warn again. */
 const REARM = 3;
 
+/** The Frost Spine's cold warns as it climbs (Matt, 2026-12-25). */
+const COLD_LEVELS = [
+  { at: 60, text: 'You are getting cold', note: 'find heat' },
+  { at: 85, text: 'You are freezing', note: 'get to a heater now' },
+] as const;
+
 export interface VitalAlerts {
   update(v: Vitals): void;
   /** Forget what has fired (after a respawn, everything is full again). */
   reset(): void;
 }
 
-export function createVitalAlerts(play: (id: 'alert-low' | 'alert-critical') => void): VitalAlerts {
+export function createVitalAlerts(
+  play: (id: 'alert-low' | 'alert-critical') => void,
+  cold = false,
+): VitalAlerts {
   const el = document.createElement('div');
   el.id = 'vital-alert';
   document.body.appendChild(el);
   // 0 = fine, 1 = below 20, 2 = below 10
   const stage: Record<Key, number> = { water: 0, air: 0, health: 0 };
   let hideT = 0;
+  let coldStage = 0;
   let firstFrame = true;
 
   const show = (label: string, color: string, level: number) => {
@@ -59,10 +69,29 @@ export function createVitalAlerts(play: (id: 'alert-low' | 'alert-critical') => 
         }
         stage[w.key] = s;
       }
+      if (cold) {
+        if (coldStage === 2 && v.hazard < COLD_LEVELS[1].at - REARM) coldStage = 1;
+        if (coldStage >= 1 && v.hazard < COLD_LEVELS[0].at - REARM) coldStage = 0;
+        const now = v.hazard >= COLD_LEVELS[1].at ? 2 : v.hazard >= COLD_LEVELS[0].at ? 1 : 0;
+        if (now > coldStage) {
+          coldStage = now;
+          if (!firstFrame) {
+            const c = COLD_LEVELS[now - 1];
+            el.innerHTML = `<span class="dot" style="background:#9fdcff"></span><b style="color:#bfe8ff">${c.text}</b><span class="pct">${c.note}</span>`;
+            el.classList.remove('on');
+            void el.offsetWidth;
+            el.classList.add('on');
+            clearTimeout(hideT);
+            hideT = window.setTimeout(() => el.classList.remove('on'), 3500);
+            play(now === 2 ? 'alert-critical' : 'alert-low');
+          }
+        }
+      }
       firstFrame = false;
     },
     reset() {
       stage.water = stage.air = stage.health = 0;
+      coldStage = 0;
     },
   };
 }

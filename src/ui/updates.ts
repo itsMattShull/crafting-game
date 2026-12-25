@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Frost Spine brings the cold: it fills the hazard meter even indoors, so open the heater crate and build an Ember Stove, then work up to bigger heaters. It also has four new materials, a Core Drill, a Melt Tower, Thermal Lining and a Grapple for the ice cliffs.',
   'You can now walk into the control booth beside the Launch Platform.',
   'You can now go inside the Lantern and climb its spiral stair to the lamp room and balcony, with something to find on the way up. The Pumphouse door, which was walled up inside, now lets you in.',
   'Smoother frame rate: Medium quality now holds 60 FPS on a GTX 1660 at 3440x1440, and the game no longer freezes for a moment the first time a landmark or machine comes into view. The FPS badge also shows the slowest recent frame ("low"), so hitches show up.',

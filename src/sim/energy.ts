@@ -51,6 +51,13 @@ const FAMILY_KW: Record<string, number[]> = {
   cloud_seeder: [14],
   weather_engine: [30],
   terra_scanner: [5],
+  // Frost Spine (Matt, 2026-12-25): the Ember Stove burns Emberstone and needs none; an overload takes the other
+  // heaters down with everything else
+  radiant_heater: [4],
+  thermal_tower: [10],
+  thaw_engine: [20],
+  core_drill: [5],
+  melt_tower: [4],
   // lamps (Matt, 2026-12-24); a lamp switched off with E draws nothing
   wall_lamp: [1],
   floor_lamp: [1],
