@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Regrowth</title>
     <link rel="stylesheet" href="/src/style.css" />
+    <style>
+      /* landing after a flight: stay in the cloud until the game has drawn its own */
+      html.arriving, html.arriving body { background: #fff; }
+      html.arriving #hud { display: none; }
+    </style>
+    <script>
+      try {
+        if (sessionStorage.getItem('regrowth-travel')) document.documentElement.classList.add('arriving');
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <canvas id="game"></canvas>

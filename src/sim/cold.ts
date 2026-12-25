@@ -61,9 +61,11 @@ export const isHeated = (world: { machines: readonly Machine[] }, x: number, y: 
 
 /** Freeze or thaw the crop and water machines. Run after the power budget has set which machines are working. */
 export function applyFrost(machines: Machine[]): void {
+  // run every sim step: look through the heaters only, not every machine for every machine
+  const heaters = machines.filter((m) => isHeater(m.type));
   for (const m of machines) {
     if (!canFreeze(m.type)) continue;
-    const frozen = !heaterAt(machines, m.x, m.y, m.z);
+    const frozen = !heaterAt(heaters, m.x, m.y, m.z);
     if (frozen) {
       m.frozen = true;
       m.working = false;

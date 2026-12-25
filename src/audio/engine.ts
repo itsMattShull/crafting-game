@@ -16,6 +16,13 @@ export interface PlayOpts {
 
 /** Sounds rendered up front (in a worker) right after the first click so gameplay never waits. */
 const PRELOAD = [
+  'ark-hum',
+  'ark-wind',
+  'ark-liftoff',
+  'ark-land',
+  'ark-ramp',
+  'ark-creak',
+  'radio-call',
   'ui-click',
   'ui-notify',
   'step-dust',
