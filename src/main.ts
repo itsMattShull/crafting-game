@@ -651,7 +651,9 @@ const arkScene = new ArkScene(
     depart: (to) => void depart(to),
     arrived: () => {
       applyCommand(world, { type: 'arriveArk' });
-      startEl.querySelector('p')!.textContent = 'Click to look around, then press E to open the ramp';
+      // no title card again: just a small note that a click gives the view back
+      startEl.classList.add('resume');
+      startEl.innerHTML = '<div class="resume-pill">Click to look around · E opens the ramp</div>';
       void saveGame().catch(() => {});
     },
   },
@@ -2969,7 +2971,8 @@ function frame(now: number) {
     terraform: shown,
     hour: world.time,
     surface: arkScene.inCabin() ? 'metal' : surfaceAt(player.pos.x, player.pos.z),
-    indoors: arkScene.inCabin() || structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+    indoors:
+      arkScene.inCabin() || structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
   });
   env.apply(shown, world.time, camera.position);
   if (!frost) water.update(shown, camera, dt * waterWarp);

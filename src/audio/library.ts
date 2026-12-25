@@ -1059,7 +1059,8 @@ const interaction: SoundDef[] = [
       const drone = D.gen(n, (t) => {
         const beat = 1 + 0.12 * sinLfo(t, 0.8) + 0.07 * sinLfo(t, 2.4, 1);
         return (
-          beat * (Math.sin(TAU * 48 * t) * 0.6 + Math.sin(TAU * 96.4 * t) * 0.3 + Math.sin(TAU * 144.2 * t) * 0.12)
+          beat *
+          (Math.sin(TAU * 48 * t) * 0.6 + Math.sin(TAU * 96.4 * t) * 0.3 + Math.sin(TAU * 144.2 * t) * 0.12)
         );
       });
       D.mixInto(drone, D.lp(D.pink(n, new Rng(71)), 420), 0, 0.55);
@@ -1073,7 +1074,8 @@ const interaction: SoundDef[] = [
     title: 'Wind past the hull',
     desc: 'High, cold wind buffeting the Ark above the clouds; it rises over the crossing.',
     loop: true,
-    make: () => finishLoop(wind(8, 73, { lo: 260, hi: 1500, q: 0.9, gust: 0.9, rumble: 0.5, hiss: 0.6 }), 0.5),
+    make: () =>
+      finishLoop(wind(8, 73, { lo: 260, hi: 1500, q: 0.9, gust: 0.9, rumble: 0.5, hiss: 0.6 }), 0.5),
   },
   {
     id: 'ark-liftoff',
@@ -1107,7 +1109,12 @@ const interaction: SoundDef[] = [
       const hiss = D.bp(D.white(1.4, new Rng(76)), 2600, 0.6);
       D.mul(hiss, (t) => Math.min(1, t / 0.08) * Math.exp(-t * 2.6));
       D.mixInto(out, hiss, 0.28, 0.35);
-      D.mixInto(out, D.mul(D.lp(D.brown(1.5, new Rng(77)), 260), (t) => Math.exp(-t * 3)), 0, 0.9);
+      D.mixInto(
+        out,
+        D.mul(D.lp(D.brown(1.5, new Rng(77)), 260), (t) => Math.exp(-t * 3)),
+        0,
+        0.9,
+      );
       return finishShot(out, 0.85, 0.3);
     },
   },
@@ -1147,7 +1154,12 @@ const interaction: SoundDef[] = [
       });
       D.mixInto(out, D.bp(groan, 420, 1.6), 0.1, 0.8);
       for (let i = 0; i < 14; i++)
-        D.mixInto(out, D.bell(rng.range(2200, 5200), 0.09, 0.05, [1, 1.7], [1, 0.3]), rng.range(0.2, 2.2), 0.14);
+        D.mixInto(
+          out,
+          D.bell(rng.range(2200, 5200), 0.09, 0.05, [1, 1.7], [1, 0.3]),
+          rng.range(0.2, 2.2),
+          0.14,
+        );
       return finishShot(out, 0.5, 0.2);
     },
   },
@@ -1161,8 +1173,18 @@ const interaction: SoundDef[] = [
       const st = D.bp(D.white(1, new Rng(80)), 1800, 0.9);
       D.mul(st, (t) => (t < 0.06 ? 1 : 0.18) * Math.min(1, (1 - t) / 0.2) * (0.7 + 0.3 * sinLfo(t, 13)));
       D.mixInto(out, st, 0, 0.6);
-      D.mixInto(out, D.chirp(900, 900, 0.09, (t) => Math.sin((Math.PI * t) / 0.09)), 0.08, 0.3);
-      D.mixInto(out, D.chirp(1350, 1350, 0.09, (t) => Math.sin((Math.PI * t) / 0.09)), 0.2, 0.25);
+      D.mixInto(
+        out,
+        D.chirp(900, 900, 0.09, (t) => Math.sin((Math.PI * t) / 0.09)),
+        0.08,
+        0.3,
+      );
+      D.mixInto(
+        out,
+        D.chirp(1350, 1350, 0.09, (t) => Math.sin((Math.PI * t) / 0.09)),
+        0.2,
+        0.25,
+      );
       return finishShot(out, 0.45, 0.1);
     },
   },

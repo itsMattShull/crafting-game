@@ -102,8 +102,7 @@ export class FrostPad {
     this.built = built;
     const stakes = this.nodes.get('stakes');
     if (stakes) stakes.visible = !built;
-    if (built)
-      this.physics.setSolids('pad', [padSolid(FROST_PLATFORM.x, this.groundY, FROST_PLATFORM.z)]);
+    if (built) this.physics.setSolids('pad', [padSolid(FROST_PLATFORM.x, this.groundY, FROST_PLATFORM.z)]);
     else this.physics.clearSolids('pad');
   }
 }

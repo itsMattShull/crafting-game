@@ -108,6 +108,8 @@ export const DECK_TOP = 0.6;
 export const FROST_PLATFORM = { x: -43, z: 7, radius: 9 };
 /** The console post beside the platform site, where its materials are delivered. */
 export const PLATFORM_CONSOLE = { x: -33, z: 7 };
+/** Where the Ark stands on the Launch Platform, south of the deck's centre. */
+export const LAUNCH_OFFSET_Z = 1.8;
 
 export interface Spot {
   x: number;
@@ -122,7 +124,12 @@ export function arkSpot(w: TravelWorld): Spot {
     return { x, z, y: heightAt(x, z, w.seed) + 0.02 + DECK_TOP };
   }
   const lp = LANDMARK_BY_ID.launch_platform;
-  return { x: lp.x, z: lp.z, y: landmarkFloor('launch_platform', w.seed) + 0.02 + DECK_TOP };
+  // a little toward the ramp side of the deck, clear of the gantry tower's fuel hose
+  return {
+    x: lp.x,
+    z: lp.z + LAUNCH_OFFSET_Z,
+    y: landmarkFloor('launch_platform', w.seed) + 0.02 + DECK_TOP,
+  };
 }
 
 // ---- the Ark's shape ----------------------------------------------------------------------------
@@ -149,6 +156,11 @@ export function inArkCabin(w: TravelWorld, x: number, y: number, z: number): boo
   const lz = z - s.z;
   const feet = y - 0.9 - s.y;
   return (
-    lx > CABIN.x0 && lx < CABIN.x1 && lz > -1.45 && lz < 1.45 && feet > CABIN.floor - 0.35 && feet < CABIN.floor + 1.1
+    lx > CABIN.x0 &&
+    lx < CABIN.x1 &&
+    lz > -1.45 &&
+    lz < 1.45 &&
+    feet > CABIN.floor - 0.35 &&
+    feet < CABIN.floor + 1.1
   );
 }
