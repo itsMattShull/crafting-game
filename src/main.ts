@@ -3003,7 +3003,8 @@ function frame(now: number) {
     env.night,
     gameClock,
     innerHeight * renderer.getPixelRatio(),
-    structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+    (!arkScene.busy && arkScene.inCabin()) ||
+      structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
   );
   water.material.uniforms.uTime.value = gameClock;
   water.material.uniforms.uFogDensity.value = env.fog.density;
