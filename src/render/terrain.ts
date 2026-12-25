@@ -421,6 +421,7 @@ export class TerrainRenderer {
     const [ox, oz] = chunkOrigin(cx, cz);
     mesh.position.set(ox, 0, oz);
     mesh.receiveShadow = true;
+    mesh.userData.drawLast = true; // see the opaque sort in main.ts
     this.group.add(mesh);
     this.chunks.set(this.key(cx, cz), { mesh, veg: null });
   }

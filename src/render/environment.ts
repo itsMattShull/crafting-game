@@ -145,7 +145,9 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), skyMat);
   sky.frustumCulled = false;
-  sky.renderOrder = -1;
+  // after every other opaque object: the depth test then skips the sky's clouds and stars wherever the ground,
+  // hills or trees already cover it (drawn first, it was shaded across the whole screen every frame)
+  sky.renderOrder = 1;
   scene.add(sky);
 
   // Image-based lighting: bake the procedural sky into a PMREM so PBR/metal surfaces have something to reflect.
