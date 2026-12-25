@@ -39,7 +39,7 @@ const FAMILY_RATES: Record<string, Rates[]> = {
   fungal_bed: [{ soil: 1.8, life: 0.6 }],
   sapling_nursery: [{ life: 2.4, air: 1.6 }],
   pollinator_hive: [{ life: 5 }],
-  animal_habitat: [{ life: 8 }],
+  animal_habitat: [{ life: 3 }, { life: 5 }],
   mineral_spreader: [{ soil: 3.2 }],
   cloud_seeder: [{ water: 9 }],
   weather_engine: [{ water: 16, air: 16 }],

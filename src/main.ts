@@ -4,6 +4,8 @@ import { loadVegKit } from './render/vegkit';
 import { GroundCover } from './render/groundcover';
 import { GroveRenderer } from './render/grove';
 import { HiveFx, type HiveView } from './render/hive';
+import { HabitatFx, type HabitatView } from './render/habitat';
+import { CoopFx, type CoopView } from './render/coop';
 import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
@@ -35,6 +37,7 @@ import {
   levelOf,
   machineBox,
   nearMachine,
+  needsGrass,
   type CropKind,
   type Machine,
   type MachinePlacement,
@@ -144,6 +147,21 @@ import {
   isHive,
   isAlgae,
   crustOf,
+  isHabitat,
+  habitatGrass,
+  hoppersOf,
+  HABITAT_RADIUS,
+  GRASS_RADIUS,
+  HOPPER_MAX,
+  HOPPER_SECONDS,
+  isCoop,
+  hensOf,
+  HEN_MAX,
+  HEN_SECONDS,
+  COOP_EGG_CAP,
+  COOP_FEATHER_CAP,
+  EGG_SECONDS,
+  FEATHER_SECONDS,
   ALGAE_RADIUS,
   ALGAE_SLOTS,
   ALGAE_SECONDS,
@@ -277,6 +295,31 @@ scene.add(hiveFx.group);
 // Algae Towers: crust on the ground and rocks, clear air, spores
 const algaeFx = new AlgaeFx((x, z) => heightAt(x, z, world.seed), ALGAE_RADIUS);
 scene.add(algaeFx.group);
+// Animal Habitats: dune hoppers grazing round them
+const habitatFx = new HabitatFx(
+  (x, z) => heightAt(x, z, world.seed),
+  (x, y, z) =>
+    y < waterLevel.value + 0.1 ||
+    nearStructure(world.structures, x, z, 0.6) ||
+    nearMachine(world.machines, x, z, 0.5),
+);
+scene.add(habitatFx.group);
+void habitatFx.load();
+// Hen Coops: hens pecking about round them
+const coopFx = new CoopFx(
+  (x, z) => heightAt(x, z, world.seed),
+  (x, y, z) =>
+    y < waterLevel.value + 0.1 ||
+    nearStructure(world.structures, x, z, 0.6) ||
+    nearMachine(
+      world.machines.filter((m) => !isCoop(m)),
+      x,
+      z,
+      0.5,
+    ),
+);
+scene.add(coopFx.group);
+void coopFx.load();
 // Sapling Nursery trees: the only living trees (sim/grove.ts); they keep out of rocks and the dead trees
 const grove = new GroveRenderer(terrain.terraform);
 scene.add(grove.group);
@@ -812,6 +855,7 @@ const containerUI = createContainerUI(document.body, {
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
     if (m && isHive(m)) return 'The bees fill the Hive with Seeds and Honey: take them out';
+    if (m && isCoop(m)) return 'The hens fill the nest boxes with Eggs and Feathers: take them out';
     if (m && isAlgae(m)) return 'The Algae Tower fills itself with Algae: take it out';
     if (m && isDestroyer(m)) return null;
     if (m && isAssembler(m)) return 'The Assembler takes what it needs from the storage next to it';
@@ -836,6 +880,7 @@ const containerUI = createContainerUI(document.body, {
         !isCondenser(m) &&
         !isDestroyer(m) &&
         !isHive(m) &&
+        !isCoop(m) &&
         !isAlgae(m) &&
         !isAssembler(m))
     )
@@ -859,6 +904,7 @@ const containerUI = createContainerUI(document.body, {
     if (!m.working)
       return { status: "No power: the zone's machines need more energy than its generators make" };
     if (isHive(m)) return { status: hiveStatus(m) };
+    if (isCoop(m)) return { status: coopStatus(m) };
     if (isAlgae(m)) return { status: algaeStatus(m) };
     if (isCondenser(m)) {
       const full = (m.progress ?? 0) >= CONDENSER_SECONDS;
@@ -945,6 +991,7 @@ function machineOfKey(k: string): Machine | null {
 const opensSlots = (m: Machine) =>
   MACHINE_DATA[m.type].family === 'storage' ||
   isHive(m) ||
+  isCoop(m) ||
   isAlgae(m) ||
   isExtractor(m) ||
   isCompost(m) ||
@@ -1635,6 +1682,28 @@ const radiusRing = new RadiusRing((x, z) =>
   terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
 );
 scene.add(radiusRing.mesh);
+// placing a level 1 Animal Habitat: green discs round the Grass Spreaders show where it may stand
+const grassReach = Array.from(
+  { length: 8 },
+  () => new RadiusRing((x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed)), 0.26),
+);
+for (const r of grassReach) scene.add(r.mesh);
+function showGrassReach(on: boolean, t: number) {
+  const spreaders = on
+    ? world.machines
+        .filter((m) => MACHINE_DATA[m.type]?.family === 'grass')
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - camera.position.x, a.z - camera.position.z) -
+            Math.hypot(b.x - camera.position.x, b.z - camera.position.z),
+        )
+    : [];
+  grassReach.forEach((r, i) => {
+    const m = spreaders[i];
+    if (m) r.show(m.x, m.z, HABITAT_RADIUS, 0x7cf06a, t);
+    else r.hide();
+  });
+}
 const nearbyMarks = new NearbyMarks((x, z) =>
   terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
 );
@@ -1855,6 +1924,7 @@ addEventListener('mousedown', (e) => {
       });
       if (ok) audio.play('place-item', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
       else if (machinePlacement.valid) buildMenu.say('Not enough resources');
+      else if (machinePlacement.reason) buildMenu.say(machinePlacement.reason);
     }
     syncStructures();
     return;
@@ -1942,6 +2012,100 @@ function updateHives(dt: number) {
   audio.sustain('bee-buzz', buzz > 0.01 && !isPaused(), { volume: buzz * 0.55 });
 }
 
+/** Dune hoppers round each Animal Habitat, and their chirps and paw thumps when the player is close. */
+const hopperLast = { x: 0, z: 0 };
+function updateHabitats(dt: number) {
+  const views: HabitatView[] = [];
+  for (const m of world.machines) {
+    if (!isHabitat(m)) continue;
+    views.push({
+      id: m.id,
+      x: m.x,
+      y: m.y,
+      z: m.z,
+      rot: m.rot,
+      hoppers: hoppersOf(m),
+      grass: habitatGrass(world.machines, m).map((g) => ({
+        x: g.x,
+        z: g.z,
+        r: GRASS_RADIUS[Math.max(1, MACHINE_DATA[g.type].level || 1) - 1] ?? 6,
+      })),
+    });
+  }
+  const step = isPaused() ? 0 : dt;
+  const speed = step > 0 ? Math.hypot(player.pos.x - hopperLast.x, player.pos.z - hopperLast.z) / step : 0;
+  hopperLast.x = player.pos.x;
+  hopperLast.z = player.pos.z;
+  const night = world.time < 6 || world.time > 19.5;
+  const sounds = habitatFx.update(
+    views,
+    step,
+    night,
+    new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z),
+    speed,
+    camera.position,
+  );
+  for (const snd of sounds)
+    audio.play(snd.id, {
+      pos: snd.pos,
+      volume: (snd.id === 'hopper-hop' ? 0.35 : 0.45) * Math.max(0.15, 1 - snd.dist / 14),
+      jitter: 0.08,
+    });
+  updateCoops(dt, speed);
+}
+
+/** What an Animal Habitat is doing, for the crosshair. */
+function habitatStatus(m: Machine): string {
+  const n = hoppersOf(m);
+  const out = n ? `${n} dune hopper${n === 1 ? '' : 's'} living here` : 'no hoppers yet';
+  if (!habitatGrass(world.machines, m).length)
+    return `${out} · No grass nearby: build a Grass Spreader within ${HABITAT_RADIUS} m`;
+  if (!m.working) return `${out} · No power: no new hoppers come`;
+  if (n >= HOPPER_MAX) return `${out} (all ${HOPPER_MAX})`;
+  return `${out} · next in ${Math.max(1, Math.ceil(HOPPER_SECONDS - (m.progress ?? 0)))}s`;
+}
+
+/** Hens round each Hen Coop, and their clucks and flapping when the player is close. */
+function updateCoops(dt: number, speed: number) {
+  const views: CoopView[] = [];
+  for (const m of world.machines)
+    if (isCoop(m)) views.push({ id: m.id, x: m.x, y: m.y, z: m.z, rot: m.rot, hens: hensOf(m) });
+  if (!views.length && !coopFx.group.children.length) return;
+  const night = world.time < 6 || world.time > 19.5;
+  const sounds = coopFx.update(
+    views,
+    isPaused() ? 0 : dt,
+    night,
+    new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z),
+    speed,
+    camera.position,
+  );
+  for (const snd of sounds)
+    audio.play(snd.id, {
+      pos: snd.pos,
+      volume: (snd.id === 'hen-flap' ? 0.5 : 0.45) * Math.max(0.15, 1 - snd.dist / 14),
+      jitter: 0.1,
+    });
+}
+
+/** What a Hen Coop is doing, for its screen and the crosshair. */
+function coopStatus(m: Machine): string {
+  const n = hensOf(m);
+  const out = n ? `${n} hen${n === 1 ? '' : 's'} living here` : 'no hens yet';
+  if (!m.working) return `${out} · No power: the hens lay nothing and no new hens come`;
+  const box = world.containers[`machine:${m.id}`] ?? {};
+  const each = (left: number) => Math.max(1, Math.ceil(left / Math.max(1, n)));
+  const eggs =
+    (box.egg ?? 0) >= COOP_EGG_CAP ? 'Eggs full' : `next Egg in ${each(EGG_SECONDS - (m.laying ?? 0))}s`;
+  const feathers =
+    (box.feather ?? 0) >= COOP_FEATHER_CAP
+      ? 'Feathers full'
+      : `next Feather in ${each(FEATHER_SECONDS - (m.moult ?? 0))}s`;
+  const more =
+    n >= HEN_MAX ? '' : ` · next hen in ${Math.max(1, Math.ceil(HEN_SECONDS - (m.progress ?? 0)))}s`;
+  return `${out}${more} · ${eggs} · ${feathers}`;
+}
+
 /** Algae Tower crust, clear air and spores. */
 function updateAlgae(dt: number) {
   const views: AlgaeView[] = [];
@@ -2019,6 +2183,8 @@ function machineText(m: Machine | null): string {
   if (isNursery(m)) parts.push(nurseryStatus(world, m));
   if (isHive(m)) parts.push(hiveStatus(m));
   if (isAlgae(m)) parts.push(algaeStatus(m));
+  if (isHabitat(m)) parts.push(habitatStatus(m));
+  if (isCoop(m)) parts.push(coopStatus(m));
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage' || d.family === 'extractor')
     parts.push('U upgrade · J downgrade');
   if (buildMode) parts.push('F take apart');
@@ -2403,6 +2569,7 @@ function frame(now: number) {
   grove.update(world.trees ?? [], camera.position, dt);
   updateHives(dt);
   updateAlgae(dt);
+  updateHabitats(dt);
   if (grove.solidsKey !== groveSolids) {
     groveSolids = grove.solidsKey;
     physics.setProps('grove', grove.solids);
@@ -2576,6 +2743,7 @@ function frame(now: number) {
     machinePlacement = null;
     machines.showGhost(null);
   }
+  showGrassReach(!!machinePlacement && needsGrass(machinePlacement.type), now / 1000);
   {
     // a Breather's air or a Grass Spreader's cover, drawn on the ground while placing or looking at one
     const src = machinePlacement ?? aim?.machine ?? null;
@@ -2595,8 +2763,8 @@ function frame(now: number) {
   }
   {
     const f = world.inventory;
-    // cooked honey foods join the line once you carry some
-    const meals = [...WELL_FED_FOODS].reduce((n, id) => n + (world.items[id] ?? 0), 0);
+    // dishes cooked at the Kitchen join the line once you carry some
+    const meals = KITCHEN_RECIPES.reduce((n, r) => n + (world.items[r.id] ?? 0), 0);
     const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}${meals ? ` · meals ${meals}` : ''}`;
     const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
     // "F take apart" only while building; doors open by themselves
@@ -2690,6 +2858,8 @@ requestAnimationFrame(frame);
   groundItems,
   grove,
   hiveFx,
+  habitatFx,
+  coopFx,
   algaeFx,
   isMenuOpen,
   isPaused,
@@ -2706,5 +2876,18 @@ requestAnimationFrame(frame);
   setLook: (y: number, p: number) => {
     yaw = y;
     pitch = p;
+  },
+  /** tests: enter build mode holding this machine's ghost */
+  pickMachine: (type: string) => {
+    buildMode = true;
+    buildTab = 'machines';
+    famIdx = Math.max(
+      0,
+      MACHINE_FAMILIES.findIndex((f) => f.types.includes(type as (typeof f.types)[number])),
+    );
+    levelIdx = Math.max(
+      0,
+      MACHINE_FAMILIES[famIdx].types.indexOf(type as (typeof MACHINE_FAMILIES)[number]['types'][number]),
+    );
   },
 };

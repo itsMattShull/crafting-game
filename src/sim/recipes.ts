@@ -88,6 +88,9 @@ interface FamilyInfo {
   /** Vi to unlock; one value per level for leveled families */
   unlock: number | number[];
   text: string;
+  /** leveled families whose levels are different machines: one description / level 1 cost per level */
+  levelText?: string[];
+  levelCost?: Cost[];
   requires?: string;
 }
 /** Level 1 cost; higher levels scale it up (see `scaleCost`). */
@@ -251,9 +254,18 @@ const FAMILIES: Record<string, FamilyInfo> = {
     text: 'Bees that work 20 m around the Hive once a Flower Bloomer stands in reach: they spread wildflowers, fill the Hive with Seeds and Honey for the Kitchen, and make Grow Cells and trees nearby grow faster.',
   },
   animal_habitat: {
+    // Matt (2026-12-24): level 1 unlocks once the ground first greens (the 250k tier); level 2 is the Hen Coop
     cost: { scrap: 14, silica: 10, fiber: 12 },
-    unlock: 4_000_000,
-    text: 'A shelter for the first creatures to return.',
+    levelCost: [
+      { scrap: 12, silica: 8, fiber: 12 },
+      { scrap: 14, alloy: 4, fiber: 16, seed: 2 },
+    ],
+    unlock: [250_000, 1_200_000],
+    levelText: [
+      'A burrow warren for the first animals to return. Build it within 25 m of a Grass Spreader: one dune hopper moves in at once and three more join over time. They graze, hop about and sleep on its straw at night.',
+      'A Hen Coop: dust hens peck about round it anywhere, lay Eggs and drop Feathers into its nest boxes for you to collect, and roost inside at night. One hen comes at once and three more join over time.',
+    ],
+    text: 'A warren for the first animals to return: dune hoppers live 25 m around it once a Grass Spreader stands in reach. One comes out at once and more join over time, up to 4. They graze, hop about and sleep on its straw at night.',
   },
   breather: {
     cost: { scrap: 8, silica: 4, circuit: 2 },
@@ -435,7 +447,9 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
       : Array.isArray(u)
         ? (u[level - 1] ?? u[u.length - 1])
         : u;
-  const cost = scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
+  const cost = fam?.levelCost
+    ? shrink(fam.levelCost[level - 1] ?? fam.cost)
+    : scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
   const glass = seaGlassFor(d.family, unlock);
   if (glass > 0) cost.sea_glass = glass;
   const ore = cobaltFor(d.family, unlock);
@@ -446,7 +460,7 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     type: id,
     label: d.label,
     group: CATEGORY_GROUP[d.category] ?? 'Logistics',
-    description: fam?.text ?? d.label,
+    description: fam?.levelText?.[level - 1] ?? fam?.text ?? d.label,
     cost,
     unlock,
     requires: fam?.requires,
