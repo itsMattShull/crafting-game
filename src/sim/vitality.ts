@@ -1,11 +1,12 @@
 /**
- * The Vitality Index (Vi): how alive the Dust Basin is. Vi is the sum of four factors, air, water, soil and life,
+ * The Vitality Index (Vi): how alive a zone is. Each zone has its own, counted from 0 (Matt, 2026-12-25). Vi is the sum of four factors, air, water, soil and life,
  * and each grows only from working machines (Matt, 2026-12-17: progress comes from what the player builds, not
  * from time). Rates are tuned so a full Dust Basin restore takes about 24 hours of play: early machines add a few
  * Vi per second, late terraformers a few hundred.
  */
 import { MACHINE_DATA } from './machine-defs';
 import type { Machine } from './machines';
+import { ZONES, activeZone } from './zone';
 
 export type Factor = 'air' | 'water' | 'soil' | 'life';
 export const FACTORS: readonly Factor[] = ['air', 'water', 'soil', 'life'];
@@ -68,14 +69,16 @@ export const viTotal = (f: Factors): number => f.air + f.water + f.soil + f.life
 
 /** Vi gained per second right now (0 once the basin is fully restored). */
 export function viPerSecond(machines: readonly Machine[], vi = 0): number {
-  if (vi >= BASIN_VI) return 0;
+  if (vi >= zoneFullVi()) return 0;
   return viTotal(factorRates(machines));
 }
 
+/** Vi at which the zone the player is in is fully restored. */
+export const zoneFullVi = (): number => ZONES[activeZone()].fullVi;
 export const terraformFromVi = (vi: number): number =>
-  Math.min(1, Math.pow(Math.max(0, vi) / BASIN_VI, VISUAL_POWER));
+  Math.min(1, Math.pow(Math.max(0, vi) / zoneFullVi(), VISUAL_POWER));
 export const viFromTerraform = (t: number): number =>
-  BASIN_VI * Math.pow(Math.min(1, Math.max(0, t)), 1 / VISUAL_POWER);
+  zoneFullVi() * Math.pow(Math.min(1, Math.max(0, t)), 1 / VISUAL_POWER);
 /** Factors for a given restoration (dev slider, older saves): split evenly. */
 export function factorsForTerraform(t: number): Factors {
   const each = viFromTerraform(t) / 4;

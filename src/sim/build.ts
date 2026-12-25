@@ -6,6 +6,8 @@
  * Pure data and math; the renderer and physics both derive their geometry from `pieceBoxes`.
  */
 import { heightAt, makeHeightFn, type HeightFn, type Pad } from './terrain';
+import { frostUnbuildable } from './frost-terrain';
+import { isFrost } from './zone';
 
 export type Side = 'E' | 'W' | 'N' | 'S'; // E=+x, W=-x, S=+z, N=-z
 export type StructureType = 'dome' | 'room' | 'corridor' | 'junction' | 'greenhouse' | 'airlock';
@@ -389,10 +391,21 @@ function openPorts(all: Structure[]): WorldPort[] {
   );
 }
 
+/** Frost Spine: nothing stands on the sea ice (it breaks as the zone thaws) or on the river. */
+export function onFrostIce(f: { x0: number; x1: number; z0: number; z1: number }, seed: number): boolean {
+  if (!isFrost()) return false;
+  return [
+    [f.x0, f.z0],
+    [f.x1, f.z0],
+    [f.x0, f.z1],
+    [f.x1, f.z1],
+  ].some(([x, z]) => frostUnbuildable(x, z, seed));
+}
 function validate(state: BuildState, p: Omit<Placement, 'valid'>): boolean {
   if (state.structures.length >= MAX_STRUCTURES) return false;
   const cand: Structure = { id: -1, type: p.type as StructureType, x: p.x, y: p.y, z: p.z, rot: p.rot };
   if (cutFill(state, cand) > MAX_CUT_FILL) return false;
+  if (onFrostIce(footprint(cand), state.seed)) return false;
   return !state.structures.some((s) => overlaps(cand, s));
 }
 

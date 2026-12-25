@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { LANDMARKS, LANDMARK_BY_ID, type LandmarkDef, type LandmarkId } from '../sim/landmark-data';
+import { activeZone } from '../sim/zone';
+import { LANDMARK_BY_ID, landmarksOf, type LandmarkDef, type LandmarkId } from '../sim/landmark-data';
 import { landmarkFloor, localToWorld, worldToLocal } from '../sim/terrain';
 
 /**
@@ -165,7 +166,7 @@ export class Landmarks {
   private lensMat: THREE.MeshStandardMaterial | null = null;
 
   constructor(seed: number) {
-    for (const def of LANDMARKS) {
+    for (const def of landmarksOf(activeZone())) {
       const group = new THREE.Group();
       group.name = def.id;
       const floorY = landmarkFloor(def.id, seed);
@@ -187,7 +188,7 @@ export class Landmarks {
   async load(id: LandmarkId): Promise<LandmarkInstance> {
     const inst = this.items.get(id)!;
     if (inst.loaded) return inst;
-    const files = [inst.def.glb, ...(inst.def.extra ?? [])];
+    const files = [inst.def.glb, ...(inst.def.extra ?? [])].filter(Boolean);
     const gltfs = await Promise.all(files.map((f) => loader.loadAsync(url(f))));
     const fogScale = FOG_SCALE[id] ?? 1;
     gltfs.forEach((g, i) => {
@@ -333,7 +334,7 @@ export class Landmarks {
   /** Loads everything in the order a player meets it: Vault first (awaited by the caller), the rest in the background. */
   loadRest(): Promise<unknown> {
     return Promise.all(
-      (['annex', 'lantern', 'pumphouse', 'bone_orchard', 'launch_platform'] as LandmarkId[]).map((id) =>
+      [...this.items.keys()].map((id) =>
         this.load(id).catch((e) => console.warn(`landmark ${id} failed`, e)),
       ),
     );

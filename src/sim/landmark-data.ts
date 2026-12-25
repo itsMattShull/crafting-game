@@ -1,12 +1,18 @@
+import type { ZoneId } from './zone';
+
 /**
- * Dust Basin landmark layout. Pure data (no imports) so the terrain height function can flatten the ground under
+ * Landmark layout for both zones (Frost Spine's list is at the end). Dust Basin: Pure data, so the terrain height function can flatten the ground under
  * each landmark. Model-local axes are the glTF ones: +y up, the Vault's airlock exit points +z.
  */
-export type LandmarkId = 'vault' | 'annex' | 'lantern' | 'pumphouse' | 'bone_orchard' | 'launch_platform';
+export type BasinLandmarkId =
+  'vault' | 'annex' | 'lantern' | 'pumphouse' | 'bone_orchard' | 'launch_platform';
+export type FrostLandmarkId =
+  'mast_station' | 'lock_works' | 'icebreaker' | 'saltfall' | 'glacier_camp' | 'high_camp';
+export type LandmarkId = BasinLandmarkId | FrostLandmarkId;
 
 export interface LandmarkDef {
   id: LandmarkId;
-  /** GLB under public/models/landmarks (without extension) */
+  /** GLB under public/models/landmarks (without extension); empty while there is no model yet */
   glb: string;
   /** optional dressing GLB (rocks around the site) placed with the same transform */
   extra?: string[];
@@ -85,10 +91,40 @@ export const LANDMARKS: LandmarkDef[] = [
   },
 ];
 
-export const LANDMARK_BY_ID = Object.fromEntries(LANDMARKS.map((l) => [l.id, l])) as Record<
-  LandmarkId,
-  LandmarkDef
->;
+/**
+ * Frost Spine landmarks (the map plan), owned by the buildings and lore work. The ground is levelled under each
+ * footprint (sim/terrain.ts), and rocks, finds and the compass treat them like the basin's.
+ */
+export const FROST_LANDMARKS: LandmarkDef[] = [
+  { id: 'mast_station', glb: '', x: 19, z: -6, rot: 0, foot: { x0: -6, x1: 6, z0: -5, z1: 5 }, fall: 8 },
+  { id: 'lock_works', glb: '', x: 406, z: -34, rot: 0, foot: { x0: -34, x1: 34, z0: -34, z1: 28 }, fall: 20 },
+  { id: 'icebreaker', glb: '', x: 278, z: 136, rot: 0, foot: { x0: -80, x1: 85, z0: -18, z1: 18 }, fall: 6 },
+  { id: 'saltfall', glb: '', x: -296, z: -100, rot: 0, foot: { x0: -40, x1: 44, z0: -30, z1: 30 }, fall: 20 },
+  {
+    id: 'glacier_camp',
+    glb: '',
+    x: -80,
+    z: -620,
+    rot: 0,
+    foot: { x0: -18, x1: 18, z0: -14, z1: 14 },
+    fall: 16,
+  },
+  {
+    id: 'high_camp',
+    glb: '',
+    x: -325,
+    z: -905,
+    rot: 0,
+    foot: { x0: -14, x1: 14, z0: -12, z1: 12 },
+    fall: 16,
+  },
+];
+
+export const landmarksOf = (zone: ZoneId): LandmarkDef[] => (zone === 'frost' ? FROST_LANDMARKS : LANDMARKS);
+
+export const LANDMARK_BY_ID = Object.fromEntries(
+  [...LANDMARKS, ...FROST_LANDMARKS].map((l) => [l.id, l]),
+) as Record<LandmarkId, LandmarkDef>;
 
 /** Where the player wakes: inside the Vault, in front of cryo bay 7 (east wall, south end), facing the aisle. */
 export const SPAWN = { x: 1.9, z: 2.6, yawRad: Math.PI };
@@ -118,8 +154,8 @@ export function inLanternLane(x: number, z: number): boolean {
 }
 
 /** True within a landmark's footprint plus 3 m (props, rocks and Nursery trees keep out). */
-export function nearLandmark(x: number, z: number): boolean {
-  return LANDMARKS.some((l) => {
+export function nearLandmark(x: number, z: number, zone: ZoneId = 'basin'): boolean {
+  return landmarksOf(zone).some((l) => {
     const dx = x - l.x;
     const dz = z - l.z;
     const r = Math.hypot(l.foot.x1 - l.foot.x0, l.foot.z1 - l.foot.z0) / 2 + 3;

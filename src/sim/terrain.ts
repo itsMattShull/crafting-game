@@ -1,5 +1,7 @@
 import { fbm } from './noise';
-import { LANDMARKS, LANDMARK_BY_ID, type LandmarkDef } from './landmark-data';
+import { LANDMARK_BY_ID, landmarksOf, type LandmarkDef } from './landmark-data';
+import { frostHeight, frostSurface, type FrostSurface } from './frost-terrain';
+import { activeZone } from './zone';
 
 export const CHUNK_SIZE = 64;
 export const CHUNK_RES = 64; // quads per side
@@ -10,6 +12,7 @@ const smoothstep = (a: number, b: number, x: number) => {
 
 /** Natural heightfield before any landmark is placed. */
 export function rawHeight(x: number, z: number, seed: number): number {
+  if (activeZone() === 'frost') return frostHeight(x, z, seed);
   const broad = fbm(x * 0.006, z * 0.006, seed, 4) * 38;
   const hills = fbm(x * 0.02, z * 0.02, seed + 7, 4) * 9;
   const ridge = 1 - Math.abs(fbm(x * 0.011, z * 0.011, seed + 19, 3));
@@ -101,14 +104,16 @@ interface LandmarkPad {
   y: number;
   fall: number;
 }
-const landmarkPadCache = new Map<number, LandmarkPad[]>();
+const landmarkPadCache = new Map<string, LandmarkPad[]>();
 
 /** Levelled ground under each landmark: a world-space rectangle at the natural height of the site centre. */
 export function landmarkPads(seed: number): LandmarkPad[] {
-  let pads = landmarkPadCache.get(seed);
+  const zone = activeZone();
+  const key = `${zone}:${seed}`;
+  let pads = landmarkPadCache.get(key);
   if (pads) return pads;
   const heights = new Map<string, number>();
-  pads = LANDMARKS.map((def) => {
+  pads = landmarksOf(zone).map((def) => {
     const base = def.sameAs ? LANDMARK_BY_ID[def.sameAs] : def;
     let y = heights.get(base.id);
     if (y === undefined) {
@@ -147,7 +152,7 @@ export function landmarkPads(seed: number): LandmarkPad[] {
       fall: def.fall,
     };
   });
-  landmarkPadCache.set(seed, pads);
+  landmarkPadCache.set(key, pads);
   return pads;
 }
 
@@ -240,6 +245,8 @@ export interface ChunkMeshData {
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;
+  /** Frost Spine only: per vertex (sea ice, lead, river, glacier), for the ground's look. */
+  surf?: Uint8Array;
 }
 
 export function chunkOrigin(cx: number, cz: number): [number, number] {
@@ -252,6 +259,8 @@ export function buildChunkMesh(
   seed: number,
   res = CHUNK_RES,
   hf: HeightFn = (x, z) => heightAt(x, z, seed),
+  /** also describe what the ground is made of (renderer only; physics does not need it) */
+  surface = false,
 ): ChunkMeshData {
   const n = res + 1;
   const positions = new Float32Array(n * n * 3);
@@ -259,6 +268,8 @@ export function buildChunkMesh(
   const [ox, oz] = chunkOrigin(cx, cz);
   const step = CHUNK_SIZE / res;
   const nrm: [number, number, number] = [0, 1, 0];
+  const surf = surface && activeZone() === 'frost' ? new Uint8Array(n * n * 4) : undefined;
+  const at: FrostSurface = { sea: 0, lead: 0, river: 0, glacier: 0 };
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
       const k = (j * n + i) * 3;
@@ -271,6 +282,7 @@ export function buildChunkMesh(
       normals[k] = nrm[0];
       normals[k + 1] = nrm[1];
       normals[k + 2] = nrm[2];
+      if (surf) writeSurf(surf, j * n + i, frostSurface(ox + lx, oz + lz, seed, at));
     }
   }
   const indices = new Uint32Array(res * res * 6);
@@ -289,7 +301,15 @@ export function buildChunkMesh(
       indices[p++] = d;
     }
   }
-  return { positions, normals, indices };
+  return { positions, normals, indices, surf };
+}
+
+/** Packs a surface description into the 4 bytes of vertex `v` (read as a normalised attribute). */
+export function writeSurf(out: Uint8Array, v: number, s: FrostSurface): void {
+  out[v * 4] = Math.round(s.sea * 255);
+  out[v * 4 + 1] = Math.round(s.lead * 255);
+  out[v * 4 + 2] = Math.round(s.river * 255);
+  out[v * 4 + 3] = Math.round(s.glacier * 255);
 }
 
 export interface Scatter {

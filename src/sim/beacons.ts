@@ -6,7 +6,8 @@
  *
  * Pure data and maths: the HUD (ui/compass.ts) and the light columns (render/beacons.ts) read from here.
  */
-import { LANDMARKS, type LandmarkId } from './landmark-data';
+import { LANDMARKS, landmarksOf, type LandmarkId } from './landmark-data';
+import { activeZone } from './zone';
 import type { Machine } from './machines';
 
 export const BEACON_TYPE = 'beacon';
@@ -77,10 +78,21 @@ export const LANDMARK_LABELS: Record<LandmarkId, string> = {
   pumphouse: 'The Pumphouse',
   bone_orchard: 'The Bone Orchard',
   launch_platform: 'The Launch Platform',
+  mast_station: 'Mast Station',
+  lock_works: 'The Lock and Engine Works',
+  icebreaker: 'The Icebreaker',
+  saltfall: 'Saltfall',
+  glacier_camp: 'The Glacier Camp',
+  high_camp: 'High Camp',
 };
 
-/** Landmarks that count as places to reach (the Annex is part of the Vault). */
+/** Dust Basin landmarks that count as places to reach (the Annex is part of the Vault). */
 export const REACHABLE_LANDMARKS = LANDMARKS.filter((l) => l.id !== 'vault' && !l.sameAs);
+/** The same for the zone the player is in. */
+export const reachableLandmarks = () => {
+  const zone = activeZone();
+  return zone === 'basin' ? REACHABLE_LANDMARKS : landmarksOf(zone).filter((l) => !l.sameAs);
+};
 
 /** What the compass strip marks for a world (the caller checks that the Compass is worn). */
 export function compassMarkers(w: {
@@ -88,10 +100,9 @@ export function compassMarkers(w: {
   visited?: readonly string[];
   bags?: readonly { id: number; x: number; y?: number; z: number }[];
 }): Marker[] {
-  const out: Marker[] = [
-    { kind: 'home', key: 'home', x: 0, z: 0, label: 'Home: Vault Nine', color: '#f3d98b' },
-  ];
-  for (const l of REACHABLE_LANDMARKS)
+  const home = activeZone() === 'frost' ? 'Home: the Seed Ark' : 'Home: Vault Nine';
+  const out: Marker[] = [{ kind: 'home', key: 'home', x: 0, z: 0, label: home, color: '#f3d98b' }];
+  for (const l of reachableLandmarks())
     if ((w.visited ?? []).includes(l.id))
       out.push({
         kind: 'landmark',
