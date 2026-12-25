@@ -25,7 +25,7 @@ New World starts in Vault Nine, bay 7 (Dust Basin). Walk out through the airlock
 
 Landmark models live in `public/models/landmarks` (Blender exports with textures shrunk by `tools/shrink_glb_textures.py`; the Vault exit was opened with `tools/patch_vault_exit.py`). Layout and pads: `src/sim/landmark-data.ts`. Caches: `src/sim/caches.ts`.
 
-The Lantern (outside and inside) is built by `art/tools/lm_lantern.py`; run `tools/pack_glb.mjs` and then `MAX_SIZE=2048 python tools/shrink_glb_textures.py` on its two exports. The Pumphouse's doorway and windows were opened in the shipped model with `tools/patch_pumphouse.mjs` (run it again after any re-export). In landmark models, meshes named `col_*` are invisible collision and names containing `treads` are not solid.
+The Lantern (outside and inside) is built by `art/tools/lm_lantern.py`; run `tools/pack_glb.mjs` and then `MAX_SIZE=2048 python tools/shrink_glb_textures.py` on its two exports. The Pumphouse's doorway and windows were opened in the shipped model with `tools/patch_pumphouse.mjs` (run it again after any re-export). In landmark models, meshes named `col_*` are invisible collision and names containing `treads` are not solid. The Launch Platform's control booth alone is rebuilt by `art/tools/lm_booth.py` (shrink at the default size), then put into the shipped model with `node tools/splice_node.mjs public/models/landmarks/lm_launch_platform.glb <lm_booth.glb> lp_booth`.
 
 ## Architecture
 

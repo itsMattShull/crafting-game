@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'You can now walk into the control booth beside the Launch Platform.',
   'You can now go inside the Lantern and climb its spiral stair to the lamp room and balcony, with something to find on the way up. The Pumphouse door, which was walled up inside, now lets you in.',
   'Smoother frame rate: Medium quality now holds 60 FPS on a GTX 1660 at 3440x1440, and the game no longer freezes for a moment the first time a landmark or machine comes into view. The FPS badge also shows the slowest recent frame ("low"), so hitches show up.',
   'New Hen Coop (Q, Life, level 2 Animal Habitat), buildable anywhere: dust hens peck, scratch and preen round it, cock their heads at you, run off flapping if you rush them and go in up the ramp at night. One hen comes at once and up to four join. Take Eggs and Feathers from its nest boxes, and cook eggs at the Kitchen into Fried Eggs, Potato & Egg Hash or Honey Egg Custard.',
