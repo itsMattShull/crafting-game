@@ -1074,7 +1074,6 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (m.off) delete m.off;
       else m.off = true;
       applyPower(state.machines);
-      if (zoneOf(state) === 'frost') stepFrost(state, SIM_DT);
       return true;
     }
     case 'setBeacon': {
@@ -1241,6 +1240,8 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   state.tick++;
   // the zone's energy budget decides which machines run (all or none of the energy users)
   applyPower(state.machines);
+  // the cold freezes what no heater reaches, and times the surges
+  if (zoneOf(state) === 'frost') stepFrost(state, SIM_DT);
   stepProduction(state.machines, state.containers, SIM_DT, state.growRate, state.seed);
   // Nursery trees inside a busy Pollinator Hive's radius grow faster
   const hives = busyHives(state.machines);

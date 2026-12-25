@@ -980,6 +980,7 @@ const containerUI = createContainerUI(document.body, {
       };
     }
     const lvl = levelOfMachine(m);
+    if (m.frozen) return { status: FROZEN_STATUS };
     if (!m.working)
       return { status: "No power: the zone's machines need more energy than its generators make" };
     if (isHive(m)) return { status: hiveStatus(m) };
@@ -1098,6 +1099,7 @@ function listenForDestroyers() {
     }
   }
 }
+const FROZEN_STATUS = 'Frozen: it stands still until a heater reaches it. Nothing is damaged';
 /** The Assembler's status line and its parts to pick from. */
 function assemblerInfo(m: Machine): MachineInfo {
   const s = assemblerState(m, world.machines, world.structures, world.containers);
@@ -2296,6 +2298,7 @@ function algaeStatus(m: Machine): string {
 function machineText(m: Machine | null): string {
   if (!m) return '';
   const d = MACHINE_DATA[m.type];
+  if (m.frozen) return `${d.label} · Frozen: it needs a heater within reach`;
   const parts = [`${d.label}${d.level ? ` · level ${d.level}` : ''}`];
   if (isBeacon(m)) parts[0] = `Beacon · ${beaconName(m, world.machines)} · E name and colour`;
   if (isBed(m))
@@ -2874,9 +2877,7 @@ function frame(now: number) {
     const c = bag || isMenuOpen() || buildMode ? null : caches.aim(camera.position, fwd);
     const g = bag || c || isMenuOpen() || buildMode ? null : groundAim();
     let text = '';
-    const stood = frost && !bag && !c && !g && !isMenuOpen() && !buildMode ? currentAim().machine : null;
-    if (stood?.frozen) text = `${MACHINE_DATA[stood.type].label} · Frozen: it needs a heater within reach`;
-    else if (bag) text = 'E  Open your dropped bag';
+    if (bag) text = 'E  Open your dropped bag';
     else if (c) {
       const opened = world.collected.includes(c.id);
       text = opened

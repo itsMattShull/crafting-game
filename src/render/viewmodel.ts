@@ -53,6 +53,8 @@ export class Viewmodel {
       .loadAsync(`${base}gear_fp_grapple.glb`)
       .then((g) => {
         this.grapple = attach(g.scene) ?? null;
+        // a bulky winch: a touch smaller about the grip, so it does not crowd the view
+        this.grapple?.matrix.premultiply(new THREE.Matrix4().makeScale(0.86, 0.86, 0.86));
         if (this.grapple) this.grapple.visible = this.tool === 'grapple';
         this.grappleMixer = new THREE.AnimationMixer(g.scene);
         for (const c of g.animations) this.grappleActions.set(c.name, this.grappleMixer.clipAction(c));
