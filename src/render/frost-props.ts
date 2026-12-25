@@ -11,6 +11,7 @@ import { hash2 } from '../sim/rng';
 import { healStart } from './healing';
 import { buildRocks, inRocks, planRocks, rockKit, type PropSolid } from './rocks';
 import { leafLod, tuftMaterial, vegMaterial, vegVariants, type VegKind, type VegPart } from './vegkit';
+import { frostTextures } from './frost-ground';
 import type { TerraformUniform } from './terrain';
 
 const materials = new Map<string, THREE.MeshStandardMaterial>();
@@ -31,12 +32,15 @@ function snowCapped(kind: 'rock' | 'ice' | 'drift', terraform: TerraformUniform)
   );
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTerraform = terraform;
+    const { pbr } = frostTextures();
+    shader.uniforms.tAlb = { value: pbr.albedo };
+    shader.uniforms.tNrm = { value: pbr.normal };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform float uTerraform;
-        varying vec3 vFrostW; varying float vFrostUp; varying float vFrostHold;`,
+        varying vec3 vFrostW; varying vec3 vFrostN; varying float vFrostHold;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -52,7 +56,7 @@ function snowCapped(kind: 'rock' | 'ice' | 'drift', terraform: TerraformUniform)
           vFrostHold = smoothstep(-0.12, 0.12, hold);
           ${kind === 'drift' ? '// thawed drifts shrink away entirely (no flat white scraps left behind)\n          transformed *= vFrostHold;' : ''}
           vFrostW = (fw * vec4(transformed, 1.0)).xyz;
-          vFrostUp = normalize(mat3(fw) * normal).y;
+          vFrostN = normalize(mat3(fw) * normal);
         }`,
       );
     if (kind === 'drift') return;
@@ -60,7 +64,17 @@ function snowCapped(kind: 'rock' | 'ice' | 'drift', terraform: TerraformUniform)
       .replace(
         '#include <common>',
         `#include <common>
-        varying vec3 vFrostW; varying float vFrostUp; varying float vFrostHold;
+        varying vec3 vFrostW; varying vec3 vFrostN; varying float vFrostHold;
+        uniform highp sampler2DArray tAlb; uniform highp sampler2DArray tNrm;
+        // the zone's rock or ice map wrapped round the stone from three sides
+        vec3 frostBlend() {
+          vec3 w = pow(abs(normalize(vFrostN)), vec3(4.0));
+          return w / (w.x + w.y + w.z);
+        }
+        vec3 frostMap(vec3 p, vec3 w) {
+          return texture(tAlb, vec3(p.zy, LAYER)).rgb * w.x + texture(tAlb, vec3(p.xz, LAYER)).rgb * w.y +
+            texture(tAlb, vec3(p.xy, LAYER)).rgb * w.z;
+        }
         float frostHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
         float frostNoise(vec3 p) {
           vec3 i = floor(p), f = fract(p);
@@ -75,21 +89,38 @@ function snowCapped(kind: 'rock' | 'ice' | 'drift', terraform: TerraformUniform)
         '#include <color_fragment>',
         `#include <color_fragment>
         float fn = frostNoise(vFrostW * 2.1), fn2 = frostNoise(vFrostW * 7.3);
+        vec3 fw3 = frostBlend();
+        vec3 fmap = frostMap(vFrostW * ${kind === 'rock' ? '0.42' : '0.3'}, fw3);
         ${
           kind === 'rock'
             ? `// the kit's rusty stone read as cold grey gneiss
         float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb = mix(vec3(0.055, 0.062, 0.078), vec3(0.2, 0.215, 0.245), clamp(lum * 2.4, 0.0, 1.0)) * (0.75 + 0.5 * fn2);`
-            : `diffuseColor.rgb *= 0.72 + 0.5 * frostNoise(vFrostW * vec3(1.1, 3.4, 1.1));
+        diffuseColor.rgb = fmap * (0.7 + 1.1 * clamp(lum * 2.4, 0.0, 1.0)) * (0.85 + 0.3 * fn);`
+            : `diffuseColor.rgb = mix(diffuseColor.rgb, fmap * 1.5 + 0.04, 0.6) * (0.8 + 0.4 * frostNoise(vFrostW * vec3(1.1, 3.4, 1.1)));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7, 0.8, 0.86), smoothstep(0.62, 0.8, fn) * 0.55);`
         }
-        float cap = smoothstep(0.45, 0.72, vFrostUp + (fn - 0.5) * 0.5) * vFrostHold;
+        float cap = smoothstep(0.45, 0.72, normalize(vFrostN).y + (fn - 0.5) * 0.5 + (fn2 - 0.5) * 0.22) * vFrostHold;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.68, 0.74, 0.82) * (0.93 + 0.14 * fn2), cap);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          // cracks and grain from the map, so the flat facets do not read as flat up close
+          vec3 p = vFrostW * ${kind === 'rock' ? '0.42' : '0.3'};
+          vec3 nx = texture(tNrm, vec3(p.zy, LAYER)).xyz * 2.0 - 1.0;
+          vec3 ny = texture(tNrm, vec3(p.xz, LAYER)).xyz * 2.0 - 1.0;
+          vec3 nz = texture(tNrm, vec3(p.xy, LAYER)).xyz * 2.0 - 1.0;
+          vec3 pn = vec3(0.0, nx.y, nx.x) * fw3.x + vec3(ny.x, 0.0, -ny.y) * fw3.y + vec3(nz.x, nz.y, 0.0) * fw3.z;
+          normal = normalize(normal + mat3(viewMatrix) * pn * (1.3 - cap));
+        }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.7, cap);',
       );
+    // texture layers in FROST_LAYERS order: 1 ice, 2 rock
+    shader.fragmentShader = shader.fragmentShader.replaceAll('LAYER', kind === 'rock' ? '2.0' : '1.0');
   };
   m.customProgramCacheKey = () => `frost-${kind}`;
   materials.set(kind, m);

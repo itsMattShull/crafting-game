@@ -11,13 +11,17 @@ import type { TerraformUniform } from './terrain';
 
 let shared: { detail: THREE.Texture; pbr: ReturnType<typeof loadTerrainTextures> } | null = null;
 
+/** The zone's ground maps (and the detail noise), loaded once and shared with the props. */
+export function frostTextures() {
+  return (shared ??= { detail: makeDetailTexture(), pbr: loadTerrainTextures('frost-spine', FROST_LAYERS) });
+}
+
 /** `nearRect` makes the far-terrain variant, which skips the square where the detailed chunks are loaded. */
 export function makeFrostMaterial(
   terraform: TerraformUniform,
   nearRect?: THREE.Vector4,
 ): THREE.MeshStandardMaterial {
-  shared ??= { detail: makeDetailTexture(), pbr: loadTerrainTextures('frost-spine', FROST_LAYERS) };
-  const { detail, pbr } = shared;
+  const { detail, pbr } = frostTextures();
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, metalness: 0 });
   mat.defines = nearRect ? { FAR_TERRAIN: '' } : {};
   mat.customProgramCacheKey = () => (nearRect ? 'frost-far' : 'frost-ground');
