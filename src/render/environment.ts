@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { activeZone } from '../sim/zone';
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const C = (hex: number) => new THREE.Color(hex);
@@ -44,6 +45,42 @@ const GREEN = {
 };
 const MOON = C(0x9db8ff);
 
+/** Frost Spine: a hard, colourless cold while frozen; a crisp northern summer once thawed. The sun rides lower. */
+const FROZEN: typeof RUINED = {
+  zenith: C(0x42566e),
+  horizon: C(0xaebccb),
+  sunColor: C(0xfff0e0),
+  sunIntensity: 2.3,
+  hemiSky: C(0x9fb4d0),
+  hemiGround: C(0x6b7484),
+  hemiIntensity: 0.8,
+  fogDensity: 0.0038,
+  exposure: 0.84,
+  bloom: 0.2,
+  sat: 0.86,
+  nightZenith: C(0x030812),
+  nightHorizon: C(0x101c2e),
+  twilight: C(0xff7a4a),
+  stars: 0.8,
+};
+const THAWED: typeof GREEN = {
+  zenith: C(0x2a6cb8),
+  horizon: C(0xc4dcea),
+  sunColor: C(0xffedc8),
+  sunIntensity: 3.0,
+  hemiSky: C(0xa4c8ee),
+  hemiGround: C(0x55603f),
+  hemiIntensity: 0.85,
+  fogDensity: 0.0026,
+  exposure: 0.95,
+  bloom: 0.16,
+  sat: 1.08,
+  nightZenith: C(0x030a1a),
+  nightHorizon: C(0x0c1c2e),
+  twilight: C(0xff9a52),
+  stars: 1,
+};
+
 export interface Environment {
   sun: THREE.DirectionalLight;
   grade: { sat: number; bloom: number; exposure: number };
@@ -61,6 +98,11 @@ export interface Environment {
 }
 
 export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Environment {
+  // one zone per page load (sim/zone.ts)
+  const frost = activeZone() === 'frost';
+  const ruined = frost ? FROZEN : RUINED;
+  const green = frost ? THAWED : GREEN;
+  const sunHeight = frost ? 0.6 : 0.85;
   const fog = new THREE.FogExp2(0xffffff, 0.01);
   scene.fog = fog;
 
@@ -81,6 +123,7 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       uStars: { value: 1 },
       uTime: { value: 0 },
       uCloud: { value: 0.5 },
+      uAurora: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -91,7 +134,7 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uZenith, uHorizon, uSunDir, uMoonDir, uSunColor;
-      uniform float uHaze, uNight, uStars, uTime, uCloud;
+      uniform float uHaze, uNight, uStars, uTime, uCloud, uAurora;
       varying vec3 vDir;
       float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
       float vh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -135,6 +178,22 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
         float r = hash(id);
         float star = step(0.9955, r) * smoothstep(0.55, 0.0, length(fract(sp) - 0.5)) * (0.5 + 1.5 * hash(id + 7.0));
         col += vec3(0.85, 0.9, 1.0) * star * uNight * uStars * smoothstep(0.02, 0.25, d.y) * 1.3;
+        // northern lights: two slow curtains, green at the foot fading to violet, only over the frost zone
+        if (uAurora > 0.001 && d.y > 0.03) {
+          vec3 au = vec3(0.0);
+          float az = atan(d.x, -d.z);
+          for (int i = 0; i < 2; i++) {
+            float fi = float(i);
+            float wave = fbm(vec2(az * (1.6 + fi) + uTime * 0.012 * (1.0 + fi), fi * 7.3 + uTime * 0.006));
+            float base = 0.14 + fi * 0.16 + (wave - 0.5) * 0.3;
+            float up = d.y - base;
+            float curtain = smoothstep(-0.015, 0.015, up) * exp(-max(up, 0.0) * (7.0 - fi * 2.0));
+            float rays = 0.35 + 0.65 * smoothstep(0.35, 0.75, vn(vec2(az * 38.0 + wave * 9.0 - uTime * 0.11, fi * 3.0 + uTime * 0.05)));
+            float patchy = smoothstep(0.3, 0.62, fbm(vec2(az * 2.3 - uTime * 0.008, 4.0 + fi * 11.0)));
+            au += mix(vec3(0.1, 0.95, 0.5), vec3(0.4, 0.25, 0.85), smoothstep(0.02, 0.28, up)) * curtain * rays * patchy;
+          }
+          col += au * uAurora * uNight * 0.62;
+        }
         // moon + halo
         float m = max(dot(d, uMoonDir), 0.0);
         // a small, soft moon: bright enough to read as the moon, not so bright that bloom turns it into a sun
@@ -212,7 +271,7 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       const e = t * t * (3 - 2 * t);
       // sun path: rises at 6, sets at 18, slightly tilted so shadows are never straight down
       const ang = ((hour - 6) / 24) * Math.PI * 2;
-      sunDir.set(Math.cos(ang), Math.sin(ang) * 0.85, 0.42).normalize();
+      sunDir.set(Math.cos(ang), Math.sin(ang) * sunHeight, 0.42).normalize();
       moonDir.copy(sunDir).negate();
       const sy = sunDir.y;
       const dayF = smooth(-0.12, 0.25, sy);
@@ -221,32 +280,33 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       env.night = nightF;
 
       // sky colours: day palette -> night palette, warm tint near the horizon at dawn/dusk
-      day.copy(RUINED.zenith).lerp(GREEN.zenith, e);
-      night.copy(RUINED.nightZenith).lerp(GREEN.nightZenith, e);
+      day.copy(ruined.zenith).lerp(green.zenith, e);
+      night.copy(ruined.nightZenith).lerp(green.nightZenith, e);
       env.zenith.copy(night).lerp(day, dayF);
-      day.copy(RUINED.horizon).lerp(GREEN.horizon, e);
-      night.copy(RUINED.nightHorizon).lerp(GREEN.nightHorizon, e);
+      day.copy(ruined.horizon).lerp(green.horizon, e);
+      night.copy(ruined.nightHorizon).lerp(green.nightHorizon, e);
       env.horizon.copy(night).lerp(day, dayF);
-      orange.copy(RUINED.twilight).lerp(GREEN.twilight, e);
+      orange.copy(ruined.twilight).lerp(green.twilight, e);
       env.horizon.lerp(orange, twi * 0.65);
       env.zenith.lerp(tmp.copy(orange).multiplyScalar(0.25), twi * 0.2);
       fog.color.copy(env.horizon).multiplyScalar(0.96);
-      fog.density = lerp(RUINED.fogDensity, GREEN.fogDensity, e) * (1 + nightF * 0.25);
+      fog.density = lerp(ruined.fogDensity, green.fogDensity, e) * (1 + nightF * 0.25);
       skyMat.uniforms.uHaze.value = 1 - e;
       skyMat.uniforms.uNight.value = nightF;
-      skyMat.uniforms.uStars.value = lerp(RUINED.stars, GREEN.stars, e);
+      skyMat.uniforms.uStars.value = lerp(ruined.stars, green.stars, e);
       skyMat.uniforms.uTime.value = performance.now() / 1000;
       skyMat.uniforms.uCloud.value = e;
+      skyMat.uniforms.uAurora.value = frost ? lerp(0.55, 1, e) : 0;
 
       env.sunColor
-        .copy(RUINED.sunColor)
-        .lerp(GREEN.sunColor, e)
+        .copy(ruined.sunColor)
+        .lerp(green.sunColor, e)
         .lerp(orange, twi * 0.7);
       // one directional light: the sun by day, the moon by night
       // after sunset a low warm "afterglow" keeps raking the ground (light dir clamped just above the horizon)
       // (Matt, 2026-12-17: the afterglow lit the ground like day well into the night; it now fades within the hour)
       const useSun = sy > -0.12;
-      const sunBase = lerp(RUINED.sunIntensity, GREEN.sunIntensity, e);
+      const sunBase = lerp(ruined.sunIntensity, green.sunIntensity, e);
       const sunI = sunBase * Math.max(smooth(-0.04, 0.09, sy), 0.18 * smooth(-0.12, -0.03, sy));
       const moonI = 0.32 * smooth(-0.12, -0.3, sy);
       sun.color.copy(useSun ? env.sunColor : MOON);
@@ -274,17 +334,17 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       sun.target.position.copy(snapped);
 
       hemi.color
-        .copy(RUINED.hemiSky)
-        .lerp(GREEN.hemiSky, e)
+        .copy(ruined.hemiSky)
+        .lerp(green.hemiSky, e)
         .lerp(tmp.set(0x2a3f78), nightF * 0.85)
         .lerp(tmp.set(0x6477b0), twi * 0.4 * (1 - nightF)); // cool sky fill so dusk shadows are not one flat red
       hemi.groundColor
-        .copy(RUINED.hemiGround)
-        .lerp(GREEN.hemiGround, e)
+        .copy(ruined.hemiGround)
+        .lerp(green.hemiGround, e)
         .multiplyScalar(lerp(0.4, 1, dayF))
         .lerp(tmp.copy(orange).multiplyScalar(0.55), twi * 0.7); // warm dusk bounce off the ground
       hemi.intensity =
-        lerp(RUINED.hemiIntensity, GREEN.hemiIntensity, e) * lerp(0.3, 0.6, dayF) * (1 + twi * 1.7);
+        lerp(ruined.hemiIntensity, green.hemiIntensity, e) * lerp(0.3, 0.6, dayF) * (1 + twi * 1.7);
 
       sky.position.copy(focus);
       // re-bake reflections when the sky has changed enough (throttled)
@@ -299,9 +359,9 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
         iblTarget = next;
       }
       scene.environmentIntensity = (lerp(0.55, 0.95, dayF) + twi * 0.35) * lerp(0.75, 1, e);
-      env.grade.sat = lerp(RUINED.sat, GREEN.sat, e) * lerp(0.85, 1, dayF);
-      env.grade.bloom = lerp(RUINED.bloom, GREEN.bloom, e) + nightF * 0.04;
-      env.grade.exposure = lerp(RUINED.exposure, GREEN.exposure, e) * lerp(1.12, 1, dayF) * (1 + twi * 0.3);
+      env.grade.sat = lerp(ruined.sat, green.sat, e) * lerp(0.85, 1, dayF);
+      env.grade.bloom = lerp(ruined.bloom, green.bloom, e) + nightF * 0.04;
+      env.grade.exposure = lerp(ruined.exposure, green.exposure, e) * lerp(1.12, 1, dayF) * (1 + twi * 0.3);
     },
   };
   return env;

@@ -121,6 +121,32 @@ function drips(seconds: number, rng: Rng, rate: number): Buf {
   return out;
 }
 
+/** Deep, sliding groans of ice under strain, each opening with a dull crack. */
+function iceGroans(out: Buf, rng: Rng, at: number[], level: number) {
+  for (const t0 of at) {
+    const len = rng.range(0.9, 1.7);
+    const f = rng.range(95, 170);
+    const groan = D.chirp(
+      f,
+      f * rng.range(0.55, 0.75),
+      len,
+      (t) => Math.sin((Math.PI * t) / len) ** 2,
+      0.05,
+      9,
+    );
+    D.mixInto(out, D.bp(groan, f * 1.6, 2), t0, level);
+    D.mixInto(
+      out,
+      D.lp(
+        D.mul(D.white(0.25, rng), (t) => Math.exp(-t / 0.035)),
+        700,
+      ),
+      t0,
+      level * 0.9,
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // ambience
 // ---------------------------------------------------------------------------------------------
@@ -154,6 +180,61 @@ const ambience: SoundDef[] = [
         D.mixInto(out, D.bp(creak, 420, 4), at, 0.05);
       }
       return finishLoop(out, 0.5);
+    },
+  },
+  {
+    id: 'amb-frost-day',
+    category: 'Ambience',
+    title: 'Frost Spine, frozen day',
+    desc: 'A clean, hard wind with spindrift hissing over the crust, and now and then the sea ice groaning.',
+    loop: true,
+    make: () => {
+      const T = 16;
+      const out = wind(T, 111, { lo: 380, hi: 1700, q: 1.4, gust: 1.5, rumble: 0.45, hiss: 0.7 });
+      iceGroans(out, new Rng(112), [4.1, 11.8], 0.16);
+      return finishLoop(out, 0.5);
+    },
+  },
+  {
+    id: 'amb-frost-night',
+    category: 'Ambience',
+    title: 'Frost Spine, frozen night',
+    desc: 'Lower, whistling wind. The ice ticks and groans as it tightens in the cold.',
+    loop: true,
+    make: () => {
+      const T = 18;
+      const rng = new Rng(121);
+      const out = wind(T, 121, { lo: 200, hi: 800, q: 2.2, gust: 1.2, rumble: 0.6, hiss: 0.25 });
+      iceGroans(out, rng, [2.6, 8.4, 14.2], 0.22);
+      for (let i = 0; i < 14; i++)
+        D.mixInto(
+          out,
+          D.bell(rng.range(1400, 3400), 0.12, 1, [1, 2.7], [1, 0.3]),
+          rng.range(0, T - 0.3),
+          rng.range(0.008, 0.03),
+        );
+      return finishLoop(out, 0.45);
+    },
+  },
+  {
+    id: 'amb-frost-thaw',
+    category: 'Ambience',
+    title: 'Frost Spine, thawing',
+    desc: 'A softer breeze, meltwater running under the ice, steady drips and the odd floe knocking.',
+    loop: true,
+    make: () => {
+      const T = 16;
+      const rng = new Rng(131);
+      const out = wind(T, 131, { lo: 320, hi: 1100, gust: 0.7, rumble: 0.3, hiss: 0.15 });
+      D.scale(out, 0.6);
+      const stream = D.mul(
+        D.bp(D.pink(T, new Rng(132)), (t) => 900 + 320 * sinLfo(t, 0.17), 0.7),
+        (t) => 0.16 * (0.65 + 0.35 * sinLfo(t, 0.13)),
+      );
+      D.mixInto(out, stream, 0, 1);
+      D.mixInto(out, drips(T, rng, 1.8).subarray(0, out.length), 0, 0.022);
+      iceGroans(out, rng, [6.5, 13.1], 0.12);
+      return finishLoop(out, 0.42);
     },
   },
   {
