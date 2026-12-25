@@ -31,6 +31,9 @@ export interface CacheSite {
   log?: LogId;
 }
 
+/** The locker up the Lantern. */
+const TOWER_LOOT: Items = { circuit: 2, cell: 2, alloy: 2, water_flask: 1, oxygen_canister: 1 };
+
 /** What a log's Warden Cache holds besides the log itself. */
 const LOG_LOOT: Items = { alloy: 2, circuit: 1, cell: 1 };
 
@@ -259,6 +262,21 @@ export function cacheSites(seed: number): CacheSite[] {
   LANDMARKS.forEach((l, i) => {
     if (l.id !== 'vault' && !l.sameAs) mounds(l.x, l.z, 45, 130, LANDMARK_MOUNDS, 10 + i);
   });
+  // 8. a locker on the Lantern's upper landing, for whoever makes the climb (lm_lantern.py's second landing).
+  //    Appended last so earlier cache ids keep their meaning.
+  {
+    const def = LANDMARK_BY_ID.lantern;
+    const [x, z] = localToWorld(def, -2.0, 1.41);
+    out.push({
+      id: out.length + 1,
+      kind: 'field_locker',
+      x,
+      z,
+      y: landmarkFloor('lantern', seed) + 0.02 + 23.06,
+      rot: def.rot + 2.18,
+      loot: { ...TOWER_LOOT },
+    });
+  }
   cache.set(seed, out);
   return out;
 }

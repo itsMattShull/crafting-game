@@ -100,8 +100,11 @@ class Kit:
         for o in objs: o.select_set(True)
         bpy.context.view_layer.objects.active = objs[0]
         p = os.path.join(ROOT, "export", fname)
-        bpy.ops.export_scene.gltf(filepath=p, use_selection=True, export_format='GLB', export_apply=True,
-                                  export_meshopt_compression_enable=True)
+        kw = dict(filepath=p, use_selection=True, export_format='GLB', export_apply=True)
+        try:
+            bpy.ops.export_scene.gltf(export_meshopt_compression_enable=True, **kw)
+        except TypeError:   # the bpy module's exporter has no meshopt: run tools/pack_glb.mjs on the result
+            bpy.ops.export_scene.gltf(**kw)
         return os.path.getsize(p)
 
     def stage(self, ground_r=60, sky=None, sky_str=0.9, sun=(1.0, 0.55, 0.28), sun_e=2.2,

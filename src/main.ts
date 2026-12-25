@@ -105,7 +105,7 @@ import { viPerSecond } from './sim/vitality';
 import { createBackpack } from './ui/backpack';
 import { createArkConsole, createComingSoon, createLogReader } from './ui/lore';
 import { ARK_COST, LOG_COUNT, WARDEN_KEY, type LogId } from './sim/lore';
-import { ANNEX_DOOR } from './render/landmarks';
+import { ANNEX_DOOR, INTERIOR_LAMPS } from './render/landmarks';
 import { SeedArk } from './render/ark';
 import './ui/ui.css';
 import {
@@ -2321,13 +2321,8 @@ let gameClock = 0;
 const hourText = (h: number) =>
   `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
 const lampSort: { d: number; i: number }[] = [];
-// interior lamps of the Vault hall and airlock (model-local x, y, z); they only reach the player when he is inside
-const VAULT_LAMPS = [
-  [0, 2.5, -2.2],
-  [0.6, 2.5, 1.6],
-  [0, 2.4, 6],
-];
-const vaultLampPos: [number, number, number][] = [];
+// landmark interior lamps (render/landmarks.ts), in world space; they only reach the player when they are inside
+const interiorLampPos = INTERIOR_LAMPS.map((l) => landmarks.point(l.landmark, ...l.at));
 /** lampSort indices from here up are lamps the player built (entries of lampAt) */
 const LAMP_BASE = 1_000_000;
 const lampAt: { p: [number, number, number]; post: boolean }[] = [];
@@ -2526,11 +2521,13 @@ function frame(now: number) {
   world.structures.forEach((s, i) =>
     lampSort.push({ d: Math.hypot(s.x - camera.position.x, s.z - camera.position.z), i }),
   );
-  VAULT_LAMPS.forEach((p, k) => {
-    const [x, y, z] = landmarks.vaultPoint(p[0], p[1], p[2]);
-    vaultLampPos[k] = [x, y, z];
-    lampSort.push({ d: Math.hypot(x - camera.position.x, z - camera.position.z), i: -1 - k });
-  });
+  // by true distance, so the Lantern's floors each get their own light
+  interiorLampPos.forEach(([x, y, z], k) =>
+    lampSort.push({
+      d: Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z),
+      i: -1 - k,
+    }),
+  );
   // lamps the player built: a real light for the nearest few, the rest glow on their own (render/decor.ts)
   lampAt.length = 0;
   for (const m of world.machines) {
@@ -2553,9 +2550,9 @@ function frame(now: number) {
       l.position.set(a.p[0], a.p[1], a.p[2]);
       l.intensity = a.post ? 3 + env.night * 13 : 1.5 + env.night * 7;
     } else if (e && e.i < 0) {
-      const p = vaultLampPos[-1 - e.i];
+      const p = interiorLampPos[-1 - e.i];
       l.position.set(p[0], p[1], p[2]);
-      l.intensity = 45;
+      l.intensity = INTERIOR_LAMPS[-1 - e.i].intensity;
     } else if (e) {
       const s = world.structures[e.i];
       l.position.set(s.x, s.y + PIECES[s.type].h - 0.5, s.z);

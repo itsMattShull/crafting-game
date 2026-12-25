@@ -40,7 +40,9 @@ export interface LandmarkInstance {
 /** Placeholder dressing replaced by the shared rock kit. */
 const DROP_MATERIALS = /^lm_concrete_dark_sur$/;
 const NOT_SOLID =
-  /glass|lights|screen|^airlock_door|^annex_door|^lantern_door|^ph_door|lens|rime_plug_rock|bo_char|warden_key|beacons/i;
+  /glass|lights|screen|treads|^airlock_door|^annex_door|^lantern_door|^ph_door|lens|rime_plug_rock|bo_char|warden_key|beacons/i;
+/** Collision-only meshes in a model (the smooth ramp under the Lantern's stair, its rails): solid but never drawn. */
+const COLLISION_ONLY = /^col_/i;
 
 /**
  * Doors of the far landmarks open on their own when the player walks up (Matt, 2026-12-17): the Lantern's blast
@@ -59,6 +61,30 @@ const AUTO_DOOR_RADIUS = 4.5;
 /** Centre of the Vault Annex doorway in vault-model (x, z): the hall's north wall. */
 export const ANNEX_DOOR: [number, number] = [-2.2, -4.7];
 const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Warm lamps inside landmarks, at model-local (x, y, z) beside the lamp fittings in the models (lm_lantern.py,
+ * lm_pumphouse.py). The game lends them lights from its small pool when the player is close.
+ */
+export const INTERIOR_LAMPS: { landmark: LandmarkId; at: [number, number, number]; intensity: number }[] = [
+  // Vault hall and airlock
+  { landmark: 'vault', at: [0, 2.5, -2.2], intensity: 45 },
+  { landmark: 'vault', at: [0.6, 2.5, 1.6], intensity: 45 },
+  { landmark: 'vault', at: [0, 2.4, 6], intensity: 45 },
+  // Lantern: ground floor hall, up the stair, both landings and the lamp room
+  { landmark: 'lantern', at: [0, 6.4, -2.4], intensity: 32 },
+  { landmark: 'lantern', at: [0, 5.8, 2.2], intensity: 32 },
+  { landmark: 'lantern', at: [-2.0, 12.2, -0.4], intensity: 22 },
+  { landmark: 'lantern', at: [-0.1, 15.0, -2.3], intensity: 18 },
+  { landmark: 'lantern', at: [0, 22.3, 1.9], intensity: 22 },
+  { landmark: 'lantern', at: [-1.6, 25.0, 0.9], intensity: 18 },
+  { landmark: 'lantern', at: [-1.6, 29.6, 0.3], intensity: 22 },
+  { landmark: 'lantern', at: [0, 33.0, 1.7], intensity: 6 },
+  // Pumphouse pump room
+  { landmark: 'pumphouse', at: [7.24, 3.45, 5.15], intensity: 30 },
+  { landmark: 'pumphouse', at: [7.74, 3.45, 3.21], intensity: 26 },
+  { landmark: 'pumphouse', at: [3.7, 3.25, 5.68], intensity: 26 },
+];
 
 function patchFog(mat: THREE.Material, scale: number) {
   const m = mat as THREE.MeshStandardMaterial;
@@ -176,6 +202,10 @@ export class Landmarks {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
         const mat = m.material as THREE.MeshStandardMaterial;
+        if (COLLISION_ONLY.test(m.name)) {
+          m.visible = false;
+          return;
+        }
         m.castShadow = !mat.transparent && i === 0;
         m.receiveShadow = !mat.transparent;
         m.frustumCulled = true;
@@ -360,8 +390,12 @@ export class Landmarks {
     if (this.glow) {
       const pulse = 0.75 + 0.25 * Math.sin(time * 1.1);
       // kept soft (Matt, 2026-12-17: the old 90 m glow and hot lens bloomed into odd rays at night)
-      (this.glow.material as THREE.SpriteMaterial).opacity = (0.25 + night * 0.3) * pulse;
-      if (this.lensMat) this.lensMat.emissiveIntensity = 1.4 + night * 1.2 + pulse * 0.4;
+      // the glow is for seeing the lamp from far off: it fades away as the player climbs up to it
+      const g = this.glow.position;
+      const away = THREE.MathUtils.smoothstep(Math.hypot(g.x - px, g.z - pz), 8, 30);
+      (this.glow.material as THREE.SpriteMaterial).opacity = (0.25 + night * 0.3) * pulse * away;
+      if (this.lensMat)
+        this.lensMat.emissiveIntensity = (1.4 + night * 1.2 + pulse * 0.4) * (0.2 + 0.8 * away);
     }
     void this.lens;
   }
@@ -380,10 +414,15 @@ export class Landmarks {
     if (this.wardenKey) this.wardenKey.visible = !taken;
   }
 
+  /** World position of a point in a landmark's model space. */
+  point(id: LandmarkId, lx: number, ly: number, lz: number): [number, number, number] {
+    const l = this.items.get(id)!;
+    const [wx, wz] = localToWorld(l.def, lx, lz);
+    return [wx, l.floorY + 0.02 + ly, wz];
+  }
+
   /** World position of a vault-local point. */
   vaultPoint(lx: number, ly: number, lz: number): [number, number, number] {
-    const v = this.items.get('vault')!;
-    const [wx, wz] = localToWorld(v.def, lx, lz);
-    return [wx, v.floorY + 0.02 + ly, wz];
+    return this.point('vault', lx, ly, lz);
   }
 }

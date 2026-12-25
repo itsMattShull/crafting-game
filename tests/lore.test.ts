@@ -31,7 +31,9 @@ describe('Warden logs', () => {
     expect(logs.every((c) => c.kind === 'warden_cache')).toBe(true);
     // ids stay stable for older saves: the log caches are the last three
     expect(logs.map((c) => c.id)).toEqual([50, 51, 52]);
-    expect(sites.slice(52).every((c) => c.kind === 'dust_mound')).toBe(true);
+    expect(sites.slice(52, -1).every((c) => c.kind === 'dust_mound')).toBe(true);
+    // then the locker up the Lantern, appended after everything older saves know
+    expect(sites.at(-1)!.kind).toBe('field_locker');
   });
 
   it('places each log cache at its landmark', () => {
