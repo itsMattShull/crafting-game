@@ -36,6 +36,7 @@ import {
   levelOf,
   machineBox,
   nearMachine,
+  needsGrass,
   type CropKind,
   type Machine,
   type MachinePlacement,
@@ -1653,6 +1654,28 @@ const radiusRing = new RadiusRing((x, z) =>
   terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
 );
 scene.add(radiusRing.mesh);
+// placing a level 1 Animal Habitat: green discs round the Grass Spreaders show where it may stand
+const grassReach = Array.from(
+  { length: 8 },
+  () => new RadiusRing((x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed)), 0.14),
+);
+for (const r of grassReach) scene.add(r.mesh);
+function showGrassReach(on: boolean, t: number) {
+  const spreaders = on
+    ? world.machines
+        .filter((m) => MACHINE_DATA[m.type]?.family === 'grass')
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - camera.position.x, a.z - camera.position.z) -
+            Math.hypot(b.x - camera.position.x, b.z - camera.position.z),
+        )
+    : [];
+  grassReach.forEach((r, i) => {
+    const m = spreaders[i];
+    if (m) r.show(m.x, m.z, HABITAT_RADIUS, 0x7cf06a, t);
+    else r.hide();
+  });
+}
 const nearbyMarks = new NearbyMarks((x, z) =>
   terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
 );
@@ -1873,6 +1896,7 @@ addEventListener('mousedown', (e) => {
       });
       if (ok) audio.play('place-item', { pos: [ray.aimX, camera.position.y - 1, ray.aimZ] });
       else if (machinePlacement.valid) buildMenu.say('Not enough resources');
+      else if (machinePlacement.reason) buildMenu.say(machinePlacement.reason);
     }
     syncStructures();
     return;
@@ -2651,6 +2675,7 @@ function frame(now: number) {
     machinePlacement = null;
     machines.showGhost(null);
   }
+  showGrassReach(!!machinePlacement && needsGrass(machinePlacement.type), now / 1000);
   {
     // a Breather's air or a Grass Spreader's cover, drawn on the ground while placing or looking at one
     const src = machinePlacement ?? aim?.machine ?? null;

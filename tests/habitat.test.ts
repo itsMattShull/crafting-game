@@ -9,6 +9,7 @@ import {
   stepProduction,
 } from '../src/sim/production';
 import { RECIPE_BY_KEY } from '../src/sim/recipes';
+import { findMachinePlacement } from '../src/sim/machines';
 import { applyCommand, createWorld } from '../src/sim/world';
 
 function world() {
@@ -24,27 +25,40 @@ const run = (w: ReturnType<typeof world>, s: number) => {
 };
 
 describe('Animal Habitat', () => {
-  it('unlocks at 4 MVi and shows its 25 m range', () => {
-    expect(RECIPE_BY_KEY.get('machine:animal_habitat')!.unlock).toBe(4_000_000);
+  it('unlocks once the ground first greens (250 kVi) and shows its 25 m range', () => {
+    expect(RECIPE_BY_KEY.get('machine:animal_habitat')!.unlock).toBe(250_000);
     expect(groundRadius('animal_habitat')).toBe(HABITAT_RADIUS);
   });
 
-  it('needs a Grass Spreader in reach before any hopper comes out', () => {
+  it('can only be built within 25 m of a Grass Spreader, and a hopper comes out at once', () => {
     const w = world();
+    const p = findMachinePlacement(w, 'animal_habitat', -10, 20, 0);
+    expect(p.valid).toBe(false);
+    expect(p.reason).toMatch(/Grass Spreader/);
+    expect(place(w, 'animal_habitat', -10, 20)).toBe(false);
+    expect(place(w, 'grass_1', -2, 16)).toBe(true);
     expect(place(w, 'animal_habitat', -10, 20)).toBe(true);
     const h = habOf(w);
-    run(w, HOPPER_SECONDS * 2);
-    expect(hoppersOf(h)).toBe(0);
-    expect(place(w, 'grass_1', -2, 16)).toBe(true);
     expect(habitatGrass(w.machines, h)).toHaveLength(1);
     run(w, 1);
     expect(hoppersOf(h)).toBe(1);
   });
 
+  it('stops adding hoppers if its Grass Spreader is taken away', () => {
+    const w = world();
+    place(w, 'grass_1', -2, 16);
+    place(w, 'animal_habitat', -10, 20);
+    const h = habOf(w);
+    run(w, 1);
+    w.machines = w.machines.filter((m) => m.type !== 'grass_1');
+    run(w, HOPPER_SECONDS * 3);
+    expect(hoppersOf(h)).toBe(1);
+  });
+
   it('gains a hopper every few minutes up to four, and keeps them without power', () => {
     const w = world();
-    place(w, 'animal_habitat', -10, 20);
     place(w, 'grass_1', -2, 16);
+    place(w, 'animal_habitat', -10, 20);
     const h = habOf(w);
     run(w, HOPPER_SECONDS + 1);
     expect(hoppersOf(h)).toBe(2);
@@ -57,9 +71,7 @@ describe('Animal Habitat', () => {
 
   it('a Grass Spreader out of reach does not count', () => {
     const w = world();
-    place(w, 'animal_habitat', -10, 20);
-    const h = habOf(w);
     expect(place(w, 'grass_1', -10 + HABITAT_RADIUS + 4, 20)).toBe(true);
-    expect(habitatGrass(w.machines, h)).toHaveLength(0);
+    expect(findMachinePlacement(w, 'animal_habitat', -10, 20, 0).valid).toBe(false);
   });
 });

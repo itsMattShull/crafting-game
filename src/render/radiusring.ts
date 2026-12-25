@@ -11,7 +11,10 @@ export class RadiusRing {
   private readonly fill: THREE.Mesh;
   private readonly fillMat: THREE.MeshBasicMaterial;
 
-  constructor(private readonly heightAt: (x: number, z: number) => number) {
+  constructor(
+    private readonly heightAt: (x: number, z: number) => number,
+    fillOpacity = 0.045,
+  ) {
     this.mat = new THREE.MeshBasicMaterial({
       color: 0x8fe8ff,
       transparent: true,
@@ -23,7 +26,7 @@ export class RadiusRing {
     this.fillMat = new THREE.MeshBasicMaterial({
       color: 0x8fe8ff,
       transparent: true,
-      opacity: 0.045,
+      opacity: fillOpacity,
       depthWrite: false,
       side: THREE.DoubleSide,
       toneMapped: false,

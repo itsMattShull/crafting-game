@@ -174,6 +174,21 @@ export interface MachinePlacement {
   z: number;
   rot: 0 | 1 | 2 | 3;
   valid: boolean;
+  /** why it can't go here, when that isn't plain from the ghost (shown on a refused click) */
+  reason?: string;
+}
+
+/**
+ * The level 1 Animal Habitat must stand within HABITAT_RADIUS of a Grass Spreader, so its dune hoppers have grass to
+ * graze (Matt, 2026-12-24). The level 2 Hen Coop can go anywhere.
+ */
+export const HABITAT_RADIUS = 25;
+export const needsGrass = (t: MachineType) =>
+  MACHINE_DATA[t]?.family === 'animal_habitat' && (MACHINE_DATA[t].level || 1) === 1;
+export function grassInReach(machines: readonly Machine[], x: number, z: number): boolean {
+  return machines.some(
+    (m) => MACHINE_DATA[m.type]?.family === 'grass' && Math.hypot(m.x - x, m.z - z) < HABITAT_RADIUS,
+  );
 }
 
 interface MachineState {
@@ -404,6 +419,10 @@ export function findMachinePlacement(
       return p;
   }
   if (overlapsMachine(state.machines, box)) return p;
+  if (needsGrass(type) && !grassInReach(state.machines, x, z)) {
+    p.reason = `Build it within ${HABITAT_RADIUS} m of a Grass Spreader: the green areas show where`;
+    return p;
+  }
   p.valid = true;
   return p;
 }

@@ -16,7 +16,14 @@
 import { BASIC_RESOURCES, type Items } from './items';
 import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
 import { MACHINE_DATA } from './machine-defs';
-import { CROP_STAGE_SECONDS, PLANT_POT_GROW, growerOf, bedsOf, type Machine } from './machines';
+import {
+  CROP_STAGE_SECONDS,
+  HABITAT_RADIUS,
+  PLANT_POT_GROW,
+  growerOf,
+  bedsOf,
+  type Machine,
+} from './machines';
 import { hash2 } from './rng';
 import { inCobaltZone, inSeaGlassZone } from './resources';
 import { NURSERY_RADIUS } from './grove';
@@ -103,7 +110,7 @@ export const POLLEN_BOOST = 1.25;
  * stands inside that disc for them to graze. The first hopper comes out as soon as it works; one more joins every
  * HOPPER_SECONDS up to HOPPER_MAX. Without power or grass they stay in (render/habitat.ts draws them).
  */
-export const HABITAT_RADIUS = 25;
+export { HABITAT_RADIUS };
 export const HOPPER_MAX = 4;
 export const HOPPER_SECONDS = 180;
 
@@ -145,7 +152,9 @@ export function pollenAt(hives: readonly Machine[], x: number, z: number): numbe
   for (const h of hives) if (Math.hypot(h.x - x, h.z - z) < HIVE_RADIUS) return POLLEN_BOOST;
   return 1;
 }
-export const isHabitat = (m: Pick<Machine, 'type'>) => family(m) === 'animal_habitat';
+/** The level 1 Animal Habitat (the dune hoppers' warren); level 2 is the Hen Coop. */
+export const isHabitat = (m: Pick<Machine, 'type'>) =>
+  family(m) === 'animal_habitat' && levelOfMachine(m) === 1;
 /** The Grass Spreaders inside a Habitat's radius (its hoppers need at least one to graze). */
 export function habitatGrass(machines: readonly Machine[], hab: Pick<Machine, 'x' | 'z'>): Machine[] {
   return machines.filter((m) => isGrassSpreader(m) && Math.hypot(m.x - hab.x, m.z - hab.z) < HABITAT_RADIUS);
@@ -289,7 +298,7 @@ export function stepProduction(
         addTo(box, 'honey', 1);
         m.honey = 0;
       }
-    } else if (fam === 'animal_habitat') {
+    } else if (isHabitat(m)) {
       // no grass in reach: no new hoppers (the ones already living here stay)
       if (habitatGrass(machines, m).length === 0) {
         m.progress = 0;
@@ -369,6 +378,6 @@ export function groundRadius(type: string): number {
   if (d.family === 'sapling_nursery') return NURSERY_RADIUS;
   if (d.family === 'pollinator_hive') return HIVE_RADIUS;
   if (d.family === 'algae_tower') return ALGAE_RADIUS;
-  if (d.family === 'animal_habitat') return HABITAT_RADIUS;
+  if (d.family === 'animal_habitat' && (d.level || 1) === 1) return HABITAT_RADIUS;
   return 0;
 }

@@ -1097,7 +1097,7 @@ export const MACHINE_DATA: Record<string, MachineData> = {
   "animal_habitat": {
     "glb": "mach_animal_habitat",
     "family": "animal_habitat",
-    "level": 0,
+    "level": 1,
     "label": "Animal Habitat",
     "category": "life",
     "w": 2.632,
