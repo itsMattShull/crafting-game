@@ -16,6 +16,26 @@ export function frostTextures() {
   return (shared ??= { detail: makeDetailTexture(), pbr: loadTerrainTextures('frost-spine', FROST_LAYERS) });
 }
 
+/**
+ * The colour and wind ripples of lying snow by world position, shared with the drift mounds (render/frost-props.ts)
+ * so their feathered edges disappear into the ground. Needs `uniform sampler2D tDetail`.
+ */
+export const FROST_SNOW_GLSL = /* glsl */ `
+  // cool blue in the broad hollows, a little warmer on the crests, with faint darker wind streaks
+  vec3 snowTint(vec2 p) {
+    float mid = texture2D(tDetail, p * 0.031 + 0.37).r;
+    float wind = texture2D(tDetail, vec2(p.x * 0.011, p.y * 0.052) + 0.13).r;
+    vec3 tint = mix(vec3(0.84, 0.91, 1.02), vec3(1.02, 1.01, 0.99), smoothstep(0.3, 0.7, mid * 0.6 + wind * 0.4));
+    return tint * (0.93 + 0.14 * smoothstep(0.35, 0.65, texture2D(tDetail, vec2(p.x * 0.05, p.y * 0.33)).r));
+  }
+  // slope of the sastrugi across the wind
+  vec3 snowRipple(vec2 p) {
+    float e = 0.09;
+    #define RIP(q) texture2D(tDetail, vec2((q).x * 0.045 + (q).y * 0.012, (q).y * 0.27)).r
+    float h0 = RIP(p);
+    return vec3(-(RIP(p + vec2(e, 0.0)) - h0), 0.0, -(RIP(p + vec2(0.0, e)) - h0)) * (0.11 / e);
+  }`;
+
 /** `nearRect` makes the far-terrain variant, which skips the square where the detailed chunks are loaded. */
 export function makeFrostMaterial(
   terraform: TerraformUniform,
@@ -48,6 +68,7 @@ export function makeFrostMaterial(
         uniform float uTerraform; uniform sampler2D tDetail;
         uniform highp sampler2DArray tAlb; uniform highp sampler2DArray tNrm; uniform highp sampler2DArray tOrm;
         varying vec3 vWPos; varying vec3 vWNrm; varying vec4 vSurf;
+        ${FROST_SNOW_GLSL}
         #ifdef FAR_TERRAIN
         uniform vec4 uNear;
         #endif`,
@@ -135,11 +156,7 @@ export function makeFrostMaterial(
           vec3 o = texture(tOrm, uvw).xyz; rh += W * vec2(o.y, o.z); }
         vec3 c = vec3(0.0); float mean = 0.62;
         PLANAR(wSnow, 0, 0.13, 0.8)
-        // cool blue in the broad hollows, a little warmer on the crests
-        vec3 snowC = c * mix(vec3(0.84, 0.91, 1.02), vec3(1.02, 1.01, 0.99), smoothstep(0.3, 0.7, mid * 0.6 + wind * 0.4));
-        // wind crust: faint darker streaks along the drifts
-        snowC *= 0.93 + 0.14 * smoothstep(0.35, 0.65, texture2D(tDetail, vec2(vWPos.x * 0.05, vWPos.z * 0.33)).r);
-        alb += wSnow * snowC;
+        alb += wSnow * c * snowTint(vWPos.xz);
         c = vec3(0.0); mean = 0.3;
         PLANAR(wIce, 1, 0.085, 0.6)
         vec3 iceC = c;
@@ -231,12 +248,7 @@ export function makeFrostMaterial(
         #ifndef FAR_TERRAIN
         if (!hazed) {
           // wind ripples (sastrugi) across the snow
-          float e = 0.09;
-          #define RIP(p) texture2D(tDetail, vec2((p).x * 0.045 + (p).y * 0.012, (p).y * 0.27)).r
-          float h0 = RIP(vWPos.xz);
-          float hx = RIP(vWPos.xz + vec2(e, 0.0));
-          float hz = RIP(vWPos.xz + vec2(0.0, e));
-          vec3 pn = normalize(vWNrm + vec3(-(hx - h0), 0.0, -(hz - h0)) * (fSnow * 0.11 / e) + pNrm * 0.9);
+          vec3 pn = normalize(vWNrm + snowRipple(vWPos.xz) * fSnow + pNrm * 0.9);
           normal = normalize(normal + (mat3(viewMatrix) * (pn - normalize(vWNrm))));
         }
         #endif`,

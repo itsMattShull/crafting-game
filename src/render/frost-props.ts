@@ -11,7 +11,7 @@ import { hash2 } from '../sim/rng';
 import { healStart } from './healing';
 import { buildRocks, inRocks, planRocks, rockKit, type PropSolid } from './rocks';
 import { leafLod, tuftMaterial, vegMaterial, vegVariants, type VegKind, type VegPart } from './vegkit';
-import { frostTextures } from './frost-ground';
+import { frostTextures, FROST_SNOW_GLSL } from './frost-ground';
 import type { TerraformUniform } from './terrain';
 
 const materials = new Map<string, THREE.MeshStandardMaterial>();
@@ -28,11 +28,13 @@ function snowCapped(kind: 'rock' | 'ice' | 'drift', terraform: TerraformUniform)
       ? { vertexColors: true, roughness: 0.9 }
       : kind === 'ice'
         ? { color: 0x8fb6cc, roughness: 0.12, emissive: 0x0e2a3c, flatShading: true }
-        : { color: 0xdde5ee, roughness: 0.66 },
+        : { color: 0xffffff, roughness: 0.66 },
   );
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTerraform = terraform;
-    const { pbr } = frostTextures();
+    const { detail, pbr } = frostTextures();
+    shader.uniforms.tDetail = { value: detail };
+    shader.uniforms.tOrm = { value: pbr.orm };
     shader.uniforms.tAlb = { value: pbr.albedo };
     shader.uniforms.tNrm = { value: pbr.normal };
     shader.vertexShader = shader.vertexShader
@@ -59,13 +61,18 @@ function snowCapped(kind: 'rock' | 'ice' | 'drift', terraform: TerraformUniform)
           vFrostN = normalize(mat3(fw) * normal);
         }`,
       );
-    if (kind === 'drift') return;
+    if (kind === 'drift') {
+      snowDrift(shader);
+      return;
+    }
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vFrostW; varying vec3 vFrostN; varying float vFrostHold;
+        uniform sampler2D tDetail;
         uniform highp sampler2DArray tAlb; uniform highp sampler2DArray tNrm;
+        ${FROST_SNOW_GLSL}
         // the zone's rock or ice map wrapped round the stone from three sides
         vec3 frostBlend() {
           vec3 w = pow(abs(normalize(vFrostN)), vec3(4.0));
@@ -100,7 +107,11 @@ function snowCapped(kind: 'rock' | 'ice' | 'drift', terraform: TerraformUniform)
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7, 0.8, 0.86), smoothstep(0.62, 0.8, fn) * 0.55);`
         }
         float cap = smoothstep(0.45, 0.72, normalize(vFrostN).y + (fn - 0.5) * 0.5 + (fn2 - 0.5) * 0.22) * vFrostHold;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.68, 0.74, 0.82) * (0.93 + 0.14 * fn2), cap);`,
+        // the snow on top is the ground's own, so a flat stone top does not read as white paper
+        vec3 capSnow = texture(tAlb, vec3(vFrostW.xz * 0.13, 0.0)).rgb * snowTint(vFrostW.xz);
+        // wind strips it in patches, so the stone breaks through a wide top
+        cap *= 1.0 - 0.9 * smoothstep(0.55, 0.68, frostNoise(vFrostW * 1.1 + 7.0) * 0.72 + fn2 * 0.28);
+        diffuseColor.rgb = mix(diffuseColor.rgb, capSnow * (0.93 + 0.14 * fn2), cap);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -112,7 +123,9 @@ function snowCapped(kind: 'rock' | 'ice' | 'drift', terraform: TerraformUniform)
           vec3 ny = texture(tNrm, vec3(p.xz, LAYER)).xyz * 2.0 - 1.0;
           vec3 nz = texture(tNrm, vec3(p.xy, LAYER)).xyz * 2.0 - 1.0;
           vec3 pn = vec3(0.0, nx.y, nx.x) * fw3.x + vec3(ny.x, 0.0, -ny.y) * fw3.y + vec3(nz.x, nz.y, 0.0) * fw3.z;
-          normal = normalize(normal + mat3(viewMatrix) * pn * (1.3 - cap));
+          // lying snow rounds off the facets under it
+          normal = normalize(mix(normal, mat3(viewMatrix) * vec3(0.0, 1.0, 0.0), cap * 0.7));
+          normal = normalize(normal + mat3(viewMatrix) * (pn * (1.3 - cap) + snowRipple(vFrostW.xz) * cap));
         }`,
       )
       .replace(
@@ -127,6 +140,43 @@ function snowCapped(kind: 'rock' | 'ice' | 'drift', terraform: TerraformUniform)
   return m;
 }
 
+/** Shades a drift mound like the snow it lies on (render/frost-ground.ts), so it has no outline. */
+function snowDrift(shader: THREE.WebGLProgramParametersWithUniforms) {
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      '#include <common>',
+      `#include <common>
+      varying vec3 vFrostW; varying vec3 vFrostN; varying float vFrostHold;
+      uniform sampler2D tDetail;
+      uniform highp sampler2DArray tAlb; uniform highp sampler2DArray tNrm; uniform highp sampler2DArray tOrm;
+      ${FROST_SNOW_GLSL}`,
+    )
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      vec3 uvw = vec3(vFrostW.xz * 0.13, 0.0);
+      vec3 a2 = texture(tAlb, vec3(mat2(0.82, -0.57, 0.57, 0.82) * vFrostW.xz * 0.13 * 0.19 + 0.3, 0.0)).rgb;
+      vec3 snow = texture(tAlb, uvw).rgb * clamp(0.45 + 0.55 * dot(a2, vec3(0.333)) / 0.62, 0.7, 1.3);
+      float big = texture2D(tDetail, vFrostW.xz * 0.0045).r;
+      float spark = step(0.982, fract(sin(dot(floor(vFrostW.xz * 22.0), vec2(12.9898, 78.233))) * 43758.5453));
+      spark *= 1.0 - smoothstep(6.0, 26.0, distance(vFrostW, cameraPosition));
+      diffuseColor.rgb *= (snow * snowTint(vFrostW.xz) + vec3(0.5, 0.55, 0.62) * spark) * (0.9 + 0.2 * big);`,
+    )
+    .replace(
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+      {
+        vec3 tn = texture(tNrm, vec3(vFrostW.xz * 0.13, 0.0)).xyz * 2.0 - 1.0;
+        vec3 bump = snowRipple(vFrostW.xz) + vec3(tn.x, 0.0, -tn.y) * 0.72;
+        normal = normalize(normal + mat3(viewMatrix) * bump);
+      }`,
+    )
+    .replace(
+      '#include <roughnessmap_fragment>',
+      '#include <roughnessmap_fragment>\nroughnessFactor = texture(tOrm, vec3(vFrostW.xz * 0.13, 0.0)).y;',
+    );
+}
+
 /** A low wind-packed mound, longer downwind: blunt to the west, tailing off east. Unit size. */
 let driftGeo: THREE.BufferGeometry | null = null;
 function driftGeometry() {
@@ -139,8 +189,8 @@ function driftGeometry() {
     const z = p.getZ(i);
     const tail = x > 0 ? 1 + x * 0.9 : 1;
     const wob = 1 + 0.1 * Math.sin(x * 7 + z * 5) + 0.07 * Math.sin(z * 11 - x * 3);
-    // flatten the rim so the mound feathers into the ground
-    p.setXYZ(i, x * tail * wob, y * y * wob * (x > 0 ? 1 - x * 0.5 : 1) - 0.04, z * wob);
+    // no slope at the rim, so the mound feathers into the ground
+    p.setXYZ(i, x * tail * wob, y * y * y * wob * (x > 0 ? 1 - x * 0.5 : 1) - 0.03, z * wob);
   }
   g.computeVertexNormals();
   return (driftGeo = g);
@@ -154,6 +204,8 @@ interface Placed {
   tilt?: number;
   yaw?: number;
   lift?: number;
+  /** ground normal to lie flat against */
+  up?: [number, number, number];
 }
 
 export class FrostProps {
@@ -224,6 +276,7 @@ export class FrostProps {
         yaw: (s.rot - Math.PI) * 0.08,
       });
     }
+    for (const d of drifts) d.up = normalAt(d.s.x, d.s.z, seed, [0, 1, 0], hf);
     this.place(driftGeometry(), snowCapped('drift', terraform), drifts, false);
 
     // ---- ice blocks ----
@@ -294,9 +347,11 @@ export class FrostProps {
     const e = new THREE.Euler();
     const p = new THREE.Vector3();
     const sc = new THREE.Vector3();
+    const lean = new THREE.Quaternion();
     items.forEach((it, i) => {
       e.set(it.tilt ?? 0, it.yaw ?? it.s.rot, (it.tilt ?? 0) * 0.6);
       q.setFromEuler(e);
+      if (it.up) q.premultiply(lean.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, p.set(...it.up)));
       p.set(it.s.x, it.s.y + (it.lift ?? 0), it.s.z);
       m.compose(p, q, sc.set(it.sx, it.sy, it.sz));
       mesh.setMatrixAt(i, m);
