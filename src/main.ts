@@ -49,6 +49,8 @@ import { Benchmark, Profiler } from './render/perf';
 import { FarTerrain, TerrainRenderer, waterLevel } from './render/terrain';
 import { installHeightFog } from './render/heightfog';
 import { createWater } from './render/water';
+import { createFrostRiver, RIVER_THAW } from './render/frost-river';
+import { createSnowfall } from './render/snowfall';
 import {
   PIECES,
   aimRay,
@@ -222,6 +224,7 @@ import { drawScreens } from './render/screens';
 import { collectExtras, loadSave, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
 import { ZONES, ZONE_IDS, setActiveZone, zoneOf, type ZoneId } from './sim/zone';
+import { frostSurface, type FrostSurface } from './sim/frost-terrain';
 import { markZoneReady, setArrival, stashTravel, takeTravel, whenZoneReady } from './zone-travel';
 import { closeMenu, escClosesMenus, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
 
@@ -397,7 +400,13 @@ let groveSolids = '';
 const post = createPost(renderer, scene, camera, { ao: params.get('ao') !== '0' });
 const water = createWater(scene);
 // the basin's rising lakes: the other zones bring their own water
-if (frost) water.mesh.visible = false;
+const river = frost ? createFrostRiver(world.seed) : null;
+const snowfall = frost ? createSnowfall() : null;
+if (snowfall) scene.add(snowfall.group);
+if (river) {
+  water.mesh.visible = false;
+  scene.add(river.mesh);
+}
 {
   // in-the-moment alert only: no forecasts or markers (design decision), just a warning and the rise itself
   const toast = document.createElement('div');
@@ -2787,9 +2796,18 @@ const surfaceAt = (x: number, z: number): Surface => {
   if (nearStructure(world.structures, x, z, 0.2)) return 'metal';
   const h = heightAt(x, z, world.seed);
   if (h < waterLevel.value + 0.15) return 'water';
-  if (frost) return 'rock';
+  if (frost) return frostFooting(x, z);
   return shown > 0.3 ? 'grass' : 'dust';
 };
+/** Frost Spine underfoot: snow until it thaws, bare ice on the sea, river and glacier, then tundra. */
+const footing: FrostSurface = { sea: 0, lead: 0, river: 0, glacier: 0 };
+function frostFooting(x: number, z: number): Surface {
+  const s = frostSurface(x, z, world.seed, footing);
+  if (s.river > 0.5) return shown > RIVER_THAW ? 'water' : 'ice';
+  if (s.lead > 0.5 && shown > 0.4) return 'water';
+  if (s.sea > 0.5 || s.glacier > 0.5) return 'ice';
+  return shown > 0.55 ? 'grass' : 'snow';
+}
 const stepper = new FixedStepper(SIM_DT);
 let shown = world.terraform;
 let last = performance.now();
@@ -3107,6 +3125,16 @@ function frame(now: number) {
   });
   env.apply(shown, world.time, camera.position);
   if (!frost) water.update(shown, camera, dt * waterWarp);
+  river?.update(shown, gameClock);
+  snowfall?.update(
+    camera,
+    player.feetY,
+    shown,
+    env.night,
+    gameClock,
+    innerHeight * renderer.getPixelRatio(),
+    structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+  );
   water.material.uniforms.uTime.value = gameClock;
   water.material.uniforms.uFogDensity.value = env.fog.density;
   water.material.uniforms.uDay.value = 1 - env.night;
