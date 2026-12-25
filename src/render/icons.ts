@@ -101,6 +101,12 @@ const FOOD_GLB: Record<string, string> = {
   honey_tart: 'food_honey_tart',
   roast_potatoes: 'food_roast_potatoes',
   stuffed_gourd: 'food_stuffed_gourd',
+  fried_eggs: 'food_fried_eggs',
+  egg_hash: 'food_egg_hash',
+  egg_custard: 'food_egg_custard',
+  // Hen Coop products
+  egg: 'item_egg',
+  feather: 'item_feather',
   // Science Bench products, pictured the same way (Matt, 2026-12-24)
   bacteria: 'item_bacteria',
   fertilizer: 'item_fertilizer',

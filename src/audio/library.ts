@@ -655,6 +655,96 @@ function kitchenSizzle(): Buf {
   return D.lp(out, 9000);
 }
 
+/** A dune hopper's call: two or three quick, soft rising squeaks with a little flutter, like a small desert rodent. */
+function hopperChirp(): Buf {
+  const rng = new Rng(523);
+  const out = D.buf(0.45);
+  const n = 3;
+  for (let i = 0; i < n; i++) {
+    const f = rng.range(2300, 2800) * (1 - i * 0.04);
+    const len = rng.range(0.05, 0.075);
+    const env = (t: number) => Math.pow(Math.sin(Math.PI * Math.min(1, t / len)), 1.4);
+    const sq = D.chirp(f * 0.82, f * 1.18, len, env, 0.06, 70);
+    D.mixInto(out, sq, 0.02 + i * rng.range(0.085, 0.11), i === 0 ? 1 : 0.75);
+    // a breathy edge under each squeak
+    D.mixInto(
+      out,
+      D.mul(D.hp(D.lp(D.white(len, rng), 5200), 1800), (t) => 0.06 * env(t)),
+      0.02 + i * 0.095,
+      1,
+    );
+  }
+  return D.lp(out, 6000);
+}
+/** A dune hopper landing a bound: a light double paw thump on sand with a short sandy brush. */
+function hopperHop(): Buf {
+  const rng = new Rng(611);
+  const out = D.buf(0.22);
+  D.mixInto(out, thump(150, 0.08, 0.018, 0.6), 0, 0.9);
+  D.mixInto(out, thump(120, 0.08, 0.02, 0.6), 0.028, 0.7);
+  D.mixInto(
+    out,
+    D.mul(D.bp(D.pink(0.16, rng), 1400, 0.9), (t) => Math.exp(-t / 0.035) * 0.35),
+    0.005,
+    1,
+  );
+  return D.lp(out, 3500);
+}
+
+/** A hen's cluck: a few short throaty "buk" notes falling in pitch, then a longer rising "b-gawk". */
+function henCluck(): Buf {
+  const rng = new Rng(733);
+  const out = D.buf(0.95);
+  const note = (at: number, len: number, f0: number, f1: number, amp: number) => {
+    let ph = 0;
+    const src = D.gen(len, (t) => {
+      const u = t / len;
+      const f = f0 + (f1 - f0) * u + 18 * Math.sin(TAU * 31 * t);
+      ph += f / D.SR;
+      // a buzzy glottal pulse: a saw with its top rolled off
+      const saw = 2 * (ph % 1) - 1;
+      return saw * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.15)), 0.6);
+    });
+    // throat and beak formants
+    const v = D.buf(len);
+    D.mixInto(v, D.bp(src, 900 + rng.range(-60, 60), 2.2), 0, 1);
+    D.mixInto(v, D.bp(src, 1900 + rng.range(-120, 120), 3), 0, 0.55);
+    D.mixInto(v, D.bp(src, 3100, 4), 0, 0.18);
+    D.mixInto(out, v, at, amp);
+  };
+  let t = 0.01;
+  for (let i = 0; i < 3; i++) {
+    const len = rng.range(0.06, 0.08);
+    note(t, len, rng.range(430, 470) * (1 - i * 0.05), rng.range(330, 360), i === 0 ? 0.9 : 0.75);
+    t += len + rng.range(0.07, 0.1);
+  }
+  note(t + 0.03, 0.07, 400, 520, 0.8);
+  note(t + 0.12, 0.26, 560, 470, 1);
+  return D.lp(out, 5500);
+}
+/** A hen flapping off in a fluster: a quick run of wingbeats, feathery and dusty. */
+function henFlap(): Buf {
+  const rng = new Rng(761);
+  const out = D.buf(0.75);
+  const beats = 9;
+  for (let i = 0; i < beats; i++) {
+    const at = 0.01 + i * rng.range(0.062, 0.074);
+    const len = 0.07;
+    const w = D.mul(
+      D.bp(D.pink(len, rng), rng.range(700, 1100), 0.8),
+      (t) => Math.pow(Math.sin(Math.PI * Math.min(1, t / len)), 2) * (1 - i / (beats + 2)),
+    );
+    D.mixInto(out, w, at, 1);
+    D.mixInto(
+      out,
+      D.mul(D.hp(D.white(len * 0.6, rng), 3000), (t) => 0.12 * Math.exp(-t / 0.015)),
+      at,
+      1,
+    );
+  }
+  return D.lp(out, 7000);
+}
+
 function destroyerShred(): Buf {
   const rng = new Rng(117);
   const len = 2.3;
@@ -1024,6 +1114,34 @@ const interaction: SoundDef[] = [
     title: 'Kitchen cooks a dish',
     desc: 'About two and a half seconds: food hits a hot pan and sizzles with a dense crackle over hissing oil that settles, the pot beside it bubbles softly, and its lid rattles twice on the rim. Plays when a honey food is cooked at the Kitchen.',
     make: () => finishShot(D.mono(D.reverb(kitchenSizzle(), 0.06, 0.6, 0.5, 0.2)), 0.6, 0.15),
+  },
+  {
+    id: 'hopper-chirp',
+    category: 'Regrowth moments',
+    title: 'Dune hopper chirp',
+    desc: 'Two or three quick, soft rising squeaks around 2.3-2.8 kHz with a slight flutter and a breathy edge, about a third of a second: a small desert hopper calling, looking up at you or startled. Plays when you are close.',
+    make: () => finishShot(D.mono(D.reverb(hopperChirp(), 0.05, 0.5, 0.45, 0.12)), 0.5, 0.06),
+  },
+  {
+    id: 'hopper-hop',
+    category: 'Regrowth moments',
+    title: 'Dune hopper landing',
+    desc: 'A light double paw thump on sand around 120-150 Hz with a short sandy brush, a fifth of a second. Plays on each landing of a nearby hopper.',
+    make: () => finishShot(hopperHop(), 0.45, 0.04),
+  },
+  {
+    id: 'hen-cluck',
+    category: 'Regrowth moments',
+    title: 'Hen cluck',
+    desc: 'Three short throaty "buk" notes around 350-450 Hz with throat and beak formants, falling a little, then a longer rising "b-gawk": a Hen Coop hen talking to herself as she pecks about, under a second. Plays when you are close.',
+    make: () => finishShot(D.mono(D.reverb(henCluck(), 0.05, 0.5, 0.45, 0.15)), 0.5, 0.08),
+  },
+  {
+    id: 'hen-flap',
+    category: 'Regrowth moments',
+    title: 'Hen flaps away',
+    desc: 'A quick, fading run of nine feathery wingbeats with a dusty edge, about three quarters of a second: a hen startled into a flapping run when you rush at her.',
+    make: () => finishShot(henFlap(), 0.45, 0.06),
   },
   {
     id: 'bee-buzz',

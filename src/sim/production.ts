@@ -16,7 +16,14 @@
 import { BASIC_RESOURCES, type Items } from './items';
 import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
 import { MACHINE_DATA } from './machine-defs';
-import { CROP_STAGE_SECONDS, PLANT_POT_GROW, growerOf, bedsOf, type Machine } from './machines';
+import {
+  CROP_STAGE_SECONDS,
+  HABITAT_RADIUS,
+  PLANT_POT_GROW,
+  growerOf,
+  bedsOf,
+  type Machine,
+} from './machines';
 import { hash2 } from './rng';
 import { inCobaltZone, inSeaGlassZone } from './resources';
 import { NURSERY_RADIUS } from './grove';
@@ -99,6 +106,29 @@ export const MEADOW_SECONDS = 900;
 export const POLLEN_BOOST = 1.25;
 
 /**
+ * Animal Habitat (Matt, 2026-12-24): dune hoppers live in a HABITAT_RADIUS disc round it, but only while a Grass Spreader
+ * stands inside that disc for them to graze. The first hopper comes out as soon as it works; one more joins every
+ * HOPPER_SECONDS up to HOPPER_MAX. Without power or grass they stay in (render/habitat.ts draws them).
+ */
+export { HABITAT_RADIUS };
+export const HOPPER_MAX = 4;
+export const HOPPER_SECONDS = 180;
+
+/**
+ * Hen Coop (Matt, 2026-12-24): the level 2 Animal Habitat, built anywhere (no grass needed). The first hen comes as soon
+ * as it works and one more every HEN_SECONDS up to HEN_MAX. Each hen lays an Egg every EGG_SECONDS and drops a Feather
+ * every FEATHER_SECONDS into its nest boxes, so more hens fill it faster; Eggs and Feathers each have their own share of
+ * the slots, like the Hive's seeds and honey. Hens live on without power but lay nothing (render/coop.ts draws them).
+ */
+export const HEN_MAX = 4;
+export const HEN_SECONDS = 180;
+export const COOP_EGG_CAP = 6;
+export const COOP_FEATHER_CAP = 4;
+export const COOP_SLOTS = COOP_EGG_CAP + COOP_FEATHER_CAP;
+export const EGG_SECONDS = 360;
+export const FEATHER_SECONDS = 600;
+
+/**
  * Algae Tower (Matt, 2026-12-24): over CRUST_SECONDS a damp green-teal crust spreads out from the tower to
  * ALGAE_RADIUS, and the dust haze inside that radius thins. The lake only arrives later, so the tower needs no water;
  * once the lake reaches its radius the water there tints with algae too.
@@ -136,6 +166,18 @@ export function pollenAt(hives: readonly Machine[], x: number, z: number): numbe
   for (const h of hives) if (Math.hypot(h.x - x, h.z - z) < HIVE_RADIUS) return POLLEN_BOOST;
   return 1;
 }
+/** The level 1 Animal Habitat (the dune hoppers' warren); level 2 is the Hen Coop. */
+export const isHabitat = (m: Pick<Machine, 'type'>) =>
+  family(m) === 'animal_habitat' && levelOfMachine(m) === 1;
+/** The Grass Spreaders inside a Habitat's radius (its hoppers need at least one to graze). */
+export function habitatGrass(machines: readonly Machine[], hab: Pick<Machine, 'x' | 'z'>): Machine[] {
+  return machines.filter((m) => isGrassSpreader(m) && Math.hypot(m.x - hab.x, m.z - hab.z) < HABITAT_RADIUS);
+}
+/** Hoppers living round this Habitat (0 until it has worked with grass in reach). */
+export const hoppersOf = (m: Pick<Machine, 'hoppers'>) => Math.min(HOPPER_MAX, m.hoppers ?? 0);
+/** The level 2 Animal Habitat: the Hen Coop. */
+export const isCoop = (m: Pick<Machine, 'type'>) => family(m) === 'animal_habitat' && levelOfMachine(m) === 2;
+export const hensOf = (m: Pick<Machine, 'hens'>) => Math.min(HEN_MAX, m.hens ?? 0);
 export const isAlgae = (m: Pick<Machine, 'type'>) => family(m) === 'algae_tower';
 /** How far a tower's crust has spread, 0..1. */
 export const crustOf = (m: Pick<Machine, 'crust'>) => Math.min(1, (m.crust ?? 0) / CRUST_SECONDS);
@@ -148,6 +190,7 @@ export function producerSlots(m: Pick<Machine, 'type'>): number {
   if (isCondenser(m)) return CONDENSER_SLOTS;
   if (isDestroyer(m)) return DESTROYER_SLOTS;
   if (isHive(m)) return HIVE_SLOTS;
+  if (isCoop(m)) return COOP_SLOTS;
   if (isAlgae(m)) return ALGAE_SLOTS;
   if (isAssembler(m)) return ASSEMBLER_SLOTS;
   return 0;
@@ -273,6 +316,50 @@ export function stepProduction(
         addTo(box, 'honey', 1);
         m.honey = 0;
       }
+    } else if (isHabitat(m)) {
+      // no grass in reach: no new hoppers (the ones already living here stay)
+      if (habitatGrass(machines, m).length === 0) {
+        m.progress = 0;
+        continue;
+      }
+      if ((m.hoppers ?? 0) === 0) m.hoppers = 1;
+      if (m.hoppers! >= HOPPER_MAX) {
+        m.progress = 0;
+        continue;
+      }
+      m.progress = (m.progress ?? 0) + dt;
+      if (m.progress >= HOPPER_SECONDS) {
+        m.hoppers = m.hoppers! + 1;
+        m.progress = 0;
+      }
+    } else if (isCoop(m)) {
+      if ((m.hens ?? 0) === 0) m.hens = 1;
+      if (m.hens! >= HEN_MAX) m.progress = 0;
+      else {
+        m.progress = (m.progress ?? 0) + dt;
+        if (m.progress >= HEN_SECONDS) {
+          m.hens = m.hens! + 1;
+          m.progress = 0;
+        }
+      }
+      // every hen lays, so the timers run in hen-seconds; a full share waits with the next one ready
+      const hens = hensOf(m);
+      const box = (boxes[`machine:${m.id}`] ??= {});
+      m.laying = Math.min(EGG_SECONDS, (m.laying ?? 0) + dt * hens);
+      if (m.laying >= EGG_SECONDS && (box.egg ?? 0) < COOP_EGG_CAP && roomFor('egg', COOP_SLOTS, box) > 0) {
+        addTo(box, 'egg', 1);
+        m.made = (m.made ?? 0) + 1;
+        m.laying = 0;
+      }
+      m.moult = Math.min(FEATHER_SECONDS, (m.moult ?? 0) + dt * hens);
+      if (
+        m.moult >= FEATHER_SECONDS &&
+        (box.feather ?? 0) < COOP_FEATHER_CAP &&
+        roomFor('feather', COOP_SLOTS, box) > 0
+      ) {
+        addTo(box, 'feather', 1);
+        m.moult = 0;
+      }
     } else if (fam === 'algae_tower') {
       m.crust = Math.min(CRUST_SECONDS, (m.crust ?? 0) + dt);
       const box = (boxes[`machine:${m.id}`] ??= {});
@@ -337,5 +424,6 @@ export function groundRadius(type: string): number {
   if (d.family === 'sapling_nursery') return NURSERY_RADIUS;
   if (d.family === 'pollinator_hive') return HIVE_RADIUS;
   if (d.family === 'algae_tower') return ALGAE_RADIUS;
+  if (d.family === 'animal_habitat' && (d.level || 1) === 1) return HABITAT_RADIUS;
   return 0;
 }

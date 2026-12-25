@@ -136,13 +136,22 @@ export const CONSUMABLES: Record<string, Partial<Vitals>> = {
   honey_tart: { health: 45, water: 10 },
   roast_potatoes: { health: 70 },
   stuffed_gourd: { health: 60, water: 30 },
+  // egg dishes from the Kitchen (Matt, 2026-12-24); the custard has honey in it, so it leaves you Well Fed too
+  fried_eggs: { health: 50 },
+  egg_hash: { health: 85, water: 5 },
+  egg_custard: { health: 55, water: 15 },
   oxygen_canister: { air: 60 },
   medkit: { health: 50, hazard: -30 },
 };
 export const isConsumable = (id: string): boolean => id in CONSUMABLES;
 
 /** Cooked honey foods leave the player Well Fed for WELL_FED_SECONDS: health drains WELL_FED_DRAIN times as fast. */
-export const WELL_FED_FOODS: ReadonlySet<string> = new Set(['honey_tart', 'roast_potatoes', 'stuffed_gourd']);
+export const WELL_FED_FOODS: ReadonlySet<string> = new Set([
+  'honey_tart',
+  'roast_potatoes',
+  'stuffed_gourd',
+  'egg_custard',
+]);
 export const WELL_FED_SECONDS = 600;
 export const WELL_FED_DRAIN = 0.5;
 

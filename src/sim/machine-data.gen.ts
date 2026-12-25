@@ -1097,17 +1097,34 @@ export const MACHINE_DATA: Record<string, MachineData> = {
   "animal_habitat": {
     "glb": "mach_animal_habitat",
     "family": "animal_habitat",
-    "level": 0,
+    "level": 1,
     "label": "Animal Habitat",
     "category": "life",
-    "w": 2.5,
-    "d": 1.9,
-    "h": 0.975,
-    "cx": 0,
-    "cz": 0,
-    "tris": 4720,
+    "w": 2.632,
+    "d": 2.598,
+    "h": 1.58,
+    "cx": -0.035,
+    "cz": 0.005,
+    "tris": 10712,
     "clips": [
-      "anim_creature"
+      "anim_vane"
+    ],
+    "emitters": []
+  },
+  "animal_habitat_2": {
+    "glb": "mach_animal_habitat_2",
+    "family": "animal_habitat",
+    "level": 2,
+    "label": "Hen Coop",
+    "category": "life",
+    "w": 2.6,
+    "d": 2.56,
+    "h": 2.429,
+    "cx": 0,
+    "cz": 0.175,
+    "tris": 17768,
+    "clips": [
+      "anim_vane"
     ],
     "emitters": []
   },

@@ -40,6 +40,21 @@ const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
     desc: 'A baked gourd filled with honeyed potato, cooked at the Kitchen. Restores 60 health and 30 water, and leaves you Well Fed: health drains half as fast for 10 minutes.',
     color: '#e0782a',
   },
+  fried_eggs: {
+    label: 'Fried Eggs',
+    desc: 'Two eggs fried crisp at the edges in a cast-iron pan, cooked at the Kitchen. Restores 50 health.',
+    color: '#e8b53c',
+  },
+  egg_hash: {
+    label: 'Potato & Egg Hash',
+    desc: 'Crisp potato cubes with a fried egg on top, cooked at the Kitchen. Restores 85 health and a little water.',
+    color: '#c7782e',
+  },
+  egg_custard: {
+    label: 'Honey Egg Custard',
+    desc: 'A baked custard of egg and honey topped with berries, cooked at the Kitchen. Restores 55 health and 15 water, and leaves you Well Fed: health drains half as fast for 10 minutes.',
+    color: '#e9cf7a',
+  },
   oxygen_canister: {
     label: 'Oxygen Canister',
     desc: 'A sealed canister of breathable air. Use it to restore 60 air.',
@@ -67,6 +82,8 @@ const ITEM_DESC: Record<string, string> = {
     'Rich, living Fertilizer from a Science Bench. The Grow Cell Mk2 and the Farm Plot need one with every seed instead of compost.',
   honey:
     'A jar of wildflower honey from a Pollinator Hive. Cook it with berries, potatoes or gourds at a Kitchen for food that fills you up more.',
+  egg: 'Fresh eggs from the hens of a Hen Coop. Cook them at a Kitchen: Fried Eggs, Potato & Egg Hash or Honey Egg Custard.',
+  feather: 'A russet hen feather from a Hen Coop. Light and warm: keep them, later recipes will use them.',
   sea_glass:
     'Frosted glass worn smooth by a sea that dried up long ago. Found only around the Lantern, or dug by an Extractor standing near it. The Water Condenser and later machines need it.',
   cobalt:
