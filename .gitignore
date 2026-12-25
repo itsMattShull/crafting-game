@@ -5,3 +5,4 @@ dist
 art/src/
 art/previews/frost/
 __pycache__/
+art/export/fs_*.glb

@@ -67,6 +67,8 @@ PALETTE = {
     "paper": ("#cfc39f", 0.9, 0.0),
     "brass": ("#b08a3c", 0.4, 0.8),
     "plaster": ("#b3aa94", 0.93, 0.0),
+    "glacier": ("#a8c9da", 0.3, 0.05),
+    "moss": ("#4c9a28", 0.95, 0.0),
 }
 
 
@@ -86,6 +88,7 @@ class Site:
         self.M["glass"] = self._glass()
         self.M["snow"] = make_mat("fs_snow", (0.80, 0.84, 0.90), 0.62, 0.0)
         self.M["ice"] = make_mat("fs_ice", (0.30, 0.55, 0.72), 0.12, 0.0, alpha=0.82)
+        self.M["pane"] = make_mat("fs_pane", (0.6, 0.82, 0.9), 0.08, 0.0, alpha=0.18)  # clear ice
         self.M["amber"] = make_mat("e_amber", (1, 0.66, 0.30), 0.3, 0, (1, 0.52, 0.18), 5.0)
         self.M["cyan"] = make_mat("e_cyan", (0.45, 0.85, 1.0), 0.3, 0, (0.30, 0.75, 1.0), 1.8)
         self.M["redlamp"] = make_mat("e_red", (1.0, 0.18, 0.12), 0.3, 0, (1.0, 0.10, 0.06), 5.0)
@@ -410,7 +413,7 @@ class Site:
         return parts
 
     def gable_roof(self, x, y, w, d, z, rise, mat, over=0.4, axis="x", thick=0.16, ext="ext", snow=0.22,
-                   gable_mat=None):
+                   gable_mat=None, snow_cell=0.45):
         """A pitched roof over a w x d room whose ridge runs along `axis`, with rounded edges and seams."""
         span = (d if axis == "x" else w) / 2 + over
         length = (w if axis == "x" else d) + over * 2
@@ -425,7 +428,7 @@ class Site:
             # profile in (across, z); extruded along the ridge
             o = self.prism(ext, pts, length, mat, (x, y, 0), rot=(0, 0, rz + math.pi / 2), r=0.05)
             if snow:
-                self.snow_cap(o, snow, seed=self.rng.random() * 9)
+                self.snow_cap(o, snow, seed=self.rng.random() * 9, cell=snow_cell)
             ang = math.atan2(rise, base)
             n_seam = int(length / 0.9)
             for i in range(n_seam + 1):
@@ -510,8 +513,9 @@ class Site:
         bm.faces.new(rings[-1][::-1])
         return self.mesh(group, bm, "snow", smooth=True, sharp=80, name="snowstrip")
 
-    def drift(self, cx, cy, rx, ry, h, rot=0.0, seed=1.0, group="drift", z=0.0, segs=28, rings=9):
-        """A wind-shaped snow mound, steeper on one side. Its rim dips just under the ground."""
+    def drift(self, cx, cy, rx, ry, h, rot=0.0, seed=1.0, group="drift", z=0.0, segs=28, rings=9, avoid=()):
+        """A wind-shaped snow mound, steeper on one side. Its rim dips just under the ground.
+        `avoid` = (x0, y0, x1, y1) rectangles (rooms): the snow banks against them and never pokes through."""
         bm = bmesh.new()
         c, s = math.cos(rot), math.sin(rot)
 
@@ -523,7 +527,18 @@ class Site:
             zz = h * prof * skew + 0.1 * h * snoise((u * 0.7, v * 0.7, 0), seed + 5) * (1 - t)
             if t >= 0.999:
                 zz = -0.12
-            return Vector((cx + u * c - v * s, cy + u * s + v * c, z + zz))
+            px, py = cx + u * c - v * s, cy + u * s + v * c
+            for area in avoid:
+                if len(area) == 3:  # a round room
+                    ax, ay, r = area
+                    d = math.hypot(px - ax, py - ay)
+                    if d < r:
+                        px, py = ax + (px - ax) * r / max(d, 0.01), ay + (py - ay) * r / max(d, 0.01)
+                    continue
+                x0, y0, x1, y1 = area
+                if x0 < px < x1 and y0 < py < y1:  # out to the nearest face
+                    d, px, py = min((px - x0, x0, py), (x1 - px, x1, py), (py - y0, px, y0), (y1 - py, px, y1))
+            return Vector((px, py, z + zz))
 
         top = bm.verts.new(pt(0, 0))
         prev = None

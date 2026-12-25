@@ -6,8 +6,9 @@
  */
 import type { Items } from './items';
 import type { LandmarkId } from './landmark-data';
+import type { ZoneId } from './zone';
 
-export type LogId = 'pumphouse' | 'bone_orchard' | 'annex';
+export type LogId = 'pumphouse' | 'bone_orchard' | 'annex' | 'frost_mast' | 'frost_works' | 'frost_highcamp';
 
 export interface WardenLog {
   id: LogId;
@@ -57,7 +58,71 @@ export const WARDEN_LOGS: WardenLog[] = [
     ],
   },
 ];
-export const LOG_BY_ID = Object.fromEntries(WARDEN_LOGS.map((l) => [l.id, l])) as Record<LogId, WardenLog>;
+/**
+ * Frost Spine's three logs (the "Icy zone lore" plan, approved 2026-12-25), in the order a player meets them: the
+ * mast station, the Lock and Engine Works (which gives the Grapple pattern) and High Camp.
+ */
+export const FROST_LOGS: WardenLog[] = [
+  {
+    id: 'frost_mast',
+    title: 'Mast station log',
+    author: 'Warden 1',
+    place: 'the Mast Station',
+    body: [
+      'Day 96. I walked the dry river all the way down. The coast is white as far as my glass can see. I took it for winter. It has not changed in any month I have counted.',
+      'It is not weather. The ground hums. Put your palm to a wall and the warmth goes straight through it, down toward the works on the shore. Something is taking it.',
+      'I have set the mast to answer anyone who calls. If you heard it, Nine sent another one. Good. I kept the deck clear for you.',
+    ],
+  },
+  {
+    id: 'frost_works',
+    title: 'Works record',
+    author: 'Warden 4',
+    place: 'the Lock and Engine Works',
+    body: [
+      'Day 30. The charts call these the Cold Works. They were built to save the city downriver. Freeze the water up here, and the sea stays off the streets.',
+      'The city drowned anyway. Nobody told the engines. They have been making ice ever since. This is the water that should be running past Nine.',
+      'Do not break them. I stopped one, and the ice upstream groaned all night. Let it go at once and whatever is left of the city goes with it. Warm this place slowly. The engines take their orders from downriver, and I cannot change that from here.',
+      'The ice fall behind the river needs a line. I have drawn the Grapple pattern on the back of this sheet. Build it and go up.',
+    ],
+  },
+  {
+    id: 'frost_highcamp',
+    title: "Warden 3's last journal",
+    author: 'Warden 3',
+    place: 'High Camp',
+    body: [
+      'Day 388. I followed the pulse here, and it is still not here. It is further north-west, past where the ice ends. Every 29 minutes it flashes and the engines surge, as if they are listening.',
+      'Nothing took at the orchard. Under the ice beside this camp there is moss. Green. It has been waiting.',
+      "4 says the engines answer to the city, so I am going to the city. I have left the chart of the Locks in the box. Don't follow me until this place can spare you.",
+    ],
+  },
+];
+
+/** The note in the heater crate: not one of the logs, read when the crate is first opened. */
+export const FROST_ARRIVAL_NOTE = {
+  title: 'Read this first',
+  author: 'Warden 1',
+  body: [
+    'If your hands are shaking, stop reading and build the Ember Stove. Everything you need is in this box or lying around it.',
+    'Going indoors will not save you. Walls do not help here. When you can feel your fingers, come and find the mast.',
+  ],
+};
+
+/** The mast's recorded call, heard on the way down. */
+export const FROST_MAST_CALL = 'Nine, this is Nine-One. Deck is clear. Dress warm.';
+
+/** The logs that belong to a zone. */
+export const logsOf = (zone: ZoneId): WardenLog[] => (zone === 'frost' ? FROST_LOGS : WARDEN_LOGS);
+/** How many of a zone's logs are in the found list (which travels between zones, so it mixes them). */
+export const foundIn = (found: readonly string[], zone: ZoneId): number =>
+  logsOf(zone).filter((l) => found.includes(l.id)).length;
+
+export const LOG_BY_ID = Object.fromEntries([...WARDEN_LOGS, ...FROST_LOGS].map((l) => [l.id, l])) as Record<
+  LogId,
+  WardenLog
+>;
+/** Every zone has three logs. */
 export const LOG_COUNT = WARDEN_LOGS.length;
 export const isLogId = (id: string): id is LogId => id in LOG_BY_ID;
 
@@ -83,6 +148,20 @@ export const LOG_SITES: {
   // the Vault Annex, under the Warden plaque on the east wall
   { log: 'annex', landmark: 'annex', lx: -0.3, ly: 0, lz: -10.4, rot: -Math.PI / 2 },
 ];
+
+/** Where Frost Spine's log caches stand, in model space like LOG_SITES (the fs_*.py scripts set these spots). */
+export const FROST_LOG_SITES: typeof LOG_SITES = [];
+
+/** Vi Frost Spine must reach (its own Index) before the Ark can head downriver: the same rule as the basin. */
+export const FROST_VI_GATE = 4_000_000;
+
+/**
+ * The way on from Frost Spine: all three of its logs and the Vi gate. The Drowned City is not built yet, so the
+ * travel screen shows it as "coming soon".
+ */
+export function frostExitOpen(logs: readonly string[], frostVi: number): boolean {
+  return foundIn(logs, 'frost') === FROST_LOGS.length && frostVi + 1e-9 >= FROST_VI_GATE;
+}
 
 /** Vi the Dust Basin must reach before the Seed Ark can be built (4 MVi: about 48% restored on the visual curve). */
 export const ARK_VI_GATE = 4_000_000;
