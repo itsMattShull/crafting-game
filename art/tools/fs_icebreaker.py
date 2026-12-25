@@ -86,7 +86,12 @@ for s in (-1, 1):
 # deck plating, hatch coamings, hatch stairs
 for x in range(-25, 27, 2):
     w = half_beam(x) - 0.3
-    S.box("ext", (0.04, w * 2, 0.014), (x, 0, DECK + 0.006), "steel_dark")
+    spans = [(-w, w)]
+    for x0, x1, hw, yc in (HH, EH):  # the seams stop at the open hatches
+        if x0 - 0.05 <= x <= x1 + 0.05:
+            spans = [p for a, b in spans for p in ((a, min(b, yc - hw - 0.14)), (max(a, yc + hw + 0.14), b)) if p[1] - p[0] > 0.05]
+    for a, b in spans:
+        S.box("ext", (0.04, b - a, 0.014), (x, (a + b) / 2, DECK + 0.006), "steel_dark")
 for x0, x1, hw, yc in (HH, EH):
     for y in (yc - hw - 0.08, yc + hw + 0.08):
         S.box("ext", (x1 - x0 + 0.3, 0.12, 0.26), ((x0 + x1) / 2, y, DECK + 0.1), "ochre", r=0.03)

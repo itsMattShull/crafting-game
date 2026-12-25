@@ -161,7 +161,7 @@ export const FROST_LANDMARKS: LandmarkDef[] = [
     id: 'sea_barrier',
     glb: 'fs_barrier',
     x: 397,
-    z: -14,
+    z: -8,
     rot: 0,
     foot: { x0: -6, x1: 6, z0: -6, z1: 6 },
     fall: 4,
