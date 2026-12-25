@@ -1657,7 +1657,7 @@ scene.add(radiusRing.mesh);
 // placing a level 1 Animal Habitat: green discs round the Grass Spreaders show where it may stand
 const grassReach = Array.from(
   { length: 8 },
-  () => new RadiusRing((x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed)), 0.14),
+  () => new RadiusRing((x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed)), 0.26),
 );
 for (const r of grassReach) scene.add(r.mesh);
 function showGrassReach(on: boolean, t: number) {
@@ -2807,5 +2807,18 @@ requestAnimationFrame(frame);
   setLook: (y: number, p: number) => {
     yaw = y;
     pitch = p;
+  },
+  /** tests: enter build mode holding this machine's ghost */
+  pickMachine: (type: string) => {
+    buildMode = true;
+    buildTab = 'machines';
+    famIdx = Math.max(
+      0,
+      MACHINE_FAMILIES.findIndex((f) => f.types.includes(type as (typeof f.types)[number])),
+    );
+    levelIdx = Math.max(
+      0,
+      MACHINE_FAMILIES[famIdx].types.indexOf(type as (typeof MACHINE_FAMILIES)[number]['types'][number]),
+    );
   },
 };
