@@ -5,6 +5,7 @@ import { GroundCover } from './render/groundcover';
 import { GroveRenderer } from './render/grove';
 import { HiveFx, type HiveView } from './render/hive';
 import { HabitatFx, type HabitatView } from './render/habitat';
+import { CoopFx, type CoopView } from './render/coop';
 import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
@@ -153,6 +154,14 @@ import {
   GRASS_RADIUS,
   HOPPER_MAX,
   HOPPER_SECONDS,
+  isCoop,
+  hensOf,
+  HEN_MAX,
+  HEN_SECONDS,
+  COOP_EGG_CAP,
+  COOP_FEATHER_CAP,
+  EGG_SECONDS,
+  FEATHER_SECONDS,
   ALGAE_RADIUS,
   ALGAE_SLOTS,
   ALGAE_SECONDS,
@@ -296,6 +305,21 @@ const habitatFx = new HabitatFx(
 );
 scene.add(habitatFx.group);
 void habitatFx.load();
+// Hen Coops: hens pecking about round them
+const coopFx = new CoopFx(
+  (x, z) => heightAt(x, z, world.seed),
+  (x, y, z) =>
+    y < waterLevel.value + 0.1 ||
+    nearStructure(world.structures, x, z, 0.6) ||
+    nearMachine(
+      world.machines.filter((m) => !isCoop(m)),
+      x,
+      z,
+      0.5,
+    ),
+);
+scene.add(coopFx.group);
+void coopFx.load();
 // Sapling Nursery trees: the only living trees (sim/grove.ts); they keep out of rocks and the dead trees
 const grove = new GroveRenderer(terrain.terraform);
 scene.add(grove.group);
@@ -831,6 +855,7 @@ const containerUI = createContainerUI(document.body, {
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
     if (m && isHive(m)) return 'The bees fill the Hive with Seeds and Honey: take them out';
+    if (m && isCoop(m)) return 'The hens fill the nest boxes with Eggs and Feathers: take them out';
     if (m && isAlgae(m)) return 'The Algae Tower fills itself with Algae: take it out';
     if (m && isDestroyer(m)) return null;
     if (m && isAssembler(m)) return 'The Assembler takes what it needs from the storage next to it';
@@ -855,6 +880,7 @@ const containerUI = createContainerUI(document.body, {
         !isCondenser(m) &&
         !isDestroyer(m) &&
         !isHive(m) &&
+        !isCoop(m) &&
         !isAlgae(m) &&
         !isAssembler(m))
     )
@@ -878,6 +904,7 @@ const containerUI = createContainerUI(document.body, {
     if (!m.working)
       return { status: "No power: the zone's machines need more energy than its generators make" };
     if (isHive(m)) return { status: hiveStatus(m) };
+    if (isCoop(m)) return { status: coopStatus(m) };
     if (isAlgae(m)) return { status: algaeStatus(m) };
     if (isCondenser(m)) {
       const full = (m.progress ?? 0) >= CONDENSER_SECONDS;
@@ -964,6 +991,7 @@ function machineOfKey(k: string): Machine | null {
 const opensSlots = (m: Machine) =>
   MACHINE_DATA[m.type].family === 'storage' ||
   isHive(m) ||
+  isCoop(m) ||
   isAlgae(m) ||
   isExtractor(m) ||
   isCompost(m) ||
@@ -2023,6 +2051,7 @@ function updateHabitats(dt: number) {
       volume: (snd.id === 'hopper-hop' ? 0.35 : 0.45) * Math.max(0.15, 1 - snd.dist / 14),
       jitter: 0.08,
     });
+  updateCoops(dt, speed);
 }
 
 /** What an Animal Habitat is doing, for the crosshair. */
@@ -2034,6 +2063,47 @@ function habitatStatus(m: Machine): string {
   if (!m.working) return `${out} · No power: no new hoppers come`;
   if (n >= HOPPER_MAX) return `${out} (all ${HOPPER_MAX})`;
   return `${out} · next in ${Math.max(1, Math.ceil(HOPPER_SECONDS - (m.progress ?? 0)))}s`;
+}
+
+/** Hens round each Hen Coop, and their clucks and flapping when the player is close. */
+function updateCoops(dt: number, speed: number) {
+  const views: CoopView[] = [];
+  for (const m of world.machines)
+    if (isCoop(m)) views.push({ id: m.id, x: m.x, y: m.y, z: m.z, rot: m.rot, hens: hensOf(m) });
+  if (!views.length && !coopFx.group.children.length) return;
+  const night = world.time < 6 || world.time > 19.5;
+  const sounds = coopFx.update(
+    views,
+    isPaused() ? 0 : dt,
+    night,
+    new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z),
+    speed,
+    camera.position,
+  );
+  for (const snd of sounds)
+    audio.play(snd.id, {
+      pos: snd.pos,
+      volume: (snd.id === 'hen-flap' ? 0.5 : 0.45) * Math.max(0.15, 1 - snd.dist / 14),
+      jitter: 0.1,
+    });
+}
+
+/** What a Hen Coop is doing, for its screen and the crosshair. */
+function coopStatus(m: Machine): string {
+  const n = hensOf(m);
+  const out = n ? `${n} hen${n === 1 ? '' : 's'} living here` : 'no hens yet';
+  if (!m.working) return `${out} · No power: the hens lay nothing and no new hens come`;
+  const box = world.containers[`machine:${m.id}`] ?? {};
+  const each = (left: number) => Math.max(1, Math.ceil(left / Math.max(1, n)));
+  const eggs =
+    (box.egg ?? 0) >= COOP_EGG_CAP ? 'Eggs full' : `next Egg in ${each(EGG_SECONDS - (m.laying ?? 0))}s`;
+  const feathers =
+    (box.feather ?? 0) >= COOP_FEATHER_CAP
+      ? 'Feathers full'
+      : `next Feather in ${each(FEATHER_SECONDS - (m.moult ?? 0))}s`;
+  const more =
+    n >= HEN_MAX ? '' : ` · next hen in ${Math.max(1, Math.ceil(HEN_SECONDS - (m.progress ?? 0)))}s`;
+  return `${out}${more} · ${eggs} · ${feathers}`;
 }
 
 /** Algae Tower crust, clear air and spores. */
@@ -2114,6 +2184,7 @@ function machineText(m: Machine | null): string {
   if (isHive(m)) parts.push(hiveStatus(m));
   if (isAlgae(m)) parts.push(algaeStatus(m));
   if (isHabitat(m)) parts.push(habitatStatus(m));
+  if (isCoop(m)) parts.push(coopStatus(m));
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage' || d.family === 'extractor')
     parts.push('U upgrade · J downgrade');
   if (buildMode) parts.push('F take apart');
@@ -2695,8 +2766,8 @@ function frame(now: number) {
   }
   {
     const f = world.inventory;
-    // cooked honey foods join the line once you carry some
-    const meals = [...WELL_FED_FOODS].reduce((n, id) => n + (world.items[id] ?? 0), 0);
+    // dishes cooked at the Kitchen join the line once you carry some
+    const meals = KITCHEN_RECIPES.reduce((n, r) => n + (world.items[r.id] ?? 0), 0);
     const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}${meals ? ` · meals ${meals}` : ''}`;
     const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
     // "F take apart" only while building; doors open by themselves
@@ -2791,6 +2862,7 @@ requestAnimationFrame(frame);
   grove,
   hiveFx,
   habitatFx,
+  coopFx,
   algaeFx,
   isMenuOpen,
   isPaused,

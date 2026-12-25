@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'New Hen Coop (Q, Life, level 2 Animal Habitat), buildable anywhere: dust hens peck about round it, run off flapping if you rush them and go in up the ramp at night. One hen comes at once and up to four join. Take Eggs and Feathers from its nest boxes, and cook eggs at the Kitchen into Fried Eggs, Potato & Egg Hash or Honey Egg Custard.',
   'New Animal Habitat (Q, Life): build it within 25 m of a Grass Spreader (green areas on the ground show where) and dune hoppers move in, one at once and up to four. They graze, hop about, sit up to watch you, scatter if you run at them and sleep on its straw at night.',
   'New Science Bench (Q, Industry): culture Bacteria from Algae and a Water Flask, then mix Fertilizer from Bacteria, plant fiber and compost. Fertilizer feeds the new Grow Cell Mk2 (two beds) and Farm Plot (four outdoor beds), which grow faster and give 2 to 3 food per bed.',
   'The Pollinator Hive now fills jars of Honey too. Build a Kitchen (Q, Life) to cook it with your crops into Honey Berry Tarts, Honey-Roast Potatoes and Stuffed Gourds, which fill you up more and leave you Well Fed. Food in your pack now shows as real pictures of each dish.',

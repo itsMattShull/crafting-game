@@ -115,6 +115,20 @@ export const HOPPER_MAX = 4;
 export const HOPPER_SECONDS = 180;
 
 /**
+ * Hen Coop (Matt, 2026-12-24): the level 2 Animal Habitat, built anywhere (no grass needed). The first hen comes as soon
+ * as it works and one more every HEN_SECONDS up to HEN_MAX. Each hen lays an Egg every EGG_SECONDS and drops a Feather
+ * every FEATHER_SECONDS into its nest boxes, so more hens fill it faster; Eggs and Feathers each have their own share of
+ * the slots, like the Hive's seeds and honey. Hens live on without power but lay nothing (render/coop.ts draws them).
+ */
+export const HEN_MAX = 4;
+export const HEN_SECONDS = 180;
+export const COOP_EGG_CAP = 6;
+export const COOP_FEATHER_CAP = 4;
+export const COOP_SLOTS = COOP_EGG_CAP + COOP_FEATHER_CAP;
+export const EGG_SECONDS = 360;
+export const FEATHER_SECONDS = 600;
+
+/**
  * Algae Tower (Matt, 2026-12-24): over CRUST_SECONDS a damp green-teal crust spreads out from the tower to
  * ALGAE_RADIUS, and the dust haze inside that radius thins. The lake only arrives later, so the tower needs no water;
  * once the lake reaches its radius the water there tints with algae too.
@@ -161,6 +175,9 @@ export function habitatGrass(machines: readonly Machine[], hab: Pick<Machine, 'x
 }
 /** Hoppers living round this Habitat (0 until it has worked with grass in reach). */
 export const hoppersOf = (m: Pick<Machine, 'hoppers'>) => Math.min(HOPPER_MAX, m.hoppers ?? 0);
+/** The level 2 Animal Habitat: the Hen Coop. */
+export const isCoop = (m: Pick<Machine, 'type'>) => family(m) === 'animal_habitat' && levelOfMachine(m) === 2;
+export const hensOf = (m: Pick<Machine, 'hens'>) => Math.min(HEN_MAX, m.hens ?? 0);
 export const isAlgae = (m: Pick<Machine, 'type'>) => family(m) === 'algae_tower';
 /** How far a tower's crust has spread, 0..1. */
 export const crustOf = (m: Pick<Machine, 'crust'>) => Math.min(1, (m.crust ?? 0) / CRUST_SECONDS);
@@ -173,6 +190,7 @@ export function producerSlots(m: Pick<Machine, 'type'>): number {
   if (isCondenser(m)) return CONDENSER_SLOTS;
   if (isDestroyer(m)) return DESTROYER_SLOTS;
   if (isHive(m)) return HIVE_SLOTS;
+  if (isCoop(m)) return COOP_SLOTS;
   if (isAlgae(m)) return ALGAE_SLOTS;
   if (isAssembler(m)) return ASSEMBLER_SLOTS;
   return 0;
@@ -313,6 +331,34 @@ export function stepProduction(
       if (m.progress >= HOPPER_SECONDS) {
         m.hoppers = m.hoppers! + 1;
         m.progress = 0;
+      }
+    } else if (isCoop(m)) {
+      if ((m.hens ?? 0) === 0) m.hens = 1;
+      if (m.hens! >= HEN_MAX) m.progress = 0;
+      else {
+        m.progress = (m.progress ?? 0) + dt;
+        if (m.progress >= HEN_SECONDS) {
+          m.hens = m.hens! + 1;
+          m.progress = 0;
+        }
+      }
+      // every hen lays, so the timers run in hen-seconds; a full share waits with the next one ready
+      const hens = hensOf(m);
+      const box = (boxes[`machine:${m.id}`] ??= {});
+      m.laying = Math.min(EGG_SECONDS, (m.laying ?? 0) + dt * hens);
+      if (m.laying >= EGG_SECONDS && (box.egg ?? 0) < COOP_EGG_CAP && roomFor('egg', COOP_SLOTS, box) > 0) {
+        addTo(box, 'egg', 1);
+        m.made = (m.made ?? 0) + 1;
+        m.laying = 0;
+      }
+      m.moult = Math.min(FEATHER_SECONDS, (m.moult ?? 0) + dt * hens);
+      if (
+        m.moult >= FEATHER_SECONDS &&
+        (box.feather ?? 0) < COOP_FEATHER_CAP &&
+        roomFor('feather', COOP_SLOTS, box) > 0
+      ) {
+        addTo(box, 'feather', 1);
+        m.moult = 0;
       }
     } else if (fam === 'algae_tower') {
       m.crust = Math.min(CRUST_SECONDS, (m.crust ?? 0) + dt);

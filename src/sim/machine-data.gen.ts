@@ -1111,6 +1111,23 @@ export const MACHINE_DATA: Record<string, MachineData> = {
     ],
     "emitters": []
   },
+  "animal_habitat_2": {
+    "glb": "mach_animal_habitat_2",
+    "family": "animal_habitat",
+    "level": 2,
+    "label": "Hen Coop",
+    "category": "life",
+    "w": 2.6,
+    "d": 2.56,
+    "h": 2.429,
+    "cx": 0,
+    "cz": 0.175,
+    "tris": 17768,
+    "clips": [
+      "anim_vane"
+    ],
+    "emitters": []
+  },
   "breather": {
     "glb": "mach_breather",
     "family": "breather",

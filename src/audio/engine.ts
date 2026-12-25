@@ -39,6 +39,8 @@ const PRELOAD = [
   'bee-buzz',
   'hopper-chirp',
   'hopper-hop',
+  'hen-cluck',
+  'hen-flap',
   'torch-click',
   'dig-stroke',
   'cache-open',

@@ -52,6 +52,10 @@ export interface Machine {
   honey?: number;
   /** Animal Habitat: dune hoppers living round it (up to HOPPER_MAX, sim/production.ts). */
   hoppers?: number;
+  /** Hen Coop: hens living round it (up to HEN_MAX), and seconds towards its next Egg and Feather (hen-seconds). */
+  hens?: number;
+  laying?: number;
+  moult?: number;
   /** Algae Tower: seconds its crust has been spreading (stops at CRUST_SECONDS) */
   crust?: number;
   /** Sapling Nursery: its last try found no open, flat ground above the lake line to plant on. */
