@@ -7,7 +7,7 @@ import type { Category, SoundDef } from './library';
  * surface texture of many tiny grains (grit, stems, droplets). Every step differs in level, pitch and
  * timing, and the walk cadence is slightly irregular, so it sounds like a person and not a loop.
  */
-export type Surface = 'dust' | 'grass' | 'rock' | 'metal' | 'water';
+export type Surface = 'dust' | 'grass' | 'rock' | 'metal' | 'water' | 'snow' | 'ice';
 
 const burst = (rng: Rng, len: number, tau: number, lo: number, hi: number, q = 1.2) =>
   D.bp(
@@ -107,6 +107,41 @@ function contact(surface: Surface, rng: Rng, out: Buf, at: number, w: number, v:
         0.25 * w,
       );
       break;
+    case 'snow':
+      // a muffled press, the squeak of packing snow and a crisp fringe of crust breaking
+      D.mixInto(out, body(68 * v, 0.14, 0.04), at, 0.6 * w);
+      D.mixInto(
+        out,
+        D.bp(
+          D.mul(D.pink(0.2, rng), (t) => Math.sin((Math.PI * t) / 0.2) ** 1.5),
+          (t) => (1100 + 2600 * t) * v,
+          2.6,
+        ),
+        at + 0.008,
+        1.1 * w,
+      );
+      grains(out, rng, at + 0.006, 46, 0.15, 900, 3200, 0.3 * w, 0.0035);
+      break;
+    case 'ice':
+      // a hard, dry contact on solid ice with a short glassy ring and a knock from underneath
+      D.mixInto(out, body(120 * v, 0.1, 0.025), at, 0.8 * w);
+      D.mixInto(
+        out,
+        D.hp(
+          D.mul(D.white(0.012, rng), (t) => Math.exp(-t / 0.0015)),
+          2400,
+        ),
+        at,
+        0.6 * w,
+      );
+      D.mixInto(
+        out,
+        D.bell(rng.range(1100, 1700) * v, 0.16, 0.25 * w, [1, 2.3, 3.9], [1, 0.45, 0.2]),
+        at,
+        0.6,
+      );
+      grains(out, rng, at + 0.006, 9, 0.09, 3000, 7000, 0.16 * w, 0.0018);
+      break;
     case 'water':
       D.mixInto(out, body(65 * v, 0.14, 0.04), at, 0.5 * w);
       D.mixInto(
@@ -191,6 +226,8 @@ const INFO: [Surface, string, string][] = [
     'Boots on a hollow metal deck: a crisp contact and a short boomy ring of the panel beneath.',
   ],
   ['water', 'Shallow water', 'Wet slaps and scattered droplet bubbles for lake edges and flooded areas.'],
+  ['snow', 'Packed snow', 'Frost Spine. A soft press, the squeak of snow packing and a crisp crust.'],
+  ['ice', 'Ice', 'Sea, river and glacier ice. A hard dry contact with a short glassy ring.'],
 ];
 
 /** How many single-step takes each surface has; the game picks one at random per footfall. */
