@@ -57,7 +57,7 @@ describe('Honey and the Kitchen', () => {
     for (const r of KITCHEN_RECIPES) {
       const raw = Object.entries(r.cost)
         .filter(([id]) => id !== 'honey')
-        .reduce((s, [id, n]) => s + (CONSUMABLES[id].health ?? 0) * n, 0);
+        .reduce((s, [id, n]) => s + (CONSUMABLES[id]?.health ?? 0) * n, 0);
       expect(CONSUMABLES[r.id].health!).toBeGreaterThan(raw);
     }
   });

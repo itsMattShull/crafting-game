@@ -16,7 +16,9 @@ export type ItemId =
   | 'algae'
   | 'honey'
   | 'bacteria'
-  | 'fertilizer';
+  | 'fertilizer'
+  | 'egg'
+  | 'feather';
 
 export interface ItemDef {
   label: string;
@@ -49,6 +51,9 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   // the Science Bench cultures Algae into Bacteria and mixes it into Fertilizer for the later growers (Matt, 2026-12-24)
   bacteria: { label: 'Bacteria Culture', color: '#c9a63a', glyph: 'Bc' },
   fertilizer: { label: 'Fertilizer', color: '#6a7a2c', glyph: 'Fz' },
+  // laid by the Hen Coop's hens (Matt, 2026-12-24): the Kitchen cooks Eggs; Feathers are kept for later recipes
+  egg: { label: 'Eggs', color: '#c99463', glyph: 'Eg' },
+  feather: { label: 'Feathers', color: '#a4532a', glyph: 'Ft' },
 };
 export const ITEM_ORDER = Object.keys(ITEMS) as ItemId[];
 
@@ -219,6 +224,10 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   { id: 'honey_tart', cost: { honey: 1, berry: 2 }, station: 'kitchen' },
   { id: 'roast_potatoes', cost: { honey: 1, potato: 2 }, station: 'kitchen' },
   { id: 'stuffed_gourd', cost: { honey: 1, gourd: 1, potato: 1 }, station: 'kitchen' },
+  // egg dishes (Matt, 2026-12-24): Eggs from the Hen Coop
+  { id: 'fried_eggs', cost: { egg: 2 }, station: 'kitchen' },
+  { id: 'egg_hash', cost: { egg: 1, potato: 2 }, station: 'kitchen' },
+  { id: 'egg_custard', cost: { egg: 1, honey: 1, berry: 1 }, station: 'kitchen' },
   // the Science Bench (Matt, 2026-12-24): Algae + water grow a Bacteria Culture; Bacteria, fiber and compost make
   // Fertilizer, which the Grow Cell Mk2 and the Farm Plot plant with instead of compost
   { id: 'bacteria', cost: { algae: 1, water_flask: 1 }, station: 'science_bench' },
