@@ -2,6 +2,7 @@
  * The page side of the crossing: a canvas over the game, drawn by crossing.worker.ts, plus the plain colour veil that
  * covers cuts. Neither needs the main thread once started, so both hold while the next zone is being built.
  */
+import type { ZoneId } from '../sim/zone';
 import type { CrossingIn, CrossingOut } from './protocol';
 
 /** The shortest a crossing plays, the first time and after. */
@@ -29,7 +30,7 @@ export function createVeil(): Veil {
 
 export interface Crossing {
   /** what has happened so far (the game polls these each frame) */
-  readonly state: { white: boolean; skipped: boolean; failed: boolean };
+  readonly state: { white: boolean; failed: boolean };
   /** fade to white; `state.white` follows */
   finish(): void;
   /** from now on holding Space skips */
@@ -41,7 +42,7 @@ export interface Crossing {
  * Start the crossing over a white `veil`, which lifts once the worker's picture is up. Returns null where a worker
  * cannot draw (the veil then stays until the landing).
  */
-export function startCrossing(home: boolean, veil: Veil): Crossing | null {
+export function startCrossing(from: ZoneId, to: ZoneId, veil: Veil): Crossing | null {
   const canvas = document.createElement('canvas');
   canvas.id = 'crossing';
   canvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:40;display:block';
@@ -73,7 +74,7 @@ export function startCrossing(home: boolean, veil: Veil): Crossing | null {
     setTimeout(() => worker.terminate(), 500);
     canvas.remove();
   };
-  const state = { white: false, skipped: false, failed: false };
+  const state = { white: false, failed: false };
   const fail = (why: string) => {
     console.warn('crossing failed:', why);
     state.failed = true;
@@ -84,7 +85,6 @@ export function startCrossing(home: boolean, veil: Veil): Crossing | null {
     if (done) return;
     if (e.data.type === 'shown') veil.set(0, 'white', 0.3);
     else if (e.data.type === 'white') state.white = true;
-    else if (e.data.type === 'skipped') state.skipped = true;
     else fail(e.data.why);
   };
   worker.onerror = (e) => {
@@ -96,7 +96,8 @@ export function startCrossing(home: boolean, veil: Veil): Crossing | null {
       type: 'start',
       canvas: offscreen,
       base: new URL(import.meta.env.BASE_URL, location.href).href,
-      home,
+      from,
+      to,
       seconds: CROSS_SECONDS,
       ...size(),
     },

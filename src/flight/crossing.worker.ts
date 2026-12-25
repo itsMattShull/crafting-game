@@ -1,10 +1,11 @@
 /**
  * The middle of a flight: the Seed Ark above the clouds, drawn on a worker so it keeps moving while the main thread
- * builds the zone being flown to. Warm gold turns to cold blue, snow starts, rime grows on the hull and frost creeps
- * in from the edges of the view (the other way round going home), with a course chart for a progress bar.
+ * builds the zone being flown to. It loops for as long as that takes. The sky, weather, rime, chart and radio blend
+ * from the zone being left to the one ahead (looks.ts).
  */
 import * as THREE from 'three';
 import { ArkModel } from '../render/ark';
+import { FLIGHT_LOOKS, type ZoneLook } from './looks';
 import type { CrossingIn, CrossingOut } from './protocol';
 
 /** The dedicated worker's global, typed by the bits used (the project compiles against the DOM lib). */
@@ -26,21 +27,13 @@ const C = (hex: number) => new THREE.Color(hex);
 const lerp = THREE.MathUtils.lerp;
 const smooth = (a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b);
 
-/** The two ends of the sky: the basin's gold dusk and the frost's blue. */
-const WARM = {
-  zenith: C(0x35578f),
-  horizon: C(0xf2b36a),
-  sun: C(0xffc07a),
-  cloudLit: C(0xffd9a6),
-  cloudShade: C(0x8a6a7a),
-};
-const COLD = {
-  zenith: C(0x123463),
-  horizon: C(0x86abd2),
-  sun: C(0xdfeaff),
-  cloudLit: C(0xcfdcf0),
-  cloudShade: C(0x42597e),
-};
+const skyColors = (look: ZoneLook) => ({
+  zenith: C(look.sky.zenith),
+  horizon: C(look.sky.horizon),
+  sun: C(look.sky.sun),
+  cloudLit: C(look.sky.cloudLit),
+  cloudShade: C(look.sky.cloudShade),
+});
 
 const sunDir = new THREE.Vector3(0.55, 0.16, -0.82).normalize();
 const sky = {
@@ -280,7 +273,8 @@ function makeHud() {
 }
 
 interface HudState {
-  home: boolean;
+  from: ZoneLook;
+  to: ZoneLook;
   t: number;
   progress: number;
   skippable: boolean;
@@ -289,8 +283,6 @@ interface HudState {
 }
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-const CALL = '“Nine, this is Nine-One. Deck is clear. Dress warm.”';
-const HOME_CALL = 'Course set for the Dust Basin. Your machines kept working while you were away.';
 
 function drawHud(canvas: OffscreenCanvas, w: number, h: number, s: HudState) {
   if (canvas.width !== w || canvas.height !== h) {
@@ -309,7 +301,7 @@ function drawHud(canvas: OffscreenCanvas, w: number, h: number, s: HudState) {
   g.shadowBlur = 14 * k;
   g.fillStyle = '#ffffff';
   g.font = `600 ${30 * k}px ${FONT}`;
-  g.fillText(s.home ? 'Flying home to the Dust Basin' : 'Crossing to the Frost Spine', w / 2, 74 * k);
+  g.fillText(s.to.heading, w / 2, 74 * k);
   g.shadowBlur = 0;
 
   // chart panel, bottom left
@@ -337,11 +329,10 @@ function drawHud(canvas: OffscreenCanvas, w: number, h: number, s: HudState) {
     g.lineTo(px + pw - 8 * k, py + (ph / 3) * i);
   }
   g.stroke();
-  const basin = [px + 62 * k, py + 132 * k];
-  const frost = [px + 292 * k, py + 56 * k];
-  const from = s.home ? frost : basin;
-  const to = s.home ? basin : frost;
-  const mid = [px + 150 * k, py + 40 * k];
+  const from = [px + s.from.chart.x * k, py + s.from.chart.y * k];
+  const to = [px + s.to.chart.x * k, py + s.to.chart.y * k];
+  // the course bows up over the two places
+  const mid = [(from[0] + to[0]) / 2 - 27 * k, Math.min(from[1], to[1]) - 16 * k];
   const at = (t: number) => {
     const a = (1 - t) * (1 - t);
     const b = 2 * (1 - t) * t;
@@ -375,8 +366,12 @@ function drawHud(canvas: OffscreenCanvas, w: number, h: number, s: HudState) {
     g.textAlign = 'center';
     g.fillText(label, p[0], p[1] + dy);
   };
-  node(basin, '#e0a860', 'Dust Basin', 30 * k);
-  node(frost, '#a8d8ff', 'Frost Spine', -16 * k);
+  // the higher place is named above its dot, the lower one below
+  for (const [p, z, other] of [
+    [from, s.from, to],
+    [to, s.to, from],
+  ] as const)
+    node(p, z.chart.color, z.name, p[1] < other[1] ? -16 * k : 30 * k);
   // the Ark, a small teardrop along the course
   const [ax, ay] = at(s.progress);
   const [bx, by] = at(Math.min(1, s.progress + 0.01));
@@ -394,9 +389,9 @@ function drawHud(canvas: OffscreenCanvas, w: number, h: number, s: HudState) {
   g.restore();
 
   // the radio call, bottom centre-right, typed out
-  const rt = s.t - (s.home ? 3 : 4);
+  const rt = s.t - 3.5;
   if (rt > 0) {
-    const call = s.home ? HOME_CALL : CALL;
+    const call = s.to.call.text;
     const shown = call.slice(0, Math.floor(rt * 26));
     const rx = px + pw + 34 * k;
     const rw = Math.max(200 * k, Math.min(640 * k, w - rx - 36 * k));
@@ -426,7 +421,7 @@ function drawHud(canvas: OffscreenCanvas, w: number, h: number, s: HudState) {
     }
     g.font = `600 ${13 * k}px ${FONT}`;
     g.fillStyle = '#ffcf94';
-    g.fillText(s.home ? 'SHIP LOG' : 'RECORDED CALL · FROST SPINE MAST', rx + 60 * k, ry + 29 * k);
+    g.fillText(s.to.call.from, rx + 60 * k, ry + 29 * k);
     g.font = `500 ${21 * k}px ${FONT}`;
     g.fillStyle = '#f2f8ff';
     lines.forEach((l, i) => g.fillText(l, rx + 20 * k, ry + 60 * k + i * lh));
@@ -450,7 +445,8 @@ function drawHud(canvas: OffscreenCanvas, w: number, h: number, s: HudState) {
 
 // ---- the scene ----------------------------------------------------------------------------------
 async function start(m: Extract<CrossingIn, { type: 'start' }>) {
-  const home = m.home;
+  const from = FLIGHT_LOOKS[m.from];
+  const to = FLIGHT_LOOKS[m.to];
   const renderer = new THREE.WebGLRenderer({
     canvas: m.canvas,
     antialias: true,
@@ -512,7 +508,8 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   envScene.add(skyMesh());
-  const mix = (cold: number) => {
+  const ends = [skyColors(from), skyColors(to)];
+  const mix = (p: number) => {
     for (const [u, k] of [
       ['uZenith', 'zenith'],
       ['uHorizon', 'horizon'],
@@ -520,12 +517,12 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
       ['uLit', 'cloudLit'],
       ['uShade', 'cloudShade'],
     ] as const)
-      sky[u].value.copy(WARM[k]).lerp(COLD[k], cold);
+      sky[u].value.copy(ends[0][k]).lerp(ends[1][k], p);
   };
   mix(0);
-  const envWarm = pmrem.fromScene(envScene, 0.04, 1, 1500).texture;
+  const envFrom = pmrem.fromScene(envScene, 0.04, 1, 1500).texture;
   mix(1);
-  const envCold = pmrem.fromScene(envScene, 0.04, 1, 1500).texture;
+  const envTo = pmrem.fromScene(envScene, 0.04, 1, 1500).texture;
 
   const ark = new ArkModel(m.base);
   Object.assign(ark.pose, { ramp: 0, legs: 1, tilt: 0, spin: 16 });
@@ -556,23 +553,26 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     t += dt;
-    // how far into the change of weather: warm -> cold going out, cold -> warm coming home
+    // how far from one zone's weather to the other's
     const p = smooth(1.5, 12, t);
-    const cold = home ? 1 - p : p;
-    mix(cold);
+    mix(p);
     sky.uTime.value = t;
-    scene.environment = cold > 0.5 ? envCold : envWarm;
-    scene.environmentIntensity = lerp(0.9, 0.65, cold);
+    scene.environment = p > 0.5 ? envTo : envFrom;
+    const light = (k: keyof ZoneLook['light']) => lerp(from.light[k], to.light[k], p);
+    scene.environmentIntensity = light('environment');
     sunLight.color.copy(sky.uSun.value);
-    sunLight.intensity = lerp(3.2, 2.1, cold);
-    hemi.intensity = lerp(1.1, 0.6, cold);
-    renderer.toneMappingExposure = lerp(1, 0.9, cold);
-    // rime, not a snow coat: the Ark's colours stay readable through it
-    frostU.value = home ? Math.max(0, 1 - smooth(2, 12, t)) * 0.55 : smooth(4, 14, t) * 0.55;
-    ark.setIce(cold > 0.6);
-    layer.u.uFrost.value = home ? Math.max(0, 1 - smooth(1, 10, t)) * 0.9 : smooth(6, 15, t) * 0.9;
+    sunLight.intensity = light('sun');
+    hemi.intensity = light('hemisphere');
+    renderer.toneMappingExposure = light('exposure');
+    // rime builds up going somewhere colder and melts off going somewhere warmer. On the hull it is rime, not a snow
+    // coat: the Ark's colours stay readable through it
+    const warming = to.rime < from.rime;
+    frostU.value = lerp(from.rime, to.rime, warming ? smooth(2, 12, t) : smooth(4, 14, t)) * 0.55;
+    ark.setIce(lerp(from.rime, to.rime, p) > 0.6);
+    layer.u.uFrost.value = lerp(from.rime, to.rime, warming ? smooth(1, 10, t) : smooth(6, 15, t)) * 0.9;
+    const snowing = lerp(from.snow, to.snow, p);
     const mat = snow.material as THREE.PointsMaterial;
-    mat.opacity = smooth(0.25, 0.8, cold) * 0.95;
+    mat.opacity = smooth(0.25, 0.8, snowing) * 0.95;
     const sp = snow.geometry.getAttribute('position') as THREE.BufferAttribute;
     const a = sp.array as Float32Array;
     for (let i = 0; i < SNOW; i++) {
@@ -588,7 +588,7 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
     // the Ark rides the air: a slow heave, a little roll and pitch
     ark.group.position.set(0, -4.6 + Math.sin(t * 0.7) * 0.35, 0);
     ark.group.rotation.set(Math.sin(t * 0.53) * 0.02, 0, Math.sin(t * 0.41) * 0.015);
-    ark.update(t, dt, cold * 0.4);
+    ark.update(t, dt, lerp(from.rime, to.rime, p) * 0.4);
 
     // one long unhurried move: behind and above, round the sunny flank, to ahead of the bow
     const s = 1 - Math.exp(-t / 11);
@@ -606,7 +606,6 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
     let white = 1 - smooth(0, 1.6, t);
     if (skipDown && skippable && finishAt < 0 && now - skipDown > 700) {
       finishAt = t;
-      send({ type: 'skipped' });
     }
     if (finishAt >= 0) white = Math.max(white, smooth(0, 1.1, t - finishAt));
     layer.u.uWhite.value = white;
@@ -617,7 +616,8 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
     if (hudClock > 1 / 30) {
       hudClock = 0;
       drawHud(hud.canvas, width, height, {
-        home,
+        from,
+        to,
         t,
         progress,
         skippable: skippable && finishAt < 0,
