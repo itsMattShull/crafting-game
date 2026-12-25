@@ -1360,7 +1360,9 @@ body.perf-detail #hud #stats {
   font: 14px system-ui;
 }
 .tc-dest b {
-  font: 600 22px Georgia, serif;
+  font:
+    600 22px Georgia,
+    serif;
 }
 .tc-dest span {
   opacity: 0.75;
@@ -1410,12 +1412,16 @@ body.cinematic {
   opacity: 1;
 }
 .zc-name {
-  font: 600 46px Georgia, serif;
+  font:
+    600 46px Georgia,
+    serif;
   letter-spacing: 0.04em;
 }
 .zc-sub {
   margin-top: 6px;
-  font: italic 18px Georgia, serif;
+  font:
+    italic 18px Georgia,
+    serif;
   opacity: 0.9;
 }
 

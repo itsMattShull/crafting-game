@@ -61,7 +61,16 @@ function chartSvg(here: ZoneId, dest: ZoneId): string {
     const open = p.id === 'basin' || p.id === 'frost';
     const cls = p.id === here ? 'here' : p.id === dest ? 'dest' : open ? '' : 'locked';
     const soon = p.id === 'drowned' && here === 'frost';
-    const sub = p.id === here ? 'You are here' : p.id === dest ? 'Course set' : soon ? 'Coming soon' : open ? '' : 'Uncharted';
+    const sub =
+      p.id === here
+        ? 'You are here'
+        : p.id === dest
+          ? 'Course set'
+          : soon
+            ? 'Coming soon'
+            : open
+              ? ''
+              : 'Uncharted';
     return `<g class="tc-place ${cls}" transform="translate(${p.x} ${p.y})">
       <circle r="${open ? 9 : 6}"/>${p.id === here ? '<circle class="ring" r="15"/>' : ''}
       <text class="nm" y="${open ? 30 : 22}">${p.name}</text>${sub ? `<text class="sub" y="${open ? 45 : 36}">${sub}</text>` : ''}
@@ -93,7 +102,12 @@ const partRows = (rows: PartRow[]) =>
     .join('')}</div>`;
 
 export const rowsOf = (cost: Items, delivered: Items, have: (id: string) => number): PartRow[] =>
-  Object.entries(cost).map(([id, need]) => ({ id, need, got: Math.min(need, delivered[id] ?? 0), have: have(id) }));
+  Object.entries(cost).map(([id, need]) => ({
+    id,
+    need,
+    got: Math.min(need, delivered[id] ?? 0),
+    have: have(id),
+  }));
 
 export function createTravelScreen(hooks: {
   chart(): ChartView;

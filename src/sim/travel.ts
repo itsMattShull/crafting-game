@@ -149,6 +149,11 @@ export function inArkCabin(w: TravelWorld, x: number, y: number, z: number): boo
   const lz = z - s.z;
   const feet = y - 0.9 - s.y;
   return (
-    lx > CABIN.x0 && lx < CABIN.x1 && lz > -1.45 && lz < 1.45 && feet > CABIN.floor - 0.35 && feet < CABIN.floor + 1.1
+    lx > CABIN.x0 &&
+    lx < CABIN.x1 &&
+    lz > -1.45 &&
+    lz < 1.45 &&
+    feet > CABIN.floor - 0.35 &&
+    feet < CABIN.floor + 1.1
   );
 }

@@ -27,8 +27,20 @@ const lerp = THREE.MathUtils.lerp;
 const smooth = (a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b);
 
 /** The two ends of the sky: the basin's gold dusk and the frost's blue. */
-const WARM = { zenith: C(0x35578f), horizon: C(0xf2b36a), sun: C(0xffc07a), cloudLit: C(0xffd9a6), cloudShade: C(0x8a6a7a) };
-const COLD = { zenith: C(0x123463), horizon: C(0x9fc0e0), sun: C(0xdfeaff), cloudLit: C(0xe6f0ff), cloudShade: C(0x536b8e) };
+const WARM = {
+  zenith: C(0x35578f),
+  horizon: C(0xf2b36a),
+  sun: C(0xffc07a),
+  cloudLit: C(0xffd9a6),
+  cloudShade: C(0x8a6a7a),
+};
+const COLD = {
+  zenith: C(0x123463),
+  horizon: C(0x9fc0e0),
+  sun: C(0xdfeaff),
+  cloudLit: C(0xe6f0ff),
+  cloudShade: C(0x536b8e),
+};
 
 const sunDir = new THREE.Vector3(0.55, 0.16, -0.82).normalize();
 const sky = {
@@ -138,12 +150,21 @@ const BOX = new THREE.Vector3(70, 40, 60);
 function snowField() {
   const pos = new Float32Array(SNOW * 3);
   for (let i = 0; i < SNOW; i++)
-    pos.set([(Math.random() - 0.5) * BOX.x, (Math.random() - 0.5) * BOX.y, (Math.random() - 0.5) * BOX.z], i * 3);
+    pos.set(
+      [(Math.random() - 0.5) * BOX.x, (Math.random() - 0.5) * BOX.y, (Math.random() - 0.5) * BOX.z],
+      i * 3,
+    );
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   const pts = new THREE.Points(
     geo,
-    new THREE.PointsMaterial({ map: flakeTexture(), size: 0.22, transparent: true, depthWrite: false, opacity: 0 }),
+    new THREE.PointsMaterial({
+      map: flakeTexture(),
+      size: 0.22,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0,
+    }),
   );
   pts.frustumCulled = false;
   return pts;
@@ -164,7 +185,10 @@ function frostMaterial(m: THREE.Material) {
         '#include <fog_vertex>\nvFrostP = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFrostN = normalize(mat3(modelMatrix) * objectNormal);',
       );
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float uFrost;\nvarying vec3 vFrostP;\nvarying vec3 vFrostN;\n${NOISE}`)
+      .replace(
+        '#include <common>',
+        `#include <common>\nuniform float uFrost;\nvarying vec3 vFrostP;\nvarying vec3 vFrostN;\n${NOISE}`,
+      )
       .replace(
         '#include <lights_physical_fragment>',
         `float frostN = fbm(vFrostP.xz * 1.7 + vFrostP.y * 1.3) * 0.7 + vn(vFrostP.xy * 9.0) * 0.3;
@@ -393,7 +417,9 @@ function drawHud(canvas: OffscreenCanvas, w: number, h: number, s: HudState) {
     const beat = 0.5 + 0.5 * Math.sin(s.t * 7);
     g.fillStyle = '#ffb45c';
     for (let i = 0; i < 5; i++) {
-      const bar = (6 + Math.abs(Math.sin(s.t * 9 + i * 1.7)) * 12 * (rt * 26 < call.length ? 1 : 0.15 + beat * 0.1)) * k;
+      const bar =
+        (6 + Math.abs(Math.sin(s.t * 9 + i * 1.7)) * 12 * (rt * 26 < call.length ? 1 : 0.15 + beat * 0.1)) *
+        k;
       g.fillRect(rx + (20 + i * 6) * k, ry + 24 * k - bar / 2, 3 * k, bar);
     }
     g.font = `600 ${13 * k}px ${FONT}`;
@@ -423,7 +449,11 @@ function drawHud(canvas: OffscreenCanvas, w: number, h: number, s: HudState) {
 // ---- the scene ----------------------------------------------------------------------------------
 async function start(m: Extract<CrossingIn, { type: 'start' }>) {
   const home = m.home;
-  const renderer = new THREE.WebGLRenderer({ canvas: m.canvas, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({
+    canvas: m.canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1;
   renderer.setPixelRatio(1);
@@ -559,7 +589,11 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
     const s = 1 - Math.exp(-t / 11);
     const ang = lerp(2.55, 0.62, s);
     const dist = lerp(27, 23, s) + Math.sin(t * 0.17) * 1.2;
-    camera.position.set(Math.cos(ang) * dist, lerp(7.5, 0.6, s) + Math.sin(t * 0.29) * 0.5, Math.sin(ang) * dist);
+    camera.position.set(
+      Math.cos(ang) * dist,
+      lerp(7.5, 0.6, s) + Math.sin(t * 0.29) * 0.5,
+      Math.sin(ang) * dist,
+    );
     look.set(0, Math.sin(t * 0.37) * 0.15, 0);
     camera.lookAt(look);
 

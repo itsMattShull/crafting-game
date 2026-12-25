@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { ARK_HOLD, FROST_PLATFORM, PLATFORM_COST, REFIT_COST, arkSpot, canLaunch, inArkCabin } from '../src/sim/travel';
+import {
+  ARK_HOLD,
+  FROST_PLATFORM,
+  PLATFORM_COST,
+  REFIT_COST,
+  arkSpot,
+  canLaunch,
+  inArkCabin,
+} from '../src/sim/travel';
 import { applyCommand, arkState, containerSlots, createWorld, travelState } from '../src/sim/world';
 import { BASE_INVENTORY_SLOTS } from '../src/data/gear';
 

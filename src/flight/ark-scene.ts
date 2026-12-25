@@ -354,7 +354,10 @@ export class ArkScene {
 
     if (this.state === 'idle') {
       const step = dt / 1.7;
-      pose.ramp = clamp01(pose.ramp + Math.sign(this.rampTarget - pose.ramp) * Math.min(step, Math.abs(this.rampTarget - pose.ramp)));
+      pose.ramp = clamp01(
+        pose.ramp +
+          Math.sign(this.rampTarget - pose.ramp) * Math.min(step, Math.abs(this.rampTarget - pose.ramp)),
+      );
       pose.legs = LANDED.legs;
       pose.tilt = LANDED.tilt;
       pose.spin = Math.max(0, pose.spin - dt * 6);
