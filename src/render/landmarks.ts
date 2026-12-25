@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { activeZone } from '../sim/zone';
+import { frostTextures, FROST_SNOW_GLSL } from './frost-ground';
 import { LANDMARK_BY_ID, landmarksOf, type LandmarkDef, type LandmarkId } from '../sim/landmark-data';
 import { landmarkFloor, localToWorld, worldToLocal } from '../sim/terrain';
 
@@ -161,9 +162,12 @@ export const INTERIOR_LAMPS: { landmark: LandmarkId; at: [number, number, number
 
 function patchFog(mat: THREE.Material, scale: number) {
   const m = mat as THREE.MeshStandardMaterial;
-  if (!('onBeforeCompile' in m)) return;
+  if (!('onBeforeCompile' in m) || m.userData.fogged) return;
+  m.userData.fogged = true;
   const u = { value: scale * scale };
-  m.onBeforeCompile = (s) => {
+  const before = m.userData.snowShaded ? m.onBeforeCompile : null;
+  m.onBeforeCompile = (s, renderer) => {
+    before?.call(m, s, renderer);
     s.uniforms.uFogScale = u;
     s.fragmentShader = s.fragmentShader
       .replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform float uFogScale;')
@@ -175,7 +179,65 @@ function patchFog(mat: THREE.Material, scale: number) {
         #endif`,
       );
   };
-  m.customProgramCacheKey = () => `lmfog${scale}`;
+  m.customProgramCacheKey = () => `lmfog${scale}${before ? '-snow' : ''}`;
+}
+
+/**
+ * Lying snow on the Frost Spine models (roof blankets and drifts) takes the ground's own snow colour, ripples and
+ * sheen by world position, like the drifts in render/frost-props.ts, so it does not read as smooth white blobs.
+ */
+function shadeSnow(m: THREE.MeshStandardMaterial) {
+  if (m.userData.snowShaded) return;
+  m.userData.snowShaded = true;
+  m.color.setRGB(1, 1, 1);
+  const { detail, pbr } = frostTextures();
+  m.customProgramCacheKey = () => 'frost-model-snow';
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.tDetail = { value: detail };
+    shader.uniforms.tAlb = { value: pbr.albedo };
+    shader.uniforms.tNrm = { value: pbr.normal };
+    shader.uniforms.tOrm = { value: pbr.orm };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSnowW;\nvarying vec3 vSnowN;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vSnowW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vSnowN = mat3(modelMatrix) * objectNormal;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSnowW; varying vec3 vSnowN;
+        uniform sampler2D tDetail;
+        uniform highp sampler2DArray tAlb; uniform highp sampler2DArray tNrm; uniform highp sampler2DArray tOrm;
+        ${FROST_SNOW_GLSL}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 a2 = texture(tAlb, vec3(mat2(0.82, -0.57, 0.57, 0.82) * vSnowW.xz * 0.13 * 0.19 + 0.3, 0.0)).rgb;
+        vec3 lying = texture(tAlb, vec3(vSnowW.xz * 0.13, 0.0)).rgb * clamp(0.45 + 0.55 * dot(a2, vec3(0.333)) / 0.62, 0.7, 1.3);
+        // the ground map is laid from above: steep flanks take it from the side, so it does not smear into streaks
+        float flatness = smoothstep(0.45, 0.85, normalize(vSnowN).y);
+        vec3 flank = texture(tAlb, vec3(vec2(vSnowW.x + vSnowW.z, vSnowW.y) * 0.13, 0.0)).rgb;
+        diffuseColor.rgb *= mix(flank, lying, flatness) * snowTint(vSnowW.xz) * (0.9 + 0.2 * texture2D(tDetail, vSnowW.xz * 0.0045).r);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 tn = texture(tNrm, vec3(vSnowW.xz * 0.13, 0.0)).xyz * 2.0 - 1.0;
+          float up = smoothstep(0.45, 0.85, normalize(vSnowN).y);
+          normal = normalize(normal + mat3(viewMatrix) * (snowRipple(vSnowW.xz) + vec3(tn.x, 0.0, -tn.y) * 0.72) * up);
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        '#include <roughnessmap_fragment>\nroughnessFactor = texture(tOrm, vec3(vSnowW.xz * 0.13, 0.0)).y;',
+      );
+  };
 }
 
 function solidsOf(root: THREE.Object3D, skip?: RegExp): SolidMesh[] {
@@ -294,6 +356,7 @@ export class Landmarks {
         m.castShadow = !mat.transparent && i === 0;
         m.receiveShadow = !mat.transparent;
         m.frustumCulled = true;
+        if (mat.name === 'fs_snow') shadeSnow(mat);
         if (fogScale < 1) patchFog(mat, fogScale);
         if (mat.map) mat.map.anisotropy = 4;
       });
