@@ -3,6 +3,8 @@ import { COLD_CLEAR, SURGE_EVERY, coldRate, surgeAt } from '../src/sim/cold';
 import { REGROW_SECONDS } from '../src/sim/frost';
 import { cacheSites } from '../src/sim/caches';
 import { RECIPE_BY_KEY, lockReason } from '../src/sim/recipes';
+import { buildPosts } from '../src/render/grapple';
+import { heightAt } from '../src/sim/terrain';
 import { findResource, resourceNodes } from '../src/sim/resources';
 import { applyCommand, createWorld, stepWorld, type WorldState } from '../src/sim/world';
 
@@ -96,5 +98,19 @@ describe('Frost Spine cold', () => {
     expect(applyCommand(w, { type: 'craftTool', tool: 'grapple' })).toBe(false);
     (w.logs ??= []).push('frost_works' as never);
     expect(applyCommand(w, { type: 'craftTool', tool: 'grapple' })).toBe(true);
+  });
+
+  it('shows every Grapple ring from the foot of its cliff', () => {
+    frostWorld(); // makes Frost Spine the active terrain
+    for (const post of buildPosts(1337)) {
+      const out = post.foot.clone().sub(post.base).setY(0).normalize();
+      const eye = post.base.clone().addScaledVector(out, 10);
+      eye.y = heightAt(eye.x, eye.z, 1337) + 1.6;
+      expect(post.ring.y - eye.y, post.id).toBeGreaterThan(5);
+      for (let t = 0.05; t < 0.95; t += 0.02) {
+        const p = eye.clone().lerp(post.ring, t);
+        expect(p.y, `${post.id} at ${t.toFixed(2)}`).toBeGreaterThan(heightAt(p.x, p.z, 1337));
+      }
+    }
   });
 });

@@ -37,17 +37,19 @@ export interface GrappleTarget {
   down: boolean;
 }
 
-function buildPosts(seed: number): GrapplePost[] {
+export function buildPosts(seed: number): GrapplePost[] {
   return GRAPPLE_ANCHORS.map((a) => {
     const dir = new THREE.Vector2(a.top.x - a.foot.x, a.top.z - a.foot.z);
     const len = dir.length();
     dir.divideScalar(len);
     const at = (s: number) => ({ x: a.foot.x + dir.x * s, z: a.foot.z + dir.y * s });
-    const high = heightAt(a.top.x, a.top.z, seed);
-    // walk up from the foot to the edge of the flat on top
+    const rise = (s: number) =>
+      heightAt(at(s + 0.25).x, at(s + 0.25).z, seed) - heightAt(at(s).x, at(s).z, seed);
+    // the lip is where the steepest part of the wall eases off; the ground may go on climbing gently behind it
     let edge = 0;
-    while (edge < len && heightAt(at(edge).x, at(edge).z, seed) < high - 0.6) edge += 0.25;
-    const p = at(edge + 0.5);
+    for (let s = 0.25; s < len; s += 0.25) if (rise(s) > rise(edge)) edge = s;
+    while (edge < len && rise(edge) > 0.2) edge += 0.25;
+    const p = at(edge + 0.2);
     const base = new THREE.Vector3(p.x, heightAt(p.x, p.z, seed), p.z);
     const l = at(edge - 1.6);
     const t = at(edge + 2.2);
