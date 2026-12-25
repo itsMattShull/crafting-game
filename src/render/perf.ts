@@ -111,7 +111,14 @@ export class Profiler {
   /** Text for the overlay. `extra` is appended on the full view. */
   render(extra: string) {
     const s = this.stats();
-    if (this.badge) this.badge.textContent = `${s.fps.toFixed(0)} FPS`;
+    if (this.badge) {
+      // the average alone hides stalls (60 FPS on average can still hitch), so the badge also shows the slowest
+      // frame of the last two seconds as a frame rate
+      const recent = this.frames.slice(-120);
+      const worst = recent.length ? Math.max(...recent) : 0;
+      const low = worst > 0 ? Math.min(s.fps, 1000 / worst) : s.fps;
+      this.badge.textContent = `${s.fps.toFixed(0)} FPS · low ${low.toFixed(0)}`;
+    }
     const i = this.renderer.info;
     let t = `${s.avgMs.toFixed(1)} ms (worst 1%: ${s.p99Ms.toFixed(1)} ms)\n`;
     t += `${i.render.calls} draws · ${(i.render.triangles / 1000).toFixed(0)}k tris`;

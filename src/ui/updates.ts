@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Smoother frame rate: Medium quality now holds 60 FPS on a GTX 1660 at 3440x1440, and the game no longer freezes for a moment the first time a landmark or machine comes into view. The FPS badge also shows the slowest recent frame ("low"), so hitches show up.',
   'New Hen Coop (Q, Life, level 2 Animal Habitat), buildable anywhere: dust hens peck, scratch and preen round it, cock their heads at you, run off flapping if you rush them and go in up the ramp at night. One hen comes at once and up to four join. Take Eggs and Feathers from its nest boxes, and cook eggs at the Kitchen into Fried Eggs, Potato & Egg Hash or Honey Egg Custard.',
   'New Animal Habitat (Q, Life): build it within 25 m of a Grass Spreader (green areas on the ground show where) and dune hoppers move in, one at once and up to four. They graze, wash their faces, dig and hop about, rear up to watch you, thump and bound away if you run at them and sleep on its straw at night.',
   'New Science Bench (Q, Industry): culture Bacteria from Algae and a Water Flask, then mix Fertilizer from Bacteria, plant fiber and compost. Fertilizer feeds the new Grow Cell Mk2 (two beds) and Farm Plot (four outdoor beds), which grow faster and give 2 to 3 food per bed.',
