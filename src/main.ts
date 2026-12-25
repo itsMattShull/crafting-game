@@ -2509,6 +2509,56 @@ const vaultLampPos: [number, number, number][] = [];
 const LAMP_BASE = 1_000_000;
 const lampAt: { p: [number, number, number]; post: boolean }[] = [];
 
+// ---- shader and texture warm-up ---------------------------------------------------------------------
+// The first time a material is drawn, the browser compiles its shaders and uploads its textures right then, which
+// froze the game for up to 1.5 s when a landmark, glass case or machine part first came into view. Twice a second
+// anything new in the scene is compiled in the background (KHR_parallel_shader_compile) and its textures are queued
+// for upload, so by the time it is on screen it is ready.
+const warmed = new WeakSet<THREE.Object3D>();
+const warmedTextures = new WeakSet<THREE.Texture>();
+const textureQueue: THREE.Texture[] = [];
+const TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'aoMap',
+  'emissiveMap',
+  'alphaMap',
+  'bumpMap',
+  'lightMap',
+] as const;
+let warmAcc = 1;
+function warmUp(root: THREE.Object3D, cam: THREE.Camera, target: THREE.WebGLRenderTarget | null) {
+  const fresh: THREE.Object3D[] = [];
+  root.traverse((o) => {
+    if (warmed.has(o)) return;
+    warmed.add(o);
+    const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+    if (!mat) return;
+    fresh.push(o);
+    for (const m of Array.isArray(mat) ? mat : [mat])
+      for (const k of TEXTURE_SLOTS) {
+        const t = (m as unknown as Record<string, THREE.Texture | null | undefined>)[k];
+        if (t?.isTexture && !warmedTextures.has(t)) {
+          warmedTextures.add(t);
+          textureQueue.push(t);
+        }
+      }
+  });
+  if (!fresh.length) return;
+  // compile() walks its first argument for materials (hidden objects included) and the target scene for lights; a
+  // stand-in root hands it just the new objects. It must run with the render target they are drawn into, because
+  // tone mapping and colour space are part of the shader.
+  const batch = new THREE.Object3D();
+  batch.traverse = (cb) => fresh.forEach(cb);
+  batch.traverseVisible = () => {};
+  const before = renderer.getRenderTarget();
+  renderer.setRenderTarget(target);
+  renderer.compileAsync(batch, cam, root as THREE.Scene).catch(() => {});
+  renderer.setRenderTarget(before);
+}
+
 function frame(now: number) {
   requestAnimationFrame(frame);
   // While the Esc menu is open nothing advances: dt is zero for the sim, physics, animation and shader clocks.
@@ -2815,6 +2865,14 @@ function frame(now: number) {
   hval.textContent = hourText(world.time);
   if (document.activeElement !== timeSlider) timeSlider.value = String(world.time);
 
+  warmAcc += dt;
+  if (warmAcc >= 0.5) {
+    warmAcc = 0;
+    warmUp(scene, camera, post.composer.readBuffer);
+    if (viewmodel.ready) warmUp(viewmodel.scene, viewmodel.camera, null);
+  }
+  // a few new textures a frame go to the GPU ahead of time, instead of all at once the first time they show
+  for (let i = 0; i < 2 && textureQueue.length; i++) renderer.initTexture(textureQueue.shift()!);
   renderer.info.reset(); // autoReset is off so draw/triangle counts cover every pass, not just the last
   const r0 = performance.now();
   post.composer.render();
