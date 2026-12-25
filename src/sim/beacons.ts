@@ -80,8 +80,10 @@ export const LANDMARK_LABELS: Record<LandmarkId, string> = {
   launch_platform: 'The Launch Platform',
   mast_station: 'Mast Station',
   lock_works: 'The Lock and Engine Works',
+  sea_barrier: 'The Sea Barrier',
   icebreaker: 'The Icebreaker',
   saltfall: 'Saltfall',
+  road_bridge: 'The Road Bridge',
   glacier_camp: 'The Glacier Camp',
   high_camp: 'High Camp',
 };
@@ -91,7 +93,7 @@ export const REACHABLE_LANDMARKS = LANDMARKS.filter((l) => l.id !== 'vault' && !
 /** The same for the zone the player is in. */
 export const reachableLandmarks = () => {
   const zone = activeZone();
-  return zone === 'basin' ? REACHABLE_LANDMARKS : landmarksOf(zone).filter((l) => !l.sameAs);
+  return zone === 'basin' ? REACHABLE_LANDMARKS : landmarksOf(zone).filter((l) => !l.sameAs && !l.minor);
 };
 
 /** What the compass strip marks for a world (the caller checks that the Compass is worn). */
@@ -107,8 +109,8 @@ export function compassMarkers(w: {
       out.push({
         kind: 'landmark',
         key: `lm:${l.id}`,
-        x: l.x,
-        z: l.z,
+        x: l.mark?.[0] ?? l.x,
+        z: l.mark?.[1] ?? l.z,
         label: LANDMARK_LABELS[l.id],
         color: '#d9e6e2',
       });

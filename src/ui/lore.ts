@@ -66,6 +66,8 @@ export function overlay(id: string, cls: string, onOpen: () => void, onClose: ()
 export interface LogReader {
   /** Show a log. `found` marks a fresh discovery ("Warden log 2 of 3 found"). */
   show(id: LogId, found?: { count: number; key?: boolean }): void;
+  /** Show a note that is not one of the logs (the one in Frost Spine's heater crate). */
+  showNote(title: string, author: string, body: readonly string[]): void;
   readonly isOpen: boolean;
   /** Called once the reader closes (after the game has re-grabbed the mouse). */
   onClosed: (() => void) | null;
@@ -82,6 +84,12 @@ export function createLogReader(hooks: { onOpen(): void; onClose(): void }): Log
     onClosed: null,
     get isOpen() {
       return o.isOpen;
+    },
+    showNote(title, author, body) {
+      o.body.innerHTML = `<div class="lore-found">A note in the crate</div><h2>${esc(title)}</h2><div class="lore-by">${esc(author)}</div>${body
+        .map((p) => `<p>${esc(p)}</p>`)
+        .join('')}<div class="lore-hint">Read it again from your backpack (Tab) · Tab or E to close</div>`;
+      o.open();
     },
     show(id, found) {
       const log = LOG_BY_ID[id];

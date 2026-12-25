@@ -12,17 +12,14 @@
  */
 import type { ResourceNode } from './resources';
 import { FROST_AREAS, coastZ, frostUnbuildable, glacierEdge, leadAt, type FrostArea } from './frost-terrain';
-import { FROST_LANDMARKS } from './landmark-data';
+import { nearLandmark } from './landmark-data';
 import { hash2 } from './rng';
 import { CHUNK_SIZE, normalAt } from './terrain';
 
 /** Somewhere a piece can lie: not on sea ice or the river, not too steep, and not inside a landmark. */
 function open(x: number, z: number, seed: number, ice = false): boolean {
   if (frostUnbuildable(x, z, seed) || leadAt(x, z, seed) > 0.2) return false;
-  for (const l of FROST_LANDMARKS) {
-    const r = Math.hypot(l.foot.x1 - l.foot.x0, l.foot.z1 - l.foot.z0) / 2 + 3;
-    if (Math.hypot(x - l.x, z - l.z) < r) return false;
-  }
+  if (nearLandmark(x, z, 'frost')) return false;
   return normalAt(x, z, seed)[1] > (ice ? 0.9 : 0.86);
 }
 

@@ -127,7 +127,8 @@ import {
   launchChecks,
   travelOf,
 } from './sim/travel';
-import { ARK_COST, LOG_COUNT, WARDEN_KEY, type LogId } from './sim/lore';
+import { ARK_COST, FROST_ARRIVAL_NOTE, LOG_COUNT, WARDEN_KEY, foundIn, type LogId } from './sim/lore';
+import { ARRIVAL_CRATE_ID } from './sim/frost-crate';
 import { ANNEX_DOOR, INTERIOR_LAMPS } from './render/landmarks';
 import './ui/ui.css';
 import { createFrozenTags } from './render/frozen';
@@ -511,6 +512,13 @@ if (!frost) {
   await landmarks.load('vault');
   physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
 }
+if (frost) {
+  // the Ark lands on the Mast Station's deck: have it there before the first step
+  await landmarks.load('mast_station');
+  physics.setSolids('lm:mast_station', landmarks.items.get('mast_station')!.solids);
+}
+// drifts that thaw away take their collision with them (rebuilt on the next frame)
+landmarks.onSolids = (id) => physics.clearSolids(`lm:${id}`);
 const landmarksLoaded = landmarks.loadRest();
 const caches = new CacheRenderer(world.seed);
 caches.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
@@ -833,6 +841,8 @@ const LANDMARK_NAMES: Record<string, string> = {
   lock_works: 'the Lock and Engine Works',
   icebreaker: 'the icebreaker',
   saltfall: 'Saltfall',
+  sea_barrier: 'the Sea Barrier',
+  road_bridge: 'the Road Bridge',
   glacier_camp: 'Glacier Camp',
   high_camp: 'High Camp',
 };
@@ -910,6 +920,8 @@ const backpack = createBackpack(document.body, {
   logs: () => world.logs ?? [],
   keys: () => world.keys ?? [],
   readLog: (id) => logReader.show(id),
+  hasCrateNote: () => frost && world.collected.includes(ARRIVAL_CRATE_ID),
+  readCrateNote: () => showCrateNote(),
   onOpen: () => {
     keys.clear();
     document.exitPointerLock();
@@ -924,6 +936,8 @@ const overlayHooks = {
   onClose: relock,
 };
 const logReader = createLogReader(overlayHooks);
+const showCrateNote = () =>
+  logReader.showNote(FROST_ARRIVAL_NOTE.title, FROST_ARRIVAL_NOTE.author, FROST_ARRIVAL_NOTE.body);
 const beaconPanel = createBeaconPanel({
   ...overlayHooks,
   change: (id, label, color) => {
@@ -1013,7 +1027,7 @@ const arkConsole = createArkConsole({
     const pack: Record<string, number> = {};
     for (const k of Object.keys(ARK_COST)) pack[k] = world.items[k] ?? 0;
     return {
-      logs: (world.logs ?? []).length,
+      logs: foundIn(world.logs ?? [], 'basin'),
       vi: worldVi(world),
       unlocked: canBuildArk(world),
       delivered: ark.delivered,
@@ -1496,9 +1510,9 @@ function openCache(site: { id: number; kind: string; x: number; y: number; z: nu
         const gotKey = !hadKey && hasKey(world, WARDEN_KEY);
         if (gotKey) landmarks.setKeyTaken(true);
         audio.play('ui-notify', { volume: 0.8 });
-        logReader.show(site.log, { count: (world.logs ?? []).length, key: gotKey });
+        logReader.show(site.log, { count: foundIn(world.logs ?? [], zone), key: gotKey });
         logReader.onClosed = () => {
-          const n = (world.logs ?? []).length;
+          const n = foundIn(world.logs ?? [], zone);
           toast(
             n >= LOG_COUNT
               ? 'All three Warden logs found'
@@ -1508,6 +1522,11 @@ function openCache(site: { id: number; kind: string; x: number; y: number; z: nu
             'good',
           );
         };
+        return;
+      }
+      if (frost && site.id === ARRIVAL_CRATE_ID) {
+        // Warden 1's note lies on top of the stove parts
+        showCrateNote();
         return;
       }
       // show what is inside if the player is still here and looking at nothing else
@@ -2459,7 +2478,8 @@ function machineText(m: Machine | null): string {
     const t = Math.min(1, (m.growth ?? 0) / PLANT_POT_GROW);
     parts.push(t >= 1 ? 'fully grown' : `growing ${Math.floor(t * 100)}%`);
   }
-  if (d.family === 'log_frame') parts.push(`${(world.logs ?? []).length} of ${LOG_COUNT} Warden logs found`);
+  if (d.family === 'log_frame')
+    parts.push(`${foundIn(world.logs ?? [], zone)} of ${LOG_COUNT} Warden logs found`);
   const grower = growerOf(m.type);
   if (grower) {
     const beds = bedsOf(m);
@@ -2772,7 +2792,7 @@ function checkLore() {
 const annexDoorBox = vaultBox([ANNEX_DOOR[0], 1.35, ANNEX_DOOR[1]], 1.2, 1.35, 0.18);
 const annexOpenBox = vaultBox([-0.85, 1.35, -5.85], 0.2, 1.35, 1.1);
 function syncLandmarks(dt: number, t: number) {
-  landmarks.update(dt, player.pos.x, player.pos.z, t, env.night);
+  landmarks.update(dt, player.pos.x, player.pos.z, t, env.night, shown);
   if (!frost) {
     physics.setBlock('door:vault', landmarks.airlockBlocked, vaultDoorBox);
     physics.setBlock('door:annex', landmarks.annexBlocked, annexDoorBox);

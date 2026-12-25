@@ -256,14 +256,15 @@ for i in range(3):
 S.tube("ext", [(MX + 2.05, MY - 0.6, 0.4), (MX + 1.4, MY - 0.4, 0.05), (MX + 0.9, MY - 0.2, 0.4)], 0.035, "black", 8)
 
 # ------------------------------------------------------------------ the heater crate's lamp
-CLX, CLY = 12.3, 7.6
-S.lathe("ext", [(0, 0), (0.22, 0), (0.2, 0.12), (0.075, 0.18), (0.055, 2.7), (0, 2.72)], "steel_dark", (CLX, CLY, 0), 14)
-S.tube("ext", [(CLX, CLY, 2.62), (CLX - 0.35, CLY - 0.3, 2.82), (CLX - 0.7, CLY - 0.6, 2.62)], 0.035, "steel_dark", 8)
-S.lathe("ext", [(0.02, 0.12), (0.22, 0.0), (0.2, -0.02), (0.02, 0.07)], "steel_dark", (CLX - 0.7, CLY - 0.6, 2.5), 18)
-S.ico("lights", 0.11, (CLX - 0.7, CLY - 0.6, 2.42), "amber", scale=(1, 1, 1.2), sub=2)
-S.vbox("ext", (2.0, 1.4, 0.07), (10.5, 6.0, -0.02), "wood_dark", r=0.02)  # the boards the crate stands on
-for i in range(7):
-    S.box("ext", (0.25, 1.42, 0.03), (10.5 - 0.84 + i * 0.28, 6.0, 0.06), "wood", r=0.008)
+# The game stands the crate on the deck at map (8.2, -0.9 south), so the lamp bends over that spot
+CLX, CLY = 9.0, -2.7
+S.lathe("ext", [(0, 0), (0.2, 0), (0.18, 0.1), (0.07, 0.16), (0.05, 2.3), (0, 2.32)], "steel_dark", (CLX, CLY, H), 14)
+S.tube("ext", [(CLX, CLY, H + 2.22), (CLX - 0.25, CLY + 0.45, H + 2.42), (CLX - 0.55, CLY + 1.1, H + 2.24)], 0.032, "steel_dark", 8)
+S.lathe("ext", [(0.02, 0.12), (0.22, 0.0), (0.2, -0.02), (0.02, 0.07)], "steel_dark", (CLX - 0.55, CLY + 1.1, H + 2.12), 18)
+S.ico("lights", 0.11, (CLX - 0.55, CLY + 1.1, H + 2.04), "amber", scale=(1, 1, 1.2), sub=2)
+S.box("col", (0.16, 0.16, 1.6), (CLX, CLY, H + 0.8), "col")
+for i in range(5):  # the boards the crate stands on
+    S.box("ext", (0.25, 1.3, 0.02), (8.2 - 0.56 + i * 0.28, -0.9, H + 0.008), "wood", r=0.006)
 
 # ------------------------------------------------------------------ a boat hauled up, keel to the sky
 bx_, by_ = 31.5, 3.0

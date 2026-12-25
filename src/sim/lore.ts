@@ -150,7 +150,14 @@ export const LOG_SITES: {
 ];
 
 /** Where Frost Spine's log caches stand, in model space like LOG_SITES (the fs_*.py scripts set these spots). */
-export const FROST_LOG_SITES: typeof LOG_SITES = [];
+export const FROST_LOG_SITES: typeof LOG_SITES = [
+  // Warden 1: on the radio room floor beside the desk under the chart
+  { log: 'frost_mast', landmark: 'mast_station', lx: 17.6, ly: 0.15, lz: -18.15, rot: 0 },
+  // Warden 4: in the engine hall, next to the control desk
+  { log: 'frost_works', landmark: 'lock_works', lx: 7.3, ly: 0.15, lz: 15.0, rot: Math.PI },
+  // Warden 3: in front of the chart box below the lookout
+  { log: 'frost_highcamp', landmark: 'high_camp', lx: -3.2, ly: 0, lz: -4.3, rot: 0 },
+];
 
 /** Vi Frost Spine must reach (its own Index) before the Ark can head downriver: the same rule as the basin. */
 export const FROST_VI_GATE = 4_000_000;

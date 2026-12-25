@@ -7,7 +7,8 @@ import { iconHtml, makeTip, slotEl } from './slots';
 import { slotDrag, tagSlot, type DragRef } from './drag';
 import type { Slot } from '../sim/layout';
 import { closeMenu, openMenu } from './uistate';
-import { LOG_COUNT, WARDEN_LOGS, type LogId } from '../sim/lore';
+import { FROST_LOGS, LOG_COUNT, WARDEN_LOGS, foundIn, type LogId } from '../sim/lore';
+import { activeZone } from '../sim/zone';
 
 export const STACK = MAX_STACK;
 
@@ -33,6 +34,9 @@ export interface BackpackHooks {
   logs(): readonly string[];
   keys(): readonly string[];
   readLog(id: LogId): void;
+  /** Frost Spine's heater-crate note, once the crate has been opened. */
+  hasCrateNote(): boolean;
+  readCrateNote(): void;
   /** Called after the backpack closes so the game can re-grab the mouse. */
   onClose(): void;
   onOpen(): void;
@@ -89,9 +93,23 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
   const logList = root.querySelector<HTMLElement>('.bp-logs')!;
   function renderLogs() {
     const found = hooks.logs();
-    const n = WARDEN_LOGS.filter((l) => found.includes(l.id)).length;
-    logList.innerHTML = `<span class="bp-logs-h">Warden logs <b>${n} / ${LOG_COUNT}</b></span>`;
-    for (const l of WARDEN_LOGS) {
+    const zone = activeZone();
+    const here = zone === 'frost' ? FROST_LOGS : WARDEN_LOGS;
+    // logs carried from the other zone can still be read
+    const elsewhere = (zone === 'frost' ? WARDEN_LOGS : FROST_LOGS).filter((l) => found.includes(l.id));
+    logList.innerHTML = `<span class="bp-logs-h">Warden logs <b>${foundIn(found, zone)} / ${LOG_COUNT}</b></span>`;
+    if (hooks.hasCrateNote()) {
+      const note = document.createElement('button');
+      note.className = 'bp-log';
+      note.textContent = 'Read this first';
+      note.title = 'The note from the heater crate. Click to read';
+      note.addEventListener('click', () => {
+        api.close();
+        hooks.readCrateNote();
+      });
+      logList.appendChild(note);
+    }
+    for (const l of [...here, ...elsewhere]) {
       const have = found.includes(l.id);
       const b = document.createElement('button');
       b.className = 'bp-log' + (have ? '' : ' missing');
