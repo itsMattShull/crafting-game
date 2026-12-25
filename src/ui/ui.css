@@ -1298,6 +1298,7 @@ body.perf-detail #hud #stats {
 .tc-map {
   display: block;
   width: 100%;
+  max-height: 34vh;
   margin: 12px 0 10px;
   border: 1px solid rgba(190, 225, 255, 0.25);
   border-radius: 10px;
