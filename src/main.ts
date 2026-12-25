@@ -234,6 +234,17 @@ renderer.info.autoReset = false;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
+// Opaque objects nearest first (three's default groups them by material first), with the ground last: walls,
+// rocks and machines then hide the ground and props behind them before those are shaded. Inside the Vault this
+// skips the whole basin behind the walls (about 2.5 ms of GPU time on a GTX 1660 at 3440x1440).
+renderer.setOpaqueSort(
+  (a, b) =>
+    a.groupOrder - b.groupOrder ||
+    a.renderOrder - b.renderOrder ||
+    (a.object.userData.drawLast ? 1 : 0) - (b.object.userData.drawLast ? 1 : 0) ||
+    a.z - b.z ||
+    a.id - b.id,
+);
 renderer.setSize(innerWidth, innerHeight);
 
 installHeightFog();
@@ -282,7 +293,7 @@ const grove = new GroveRenderer(terrain.terraform);
 scene.add(grove.group);
 setGroveObstacles((x, z) => terrain.propAt(x, z));
 let groveSolids = '';
-const post = createPost(renderer, scene, camera, terrain.terraform, { ao: params.get('ao') !== '0' });
+const post = createPost(renderer, scene, camera, { ao: params.get('ao') !== '0' });
 const water = createWater(scene);
 {
   // in-the-moment alert only: no forecasts or markers (design decision), just a warning and the rise itself
