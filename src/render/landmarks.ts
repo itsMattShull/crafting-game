@@ -84,6 +84,8 @@ export const INTERIOR_LAMPS: { landmark: LandmarkId; at: [number, number, number
   { landmark: 'pumphouse', at: [7.24, 3.45, 5.15], intensity: 30 },
   { landmark: 'pumphouse', at: [7.74, 3.45, 3.21], intensity: 26 },
   { landmark: 'pumphouse', at: [3.7, 3.25, 5.68], intensity: 26 },
+  // Launch Platform control booth
+  { landmark: 'launch_platform', at: [-12.0, 2.45, 2.0], intensity: 9 },
 ];
 
 function patchFog(mat: THREE.Material, scale: number) {
