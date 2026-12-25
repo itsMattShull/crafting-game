@@ -321,6 +321,8 @@ def _aged_graph(m, color, rough, metal, mode, seed=0, style=None):
     edge = math_('SUBTRACT', 1.0, vd.outputs["Value"]); edge = math_('MULTIPLY', edge, 9.0)
     edge = math_('MINIMUM', edge, 1.0)
     kd, kr, ks = (0.38, 0.12, 0.16) if style == 'clean' else (0.85, 0.8, 0.45)
+    if style in ('frost', 'frost_in'):
+        kd, kr, ks = (0.55, 0.38, 0.30)
     c1 = mix(math_('MULTIPLY', dirt, kd), tuple(color), (0.05, 0.04, 0.032))
     c2 = mix(math_('MULTIPLY', rust, kr), c1, (0.30, 0.12, 0.045))
     c3 = mix(math_('MULTIPLY', streak, ks), c2, (0.025, 0.02, 0.016))
@@ -369,6 +371,20 @@ def _aged_graph(m, color, rough, metal, mode, seed=0, style=None):
             cw = mix(math_('MULTIPLY', edge, 0.30), cw, (0.34, 0.33, 0.31))
             cw = mix(ramp(noise(3.0, 4, (1, 1, 0.5), 14.0), 0.62, 0.8), cw, (0.28, 0.27, 0.26))
             c4 = cw; rf = math_('ADD', math_('MULTIPLY', crk, 0.2), 0.55)
+    if style in ('frost', 'frost_in'):
+        # Frost Spine: rime creeping up from the ground, caught in crevices and in patches on the walls
+        sp = n.new("ShaderNodeSeparateXYZ"); L.new(tc.outputs["Object"], sp.inputs["Vector"])
+        grain = ramp(noise(9.0, 9, (1, 1, 1), 31.0, 0.7), 0.42, 0.66)
+        patch = ramp(noise(0.75, 6, (1, 1, 0.8), 17.0), 0.55, 0.72)
+        low = math_('MULTIPLY', ramp(sp.outputs["Z"], 1.5, 0.1), ramp(noise(2.4, 6, (1, 1, 1), 23.0), 0.3, 0.68))
+        if style == 'frost_in':
+            rime = math_('MAXIMUM', math_('MULTIPLY', patch, 0.5), math_('MULTIPLY', low, 0.35))
+        else:
+            rime = math_('MAXIMUM', math_('MULTIPLY', patch, 0.55), low)
+        rime = math_('MINIMUM', math_('ADD', rime, math_('MULTIPLY', cav, 0.25)), 1.0)
+        rime = math_('MULTIPLY', rime, math_('ADD', math_('MULTIPLY', grain, 0.75), 0.25))
+        c4 = mix(rime, c4, (0.62, 0.70, 0.80))
+        rf = math_('ADD', math_('MULTIPLY', rf, math_('SUBTRACT', 1.0, rime)), math_('MULTIPLY', rime, 0.45))
     if style == 'gloss':
         c4 = mix(math_('MULTIPLY', cav, 0.3), tuple(color), (0.015, 0.015, 0.018))
         c4 = mix(math_('MULTIPLY', edge, 0.12), c4, (0.9, 0.9, 0.9))
