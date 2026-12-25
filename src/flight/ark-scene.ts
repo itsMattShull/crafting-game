@@ -293,7 +293,18 @@ export class ArkScene {
       lookX = s.x + (base.x - s.x) * 0.06;
       lookZ = s.z + (base.z - s.z) * 0.06;
     }
-    const len = Math.hypot(dx, dz) || 1;
+    let len = Math.hypot(dx, dz) || 1;
+    if (!this.frost) {
+      // the Launch Platform's gantry tower stands north of the deck: keep it out of the shot
+      const fromNorth = Math.atan2(dx / len, -dz / len);
+      const clear = 0.75;
+      if (Math.abs(fromNorth) < clear) {
+        const a = fromNorth < 0 ? -clear : clear;
+        dx = Math.sin(a);
+        dz = -Math.cos(a);
+        len = 1;
+      }
+    }
     const x = s.x + (dx / len) * 27;
     const z = s.z + (dz / len) * 27;
     this.camPos.set(x, Math.max(this.hooks.ground(x, z) + 2.4, s.y + 3.4), z);

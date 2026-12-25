@@ -36,10 +36,10 @@ const WARM = {
 };
 const COLD = {
   zenith: C(0x123463),
-  horizon: C(0x9fc0e0),
+  horizon: C(0x86abd2),
   sun: C(0xdfeaff),
-  cloudLit: C(0xe6f0ff),
-  cloudShade: C(0x536b8e),
+  cloudLit: C(0xcfdcf0),
+  cloudShade: C(0x42597e),
 };
 
 const sunDir = new THREE.Vector3(0.55, 0.16, -0.82).normalize();
@@ -191,9 +191,11 @@ function frostMaterial(m: THREE.Material) {
       )
       .replace(
         '#include <lights_physical_fragment>',
-        `float frostN = fbm(vFrostP.xz * 1.7 + vFrostP.y * 1.3) * 0.7 + vn(vFrostP.xy * 9.0) * 0.3;
-         float frostAmt = smoothstep(1.06 - uFrost * 0.95, 1.2 - uFrost * 0.95, frostN + vFrostN.y * 0.38 + 0.12);
-         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.86, 0.95), frostAmt * 0.92);
+        `// fine feathery grain, clumped a little, with a soft edge
+         float frostN = fbm(vFrostP.xz * 5.0 + vFrostP.y * 4.0) * 0.55 + vn(vFrostP.xy * 26.0 + vFrostP.z * 19.0) * 0.25
+           + fbm(vFrostP.xz * 1.1 + vFrostP.y) * 0.2;
+         float frostAmt = smoothstep(1.02 - uFrost * 0.95, 1.36 - uFrost * 0.95, frostN + vFrostN.y * 0.38 + 0.12);
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7, 0.8, 0.93), frostAmt * 0.78);
          roughnessFactor = mix(roughnessFactor, 0.75, frostAmt);
          metalnessFactor = mix(metalnessFactor, 0.0, frostAmt);
          #include <lights_physical_fragment>`,
@@ -560,10 +562,13 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
     mix(cold);
     sky.uTime.value = t;
     scene.environment = cold > 0.5 ? envCold : envWarm;
-    scene.environmentIntensity = 0.9;
+    scene.environmentIntensity = lerp(0.9, 0.65, cold);
     sunLight.color.copy(sky.uSun.value);
-    sunLight.intensity = lerp(3.2, 2.2, cold);
-    frostU.value = home ? Math.max(0, 1 - smooth(2, 12, t)) * 0.9 : smooth(4, 14, t) * 0.9;
+    sunLight.intensity = lerp(3.2, 2.1, cold);
+    hemi.intensity = lerp(1.1, 0.6, cold);
+    renderer.toneMappingExposure = lerp(1, 0.9, cold);
+    // rime, not a snow coat: the Ark's colours stay readable through it
+    frostU.value = home ? Math.max(0, 1 - smooth(2, 12, t)) * 0.55 : smooth(4, 14, t) * 0.55;
     ark.setIce(cold > 0.6);
     layer.u.uFrost.value = home ? Math.max(0, 1 - smooth(1, 10, t)) * 0.9 : smooth(6, 15, t) * 0.9;
     const mat = snow.material as THREE.PointsMaterial;
