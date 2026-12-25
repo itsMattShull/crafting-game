@@ -342,8 +342,6 @@ export function frostHeight(x: number, z: number, seed: number): number {
     h = level(h, x, z, gc.x - 22, gc.x + 22, gc.z - 18, gc.z + 18, smooth(140, 940, -gc.z) * 66 + 8, 30);
   }
 
-  h += cliffHeight(x, z, seed);
-
   // the frozen river: it runs downhill to the north-west in a shallow valley
   if (z < -220 && x < 90) {
     const n = nearest(RIVER, x, z);
@@ -353,6 +351,9 @@ export function frostHeight(x: number, z: number, seed: number): number {
       h += (banks - h) * smooth(75, 14, n.d);
     }
   }
+
+  // after the river, so its valley never wears a ramp into the cliffs
+  h += cliffHeight(x, z, seed);
 
   // flat places to stand and build (never dipping under the sea ice)
   h = level(h, x, z, -56, 30, -28, 18, 2.6, 34);
@@ -370,7 +371,7 @@ export interface FrostSurface {
   lead: number;
   /** 1 on the frozen river */
   river: number;
-  /** 1 on glacier ice */
+  /** 1 on glacier ice, the ice cliffs included */
   glacier: number;
 }
 export function frostSurface(x: number, z: number, seed: number, out?: FrostSurface): FrostSurface {
@@ -380,6 +381,9 @@ export function frostSurface(x: number, z: number, seed: number, out?: FrostSurf
   o.lead = d < -3 ? leadAt(x, z, seed) * smooth(-3, -9, d) * smooth(7, 12, Math.abs(z - ridgeZ(x))) : 0;
   o.river = z < -220 && x < 90 ? smooth(9, 6, nearest(RIVER, x, z).d) : 0;
   o.glacier = smooth(-1.5, 1.5, glacierEdge(x, z));
+  if (z < -340 && z > -960 && x > -700 && x < 560)
+    for (let i = 0; i < CLIFFS.length; i++)
+      o.glacier = Math.max(o.glacier, smooth(7, 3, nearest(CLIFFS[i].line, x, z).d));
   return o;
 }
 

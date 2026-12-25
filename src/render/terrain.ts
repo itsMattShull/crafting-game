@@ -1,8 +1,12 @@
 import * as THREE from 'three';
-import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, type HeightFn } from '../sim/terrain';
-import { makeDetailTexture, loadDustBasinTextures } from './textures';
+import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, writeSurf, type HeightFn } from '../sim/terrain';
+import { DUST_BASIN_LAYERS, makeDetailTexture, loadTerrainTextures } from './textures';
+import { makeFrostMaterial } from './frost-ground';
+import { activeZone } from '../sim/zone';
+import { frostSurface, type FrostSurface } from '../sim/frost-terrain';
 import { HAZE_MIN, HAZE_TOP_HIGH, HAZE_TOP_LOW } from './heightfog';
 import { Vegetation } from './vegetation';
+import { FrostProps } from './frost-props';
 import type { PropSolid } from './rocks';
 
 export interface TerraformUniform {
@@ -13,7 +17,7 @@ export const waterLevel: TerraformUniform = { value: -100 };
 /** Seconds, for shoreline foam and lake-bed caustics (set by the water each frame). */
 export const waterTime: TerraformUniform = { value: 0 };
 
-let shared: { detail: THREE.Texture; pbr: ReturnType<typeof loadDustBasinTextures> } | null = null;
+let shared: { detail: THREE.Texture; pbr: ReturnType<typeof loadTerrainTextures> } | null = null;
 /**
  * The ground material. `nearRect` (x0, z0, x1, z1) makes the far-terrain variant: it skips the square where the
  * detailed chunks are loaded.
@@ -22,7 +26,7 @@ function makeTerrainMaterial(
   terraform: TerraformUniform,
   nearRect?: THREE.Vector4,
 ): THREE.MeshStandardMaterial {
-  shared ??= { detail: makeDetailTexture(), pbr: loadDustBasinTextures() };
+  shared ??= { detail: makeDetailTexture(), pbr: loadTerrainTextures('dust-basin', DUST_BASIN_LAYERS) };
   const { detail, pbr } = shared;
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
   if (nearRect) {
@@ -292,7 +296,17 @@ export class FarTerrain {
     g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.computeBoundingSphere();
-    this.mesh = new THREE.Mesh(g, makeTerrainMaterial(terraform, this.nearRect));
+    const frost = activeZone() === 'frost';
+    if (frost) {
+      const surf = new Uint8Array(n * n * 4);
+      const at: FrostSurface = { sea: 0, lead: 0, river: 0, glacier: 0 };
+      for (let k = 0; k < n * n; k++) writeSurf(surf, k, frostSurface(pos[k * 3], pos[k * 3 + 2], seed, at));
+      g.setAttribute('aSurf', new THREE.BufferAttribute(surf, 4, true));
+    }
+    this.mesh = new THREE.Mesh(
+      g,
+      frost ? makeFrostMaterial(terraform, this.nearRect) : makeTerrainMaterial(terraform, this.nearRect),
+    );
     this.mesh.name = 'far-terrain';
     this.mesh.userData.noAO = true;
     this.mesh.castShadow = false;
@@ -316,7 +330,7 @@ export class FarTerrain {
 
 interface Chunk {
   mesh: THREE.Mesh;
-  veg: Vegetation | null;
+  veg: Vegetation | FrostProps | null;
 }
 
 export class TerrainRenderer {
@@ -329,12 +343,14 @@ export class TerrainRenderer {
     private seed: number,
     public radius = 3,
   ) {
-    this.material = makeTerrainMaterial(this.terraform);
+    this.material =
+      activeZone() === 'frost' ? makeFrostMaterial(this.terraform) : makeTerrainMaterial(this.terraform);
     this.field = (x, z) => heightAt(x, z, seed);
   }
 
   private fill(g: THREE.BufferGeometry, cx: number, cz: number) {
-    const data = buildChunkMesh(cx, cz, this.seed, undefined, this.field);
+    const data = buildChunkMesh(cx, cz, this.seed, undefined, this.field, true);
+    if (data.surf) g.setAttribute('aSurf', new THREE.BufferAttribute(data.surf, 4, true));
     g.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
     g.setIndex(new THREE.BufferAttribute(data.indices, 1));
@@ -451,7 +467,8 @@ export class TerrainRenderer {
       if (c.veg || vegBudget <= 0) continue;
       const [cx, cz] = k.split(',').map(Number);
       if (Math.abs(cx - pcx) <= this.vegRadius && Math.abs(cz - pcz) <= this.vegRadius) {
-        c.veg = new Vegetation(cx, cz, this.seed, this.terraform, this.blocked, this.field, this.vegDensity);
+        const Props = activeZone() === 'frost' ? FrostProps : Vegetation;
+        c.veg = new Props(cx, cz, this.seed, this.terraform, this.blocked, this.field, this.vegDensity);
         this.group.add(c.veg.group);
         this.onProps(k, c.veg.solids);
         vegBudget--;

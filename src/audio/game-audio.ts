@@ -1,7 +1,7 @@
 import { audio } from './engine';
 import { STEP_TAKES } from './footsteps';
 
-export type Surface = 'dust' | 'grass' | 'rock' | 'metal' | 'water';
+export type Surface = 'dust' | 'grass' | 'rock' | 'metal' | 'water' | 'snow' | 'ice';
 
 export interface AudioFrame {
   dt: number;
@@ -20,6 +20,8 @@ export interface AudioFrame {
   hour: number;
   surface: Surface;
   indoors: boolean;
+  /** Frost Spine has its own ambience until it is well thawed. */
+  frost?: boolean;
   /** Optional: true while a menu is open. Omit to leave pausing to audio.setPaused / the 'game-pause' event. */
   paused?: boolean;
 }
@@ -128,7 +130,9 @@ export class GameAudio {
     const night = f.hour < 5.5 || f.hour >= 20;
     const dusk = f.hour >= 17.5 && f.hour < 20;
     let bed: string;
-    if (f.terraform < 0.2) bed = night ? 'amb-ruined-night' : 'amb-ruined-day';
+    if (f.frost && f.terraform < 0.55)
+      bed = f.terraform > 0.25 ? 'amb-frost-thaw' : night ? 'amb-frost-night' : 'amb-frost-day';
+    else if (f.terraform < 0.2) bed = night ? 'amb-ruined-night' : 'amb-ruined-day';
     else if (f.terraform < 0.5) bed = night ? 'amb-ruined-night' : 'amb-recovering-day';
     else bed = night ? 'amb-restored-night' : dusk ? 'amb-restored-dusk' : 'amb-restored-day';
     // only push a new mix when the level has moved noticeably (each call schedules gain ramps)
