@@ -18,6 +18,8 @@ import {
   type Structure,
   type StructureType,
 } from './build';
+import { glacierEdge } from './frost-terrain';
+import { isFrost } from './zone';
 
 export { MACHINE_DATA };
 export type MachineType = string;
@@ -63,6 +65,8 @@ export interface Machine {
   stuck?: boolean;
   /** Destroyer: "Destroy when full" is on, so it empties itself whenever its slots fill up. */
   autoDestroy?: boolean;
+  /** Frost Spine crop and water machines: no heater reaches it, so it stands still (sim/cold.ts). */
+  frozen?: boolean;
   /** Assembler: making something right now (not full, short of materials or without a job). Set by the sim. */
   busy?: boolean;
   /** Beacon: the name the player gave it (missing: "Beacon N") and its colour (index into BEACON_COLORS). */
@@ -215,6 +219,9 @@ export const INDOOR_FAMILIES: ReadonlySet<string> = new Set([
   'menders_bench',
   // the Kitchen stands in the base beside its storage (Matt, 2026-12-24)
   'kitchen',
+  // heaters warm their own radius, so they go wherever the warmth is wanted (Matt, 2026-12-25)
+  'ember_stove',
+  'radiant_heater',
   // a lab bench belongs indoors too (Matt, 2026-12-24)
   'science_bench',
   'assembler',
@@ -413,6 +420,11 @@ export function findMachinePlacement(
     return p;
   // beds, rugs and things hung on walls belong inside a building
   if (d.place === 'indoor') return p;
+  // the Core Drill bites only into glacier ice
+  if (d.family === 'core_drill' && !(isFrost() && glacierEdge(box.cx, box.cz) > Math.max(box.hx, box.hz))) {
+    p.reason = 'The Core Drill can only stand on the glacier';
+    return p;
+  }
   const foot = { x0: box.cx - box.hx, x1: box.cx + box.hx, z0: box.cz - box.hz, z1: box.cz + box.hz };
   if (onFrostIce(foot, state.seed)) {
     p.reason = 'Nothing can be built on the ice: it will break as the zone thaws';

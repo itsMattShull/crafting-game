@@ -75,12 +75,14 @@ import {
   KITCHEN_RECIPES,
   SCIENCE_RECIPES,
   TOOLS,
+  TOOL_PATTERN_LOG,
   TOOL_UPGRADES,
   WORKBENCH_RECIPES,
   craftsUnlockedBetween,
   starterItems,
   toolStats,
   type ToolId,
+  type CraftRecipe,
 } from './sim/items';
 import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from './sim/assembler';
 import { isScanner, scanReport, sweepDone } from './sim/scanner';
@@ -108,11 +110,30 @@ import { createUnlockPopup } from './ui/unlocks';
 import { reachedLandmarks } from './sim/objectives';
 import { viPerSecond } from './sim/vitality';
 import { createBackpack } from './ui/backpack';
-import { createArkConsole, createComingSoon, createLogReader } from './ui/lore';
+import { createArkConsole, createLogReader } from './ui/lore';
+import { createTravelScreen, rowsOf } from './ui/travel';
+import { ArkScene, type ArkTarget } from './flight/ark-scene';
+import { createVeil, startCrossing } from './flight/crossing';
+import {
+  ARK_HOLD,
+  ARK_HOLD_SLOTS,
+  PLATFORM_COST,
+  REFIT_COST,
+  arkHere,
+  arkSpot,
+  canLaunch,
+  freshTravel,
+  inArkCabin,
+  launchChecks,
+  travelOf,
+} from './sim/travel';
 import { ARK_COST, LOG_COUNT, WARDEN_KEY, type LogId } from './sim/lore';
 import { ANNEX_DOOR, INTERIOR_LAMPS } from './render/landmarks';
-import { SeedArk } from './render/ark';
 import './ui/ui.css';
+import { createFrozenTags } from './render/frozen';
+import { createColdFx } from './ui/coldfx';
+import { coldRate, isHeated, isHeater, isNight, surgeAt } from './sim/cold';
+import { Grapple, type GrappleTarget } from './render/grapple';
 import {
   FixedStepper,
   SIM_DT,
@@ -201,10 +222,10 @@ import type { NearInfo } from './ui/nearpanel';
 import { RECIPE_BY_KEY, formatViShort, lockReason, unlockedBetween } from './sim/recipes';
 import { drawScreens } from './render/screens';
 import { collectExtras, loadSave, restoreExtras, writeSave, type SaveData } from './save/store';
-import { createPauseMenu, hideLoading, runStartMenu, showLoading, type StartChoice } from './ui/menus';
+import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
 import { ZONES, ZONE_IDS, setActiveZone, zoneOf, type ZoneId } from './sim/zone';
 import { frostSurface, type FrostSurface } from './sim/frost-terrain';
-import { markZoneReady, setArrival, stashTravel, takeTravel } from './zone-travel';
+import { markZoneReady, setArrival, stashTravel, takeTravel, whenZoneReady } from './zone-travel';
 import { closeMenu, escClosesMenus, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
 
 const params = new URLSearchParams(location.search);
@@ -223,15 +244,14 @@ const DEBUG_PARAMS = [
   'hud',
   'freeze',
   'zone',
+  'ark',
+  'arrive',
 ];
 const debugBoot = params.get('menu') === '0' || DEBUG_PARAMS.some((k) => params.has(k));
 // landing after a flight between zones: open the save the flight wrote, without the start menu
 const flight = debugBoot ? null : takeTravel();
 const flightSave = flight ? await loadSave(flight.slot).catch(() => null) : null;
-if (flight && flightSave) {
-  setArrival({ from: flight.from });
-  showLoading(`Landing at the ${ZONES[zoneOf(flightSave.world)].name}…`);
-}
+if (flight && flightSave) setArrival({ from: flight.from });
 const startChoice: StartChoice = debugBoot
   ? { mode: 'new', name: 'Debug', slot: -1 }
   : flightSave
@@ -248,11 +268,28 @@ if (loadedSave) {
   const to = params.get('zone') as ZoneId | null;
   if (to && ZONE_IDS.includes(to)) applyCommand(world, { type: 'travel', zone: to });
   applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
+  // debug: ?ark=built stands a finished Ark here; &arrive=1 plays the end of a flight into this zone
+  if (params.get('ark') === 'built' || params.has('arrive')) {
+    world.ark = { delivered: { ...ARK_COST }, built: true };
+    world.travel = { ...freshTravel(), ark: zoneOf(world) };
+    if (params.has('arrive'))
+      Object.assign(world.travel, {
+        flights: Number(params.get('arrive')) || 1,
+        spent: true,
+        pending: zoneOf(world) === 'frost' ? 'basin' : 'frost',
+      });
+  }
 }
 // one zone per page load: everything below (ground, landmarks, resources) is built for this one
 const zone = zoneOf(world);
 setActiveZone(zone);
 const frost = zone === 'frost';
+// Ending a flight (or reopening a game closed during one): the crossing covers the screen while this zone builds.
+const veil = createVeil();
+const arriving = !!world.travel?.pending;
+if (arriving) veil.set(1, 'white');
+const crossing = arriving ? startCrossing(!frost, veil) : null;
+document.documentElement.classList.remove('arriving');
 // The player wakes with an empty pack (the supply locker outside holds a Reclaimer's worth). ?rich=1 for testing.
 if (!loadedSave && params.has('rich')) {
   world.items = { ...starterItems(), water_flask: 2, oxygen_canister: 1 };
@@ -470,17 +507,11 @@ landmarks.onAnnexDoor = (open) =>
   });
 landmarks.annexUnlocked = !!world.annexOpen;
 landmarks.setKeyTaken(hasKey(world, WARDEN_KEY));
-// the built Ark on the Launch Platform (the basin's; an arrived-at zone shows it landed, with the flight's own code)
-const seedArk = frost ? null : new SeedArk(world.seed);
-if (seedArk) {
-  scene.add(seedArk.group);
-  seedArk.setBuilt(!!world.ark?.built);
-}
 if (!frost) {
   await landmarks.load('vault');
   physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
 }
-void landmarks.loadRest();
+const landmarksLoaded = landmarks.loadRest();
 const caches = new CacheRenderer(world.seed);
 caches.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
 scene.add(caches.group);
@@ -614,6 +645,35 @@ if (loadedSave) {
   player.teleport(p.x, p.y, p.z);
   restoreExtras(loadedSave.extras);
 }
+// the Seed Ark: standing on its deck (either zone), its cabin, and the flights (src/flight/)
+const arkScene = new ArkScene(
+  {
+    scene,
+    physics,
+    world,
+    ground: (x, z) => heightAt(x, z, world.seed),
+    player: () => ({ x: player.pos.x, y: player.pos.y, z: player.pos.z }),
+    place: (x, y, z, to) => {
+      terrain.update(x, z, 100);
+      physics.update(x, z, 9);
+      player.teleport(x, y, z);
+      yaw = to;
+      pitch = 0;
+    },
+    play: (id, volume = 1, rate = 1) => audio.play(id, { volume, rate }),
+    sustain: (id, volume, rate = 1) => audio.sustain(id, volume > 0.01, { volume, rate }),
+    cinematic: setCinematic,
+    depart: (to) => void depart(to),
+    arrived: () => {
+      applyCommand(world, { type: 'arriveArk' });
+      startEl.querySelector('p')!.textContent = 'Click to look around, then press E to open the ramp';
+      void saveGame().catch(() => {});
+    },
+  },
+  import.meta.env.BASE_URL,
+  veil,
+);
+let arkTarget: ArkTarget | null = null;
 const keys = new Set<string>();
 const noInput = (): PlayerInput => ({ moveX: 0, moveZ: 0, jump: false, sprint: false, yaw: 0 });
 const input = (): PlayerInput =>
@@ -725,14 +785,23 @@ machinePrompt.id = 'machine-prompt';
 document.getElementById('hud')!.appendChild(machinePrompt);
 
 // ---- survival HUD, backpack, containers -------------------------------------------------------------
-const hud = createHud(document.getElementById('hud')!);
+const frozenTags = frost ? createFrozenTags() : null;
+if (frozenTags) scene.add(frozenTags.group);
+const hud = createHud(document.getElementById('hud')!, frost);
 // food and honey are pictured from their 3D models: load those in the background before the pack is first opened
 void preloadFoodIcons();
 // top left: Vitality Index and the opening to-do list; centre: low water/air/health warnings
 const guide = createGuide(document.getElementById('hud')!);
 const compass = createCompass(document.getElementById('hud')!);
 guide.onDone = () => audio.play('ui-notify', { volume: 0.55 });
-const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }));
+const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }), frost);
+const coldFx = frost
+  ? createColdFx(document.body, (phase) =>
+      audio.play(phase === 'warning' ? 'surge-warning' : 'surge-hit', { volume: 0.9 }),
+    )
+  : null;
+/** Frost Spine: does a heat source reach the player (a heater, or the Ark's cabin)? */
+let warmNow = false;
 const unlockPopup = createUnlockPopup();
 /** Highest Vi already checked for new blueprints; null until the first check, so a loaded game announces nothing. */
 let viSeen: number | null = null;
@@ -767,6 +836,14 @@ const LANDMARK_NAMES: Record<string, string> = {
   glacier_camp: 'Glacier Camp',
   high_camp: 'High Camp',
 };
+/** Say so once when the Grapple's pattern turns up (it comes with a log, not with Vi). */
+let grapplePatternSeen: boolean | null = null;
+function checkGrapplePattern() {
+  const has = !!world.logs?.includes(TOOL_PATTERN_LOG.grapple!);
+  if (grapplePatternSeen === false && has && !world.tools.includes('grapple'))
+    toast('New pattern: the Grapple. Craft it in your backpack (Tab)', 'good');
+  grapplePatternSeen = has;
+}
 const foodIds = ['berry', 'potato', 'gourd'] as const;
 const packItems = () => {
   const all: Record<string, number> = {};
@@ -816,6 +893,11 @@ const backpack = createBackpack(document.body, {
     }
     return ok;
   },
+  toolLock: (tool) => {
+    const pattern = TOOL_PATTERN_LOG[tool];
+    if (!pattern || world.free || world.unlockAll || world.logs?.includes(pattern)) return null;
+    return frost ? 'Pattern not found yet: look for it at the Lock and Engine Works' : 'hide';
+  },
   craft: (tool) => {
     const ok = applyCommand(world, { type: 'craftTool', tool });
     if (ok) {
@@ -849,7 +931,81 @@ const beaconPanel = createBeaconPanel({
   },
 });
 const scannerPanel = createScannerPanel({ ...overlayHooks, world: () => world });
-const comingSoon = createComingSoon(overlayHooks);
+const travelScreen = createTravelScreen({
+  ...overlayHooks,
+  chart: () => {
+    const t = travelOf(world);
+    const hold = world.containers[ARK_HOLD] ?? {};
+    const dest: ZoneId = frost ? 'basin' : 'frost';
+    return {
+      here: zone,
+      dest,
+      checks: launchChecks(world, dest, inventorySlots(world.player)),
+      refit:
+        t.flights > 0 && t.spent
+          ? rowsOf(REFIT_COST, t.refit, (id) => (world.items[id] ?? 0) + (hold[id] ?? 0))
+          : null,
+      holdUsed: slotsUsed(hold),
+      holdSlots: ARK_HOLD_SLOTS,
+      arkHere: arkHere(world),
+    };
+  },
+  platform: () => ({
+    rows: rowsOf(PLATFORM_COST, travelOf(world).platform.delivered, (id) => world.items[id] ?? 0),
+  }),
+  refit: () => {
+    const ok = applyCommand(world, { type: 'refitArk' });
+    if (ok) {
+      audio.play('place-item', { volume: 0.7 });
+      if (!travelOf(world).spent) toast('The Seed Ark is refitted and ready to fly', 'good');
+    }
+    return ok;
+  },
+  deliverPlatform: () => {
+    const from = arkSpot(world);
+    if (!applyCommand(world, { type: 'deliverPlatform' })) return;
+    audio.play('place-item', { volume: 0.7 });
+    if (!travelOf(world).platform.built) return;
+    travelScreen.close();
+    audio.play('craft-complete', { volume: 1 });
+    toast('The landing platform is built: the Seed Ark moves across to it', 'good');
+    arkScene.hop(from);
+    void saveGame().catch(() => {});
+  },
+  openHold: () => containerUI.open(ARK_HOLD, 'Seed Ark hold'),
+  launch: (to) => {
+    if (canLaunch(world, to, inventorySlots(world.player))) arkScene.launch(to);
+  },
+});
+/** A flight's cinematic takes over the screen: no menus, no HUD, no control. */
+function setCinematic(on: boolean) {
+  document.body.classList.toggle('cinematic', on);
+  if (!on) return closeMenu('flight');
+  keys.clear();
+  containerUI.close();
+  crafterUI.close();
+  if (backpack.isOpen) backpack.close();
+  buildMenu.close();
+  if (buildMode) {
+    buildMode = false;
+    renderHotbar();
+  }
+  openMenu('flight');
+}
+/** The launch has gone white: take off for real (the game saves, and reloads into the other zone). */
+async function depart(to: ZoneId) {
+  const before = structuredClone(world.travel);
+  let ok = false;
+  try {
+    ok = applyCommand(world, { type: 'launchArk', to }) && (await travelTo(to));
+  } catch (err) {
+    console.warn('flight failed', err);
+  }
+  if (ok) return;
+  world.travel = before;
+  arkScene.abort();
+  toast('The flight could not be saved, so the Ark stayed put', 'warn');
+}
 const arkConsole = createArkConsole({
   ...overlayHooks,
   view: () => {
@@ -875,12 +1031,12 @@ const arkConsole = createArkConsole({
     if (ok) {
       audio.play('craft-complete', { volume: 1 });
       audio.play('stage-up', { volume: 0.8 });
-      seedArk?.setBuilt(true);
+      arkScene.clearOfHull();
       toast('The Seed Ark is built and moored on the Launch Platform', 'good');
     }
     return ok;
   },
-  board: () => comingSoon.show(),
+  board: () => travelScreen.openChart(),
 });
 const containerUI = createContainerUI(document.body, {
   pack: packItems,
@@ -961,6 +1117,7 @@ const containerUI = createContainerUI(document.body, {
       };
     }
     const lvl = levelOfMachine(m);
+    if (m.frozen) return { status: FROZEN_STATUS };
     if (!m.working)
       return { status: "No power: the zone's machines need more energy than its generators make" };
     if (isHive(m)) return { status: hiveStatus(m) };
@@ -986,7 +1143,7 @@ const containerUI = createContainerUI(document.body, {
     const period = EXTRACTOR_SECONDS[lvl - 1];
     const full = (m.progress ?? 0) >= period;
     const next = extractorOutput(m, world.seed);
-    const glass = extractChoices(m).includes('sea_glass');
+    const glass = extractChoices(m, world.seed).includes('sea_glass');
     const what =
       lvl >= 3
         ? itemMeta(next).label
@@ -999,7 +1156,7 @@ const containerUI = createContainerUI(document.body, {
         : `Digging ${what} · next in ${Math.max(0, Math.ceil(period - (m.progress ?? 0)))}s`,
       choices:
         lvl >= 3
-          ? extractChoices(m).map((id) => ({ id, label: itemMeta(id).label, on: next === id }))
+          ? extractChoices(m, world.seed).map((id) => ({ id, label: itemMeta(id).label, on: next === id }))
           : undefined,
     };
   },
@@ -1079,6 +1236,7 @@ function listenForDestroyers() {
     }
   }
 }
+const FROZEN_STATUS = 'Frozen: it stands still until a heater reaches it. Nothing is damaged';
 /** The Assembler's status line and its parts to pick from. */
 function assemblerInfo(m: Machine): MachineInfo {
   const s = assemblerState(m, world.machines, world.structures, world.containers);
@@ -1155,6 +1313,8 @@ function nearInfo(m: Machine): NearInfo {
   };
 }
 const CROP_LABEL: Record<CropKind, string> = { berry: 'Berries', potato: 'Potatoes', gourd: 'Gourds' };
+/** Lining and broth are listed once the player has been to the Frost Spine. */
+const craftListed = (r: CraftRecipe) => !r.frostOnly || frost || !!world.away?.frost;
 const crafterUI = createCrafterUI(document.body, {
   pack: packItems,
   packSlots: () => inventorySlots(world.player),
@@ -1175,7 +1335,7 @@ const crafterUI = createCrafterUI(document.body, {
     if (MACHINE_DATA[m.type].family === 'menders_bench')
       return {
         hint: 'Click an upgrade to fit it',
-        options: MENDER_RECIPES.map((r) => {
+        options: MENDER_RECIPES.filter(craftListed).map((r) => {
           const fitted = !!r.upgrade && (world.upgrades ?? []).includes(r.id);
           const tool = TOOL_UPGRADES[r.id]?.tool;
           return {
@@ -1194,7 +1354,7 @@ const crafterUI = createCrafterUI(document.body, {
     if (MACHINE_DATA[m.type].family === 'science_bench')
       return {
         hint: 'Culture Bacteria from Algae, then mix it into Fertilizer for the later growers',
-        options: SCIENCE_RECIPES.map((r) => ({
+        options: SCIENCE_RECIPES.filter(craftListed).map((r) => ({
           id: r.id,
           out: r.id,
           label: itemMeta(r.id).label,
@@ -1206,7 +1366,7 @@ const crafterUI = createCrafterUI(document.body, {
     if (MACHINE_DATA[m.type].family === 'kitchen')
       return {
         hint: 'Honey cooked with your crops: more filling, and you stay Well Fed',
-        options: KITCHEN_RECIPES.map((r) => ({
+        options: KITCHEN_RECIPES.filter(craftListed).map((r) => ({
           id: r.id,
           out: r.id,
           label: itemMeta(r.id).label,
@@ -1218,7 +1378,7 @@ const crafterUI = createCrafterUI(document.body, {
     if (!isGrowCell(m.type))
       return {
         hint: 'Click a recipe to make one',
-        options: WORKBENCH_RECIPES.map((r) => ({
+        options: WORKBENCH_RECIPES.filter(craftListed).map((r) => ({
           id: r.id,
           out: r.id,
           label: itemMeta(r.id).label,
@@ -1393,11 +1553,13 @@ function blackOut() {
   if (backpack.isOpen) backpack.close();
   // wake at the Bed if one stands with room beside it, else in bay 7
   const bed = currentBed(world);
-  const atBed = bed ? bedSpawn(world, bed) : null;
+  // in the Frost Spine a bed only counts if a heater reaches it: nobody wakes up freezing
+  const atBed = bed && (!frost || isHeated(world, bed.x, bed.y, bed.z)) ? bedSpawn(world, bed) : null;
   if (atBed) {
     player.teleport(atBed.x, atBed.y + 1.1, atBed.z);
     yaw = atBed.yaw;
-  } else {
+  } else if (!(frost && arkScene.wakeAboard())) {
+    // (in the Frost Spine you wake in the Ark's warm cabin)
     player.teleport(spawnX, spawnY(), spawnZ);
     yaw = spawn.yawRad;
   }
@@ -1410,7 +1572,7 @@ function blackOut() {
   void blackout.offsetWidth;
   blackout.style.transition = 'opacity 2.4s ease-in';
   blackout.style.opacity = '0';
-  const where = atBed ? 'in your bed' : frost ? 'at the Seed Ark' : 'in the Vault';
+  const where = atBed ? 'in your bed' : frost ? 'aboard the Seed Ark' : 'in the Vault';
   vitalsToast(
     dropped
       ? `You blacked out and woke up ${where}. Your bag is where you fell: follow the amber light to get your things back`
@@ -1456,8 +1618,54 @@ function updateTorch(dt: number) {
   torch.intensity = TORCH_CANDELA * (0.2 + 0.8 * torchNear);
 }
 
+// ---- the Grapple (Frost Spine): anchor posts on the ice cliffs ---------------------------------------------
+const grapple = frost ? new Grapple(world.seed) : null;
+if (grapple) scene.add(grapple.group);
+const grappleHand = new THREE.Vector3();
+const grappleFwd = new THREE.Vector3();
+let grappleAim: GrappleTarget | null = null;
+function fireGrapple() {
+  if (!grapple || grapple.active) return;
+  if (!grappleAim) {
+    toast('The Grapple needs an anchor post: look up at one on top of an ice cliff');
+    return;
+  }
+  grapple.fire(grappleAim, player.pos);
+  viewmodel.fireGrapple();
+  audio.play('grapple-fire', { volume: 0.9 });
+}
+function updateGrapple(dt: number) {
+  if (!grapple) return;
+  grappleFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const holding = viewmodel.held === 'grapple' && !buildMode && !isMenuOpen();
+  grappleAim = holding ? grapple.aim(camera.position, grappleFwd) : null;
+  grapple.highlight(grappleAim, gameClock);
+  if (!grapple.active) {
+    audio.sustain('grapple-reel', false);
+    return;
+  }
+  const ndc = viewmodel.muzzleNdc;
+  grappleHand
+    .set(ndc.x, ndc.y, 0.5)
+    .unproject(camera)
+    .sub(camera.position)
+    .normalize()
+    .multiplyScalar(0.7)
+    .add(camera.position);
+  const step = grapple.update(dt, grappleHand);
+  if (step.hit) audio.play('grapple-hit', { volume: 0.9 });
+  if (step.pos) player.teleport(step.pos.x, step.pos.y, step.pos.z);
+  audio.sustain('grapple-reel', step.reeling && !isPaused(), { volume: 0.6 });
+  if (step.done) {
+    audio.play('grapple-release', { volume: 0.8 });
+    viewmodel.stowGrapple();
+  }
+}
+
 // ---- hand tools: hotbar at the bottom (number keys or mouse wheel) ---------------------------------------
-const TOOL_ORDER: ToolId[] = ['reclaimer', 'shovel'];
+const TOOL_ORDER: ToolId[] = ['reclaimer', 'shovel', 'grapple'];
+/** The Grapple's slot shows once it can matter: in the Frost Spine, or once it is owned. */
+const toolSlots = () => TOOL_ORDER.filter((t) => t !== 'grapple' || frost || world.tools.includes(t));
 const ownedTools = () => TOOL_ORDER.filter((t) => world.tools.includes(t));
 const toolKey = (t: ToolId) => String(TOOL_ORDER.indexOf(t) + 1);
 const TOOL_SVG: Record<ToolId, string> = {
@@ -1465,6 +1673,8 @@ const TOOL_SVG: Record<ToolId, string> = {
     '<svg viewBox="0 0 28 28"><rect x="3" y="9" width="17" height="8" rx="2" fill="#d6d9db"/><rect x="18" y="10.5" width="7" height="5" rx="1" fill="#5ad1e6"/><path d="M7 17l-2 8h5l2-8z" fill="#3b3f44"/><circle cx="11" cy="13" r="2" fill="#5ad1e6"/></svg>',
   shovel:
     '<svg viewBox="0 0 28 28"><path d="M6 22l12-12" stroke="#a8875a" stroke-width="3" stroke-linecap="round"/><path d="M17 5l6 6-4 4-6-6z" fill="#9aa3ab"/><path d="M4 20l4 4" stroke="#3b3f44" stroke-width="3" stroke-linecap="round"/></svg>',
+  grapple:
+    '<svg viewBox="0 0 28 28"><rect x="3" y="11" width="14" height="7" rx="2" fill="#d6d9db"/><path d="M6 18l-2 8h5l2-8z" fill="#3b3f44"/><circle cx="9" cy="14.5" r="2" fill="#ff9a3c"/><path d="M17 14.5h4" stroke="#8b929a" stroke-width="2"/><path d="M26 9q-5 1-5 5.500t5 5.500" fill="none" stroke="#c8ccd2" stroke-width="2.200" stroke-linecap="round"/></svg>',
 };
 const TORCH_SVG =
   '<svg viewBox="0 0 16 12"><path d="M1 4.5h5v3H1z" fill="currentColor"/><path d="M6 3.5l3-2v9l-3-2z" fill="currentColor"/><path d="M11 2l4-1.5M11 6h4.5M11 10l4 1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" class="rays"/></svg>';
@@ -1472,10 +1682,12 @@ const toolbar = document.createElement('div');
 toolbar.id = 'toolbar';
 document.body.appendChild(toolbar);
 function renderToolbar() {
-  toolbar.innerHTML = TOOL_ORDER.map(
-    (t, i) =>
-      `<div class="tb${viewmodel.held === t ? ' on' : ''}${world.tools.includes(t) ? '' : ' none'}" title="${world.tools.includes(t) ? '' : 'Not crafted yet'}"><span class="k">${i + 1}</span>${TOOL_SVG[t]}<span class="n">${TOOLS[t].label}</span>${t === 'reclaimer' && viewmodel.held === t ? `<span class="fl${torchOn ? ' lit' : ''}" title="F: flashlight">F ${TORCH_SVG}</span>` : ''}</div>`,
-  ).join('');
+  toolbar.innerHTML = toolSlots()
+    .map(
+      (t, i) =>
+        `<div class="tb${viewmodel.held === t ? ' on' : ''}${world.tools.includes(t) ? '' : ' none'}" title="${world.tools.includes(t) ? '' : 'Not crafted yet'}"><span class="k">${i + 1}</span>${TOOL_SVG[t]}<span class="n">${TOOLS[t].label}</span>${t === 'reclaimer' && viewmodel.held === t ? `<span class="fl${torchOn ? ' lit' : ''}" title="F: flashlight">F ${TORCH_SVG}</span>` : ''}</div>`,
+    )
+    .join('');
 }
 function holdTool(t: ToolId | 'hand') {
   viewmodel.equip(viewmodel.held === t ? 'hand' : t);
@@ -1570,6 +1782,12 @@ addEventListener('keydown', (e) => {
     else if (placement?.snapped) variant++;
     else freeRot++;
   }
+  // the ramp opens even before the mouse is taken back after landing (a key press may take it)
+  if (e.code === 'KeyE' && !e.repeat && arkTarget === 'ramp') {
+    capture();
+    arkScene.openRamp();
+    return;
+  }
   if (document.pointerLockElement !== canvas || e.repeat) return;
   const aim = currentAim();
   const m = aim.machine;
@@ -1588,7 +1806,12 @@ addEventListener('keydown', (e) => {
       audio.play('pickup-small', { volume: 0.45 });
       containerUI.open(`bag:${bag.id}`, 'Your dropped bag');
     } else if (cache) openCache(cache);
-    else if (m && isBeacon(m)) beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
+    else if (arkTarget === 'hold') containerUI.open(ARK_HOLD, 'Seed Ark hold');
+    else if (arkTarget === 'chart') travelScreen.openChart();
+    else if (arkTarget === 'platform') {
+      if (travelOf(world).platform.built) travelScreen.openChart();
+      else travelScreen.openPlatform();
+    } else if (m && isBeacon(m)) beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
     else if (m && isScanner(m)) scannerPanel.open(m.id);
     else if (m && isBed(m)) {
       if (currentBed(world)?.id === m.id) toast('You already wake up at this bed', 'good');
@@ -1621,7 +1844,7 @@ addEventListener('keydown', (e) => {
       const g = groundAim();
       if (g && g.kind === 'drop') tryGather(g);
       else if (onLaunchDeck()) {
-        if (arkState(world).built) comingSoon.show();
+        if (arkHere(world)) travelScreen.openChart();
         else arkConsole.open();
       }
     }
@@ -1957,6 +2180,10 @@ addEventListener('mousedown', (e) => {
         return;
       }
       if (viewmodel.held === 'shovel' && !m && tryCutGrass()) return;
+      if (viewmodel.held === 'grapple') {
+        fireGrapple();
+        return;
+      }
       mouseHeld = true;
       if (viewmodel.held !== 'reclaimer') {
         const g = groundAim();
@@ -2072,6 +2299,31 @@ function updateHives(dt: number) {
     buzz = Math.max(buzz, Math.pow(Math.max(0, 1 - d / 11), 2));
   }
   audio.sustain('bee-buzz', buzz > 0.01 && !isPaused(), { volume: buzz * 0.55 });
+}
+
+/** Frost Spine: the nearest stove crackles and the nearest electric heater hums; a cold player's teeth chatter. */
+let shiverT = 4;
+function updateColdSounds(dt: number) {
+  if (!frost) return;
+  let stove = 0;
+  let hum = 0;
+  for (const m of world.machines) {
+    if (!isHeater(m.type) || !m.working) continue;
+    const reach = m.type === 'ember_stove' ? 9 : 14;
+    const d = Math.hypot(m.x - player.pos.x, m.y - player.pos.y, m.z - player.pos.z);
+    const near = Math.pow(Math.max(0, 1 - d / reach), 1.5);
+    if (m.type === 'ember_stove') stove = Math.max(stove, near);
+    else hum = Math.max(hum, near);
+  }
+  audio.sustain('heater-stove', stove > 0.01 && !isPaused(), { volume: stove * 0.7 });
+  audio.sustain('heater-hum', hum > 0.01 && !isPaused(), { volume: hum * 0.5 });
+  if (world.player.vitals.hazard > 60 && !isPaused()) {
+    shiverT -= dt;
+    if (shiverT <= 0) {
+      shiverT = 7 + Math.random() * 6;
+      audio.play('shiver', { volume: 0.5, jitter: 0.06 });
+    }
+  }
 }
 
 /** Dune hoppers round each Animal Habitat, and their chirps and paw thumps when the player is close. */
@@ -2196,6 +2448,7 @@ function algaeStatus(m: Machine): string {
 function machineText(m: Machine | null): string {
   if (!m) return '';
   const d = MACHINE_DATA[m.type];
+  if (m.frozen) return `${d.label} · Frozen: it needs a heater within reach`;
   const parts = [`${d.label}${d.level ? ` · level ${d.level}` : ''}`];
   if (isBeacon(m)) parts[0] = `Beacon · ${beaconName(m, world.machines)} · E name and colour`;
   if (isBed(m))
@@ -2313,6 +2566,7 @@ async function travelTo(dest: ZoneId): Promise<boolean> {
     // debug boot: no save to carry the world across, so just open the other zone
     const u = new URLSearchParams(location.search);
     u.set('zone', dest);
+    if (world.travel?.pending) u.set('arrive', String(world.travel.flights));
     location.search = u.toString();
     return true;
   }
@@ -2517,20 +2771,14 @@ function checkLore() {
 // the Annex blast door: closed it fills the doorway; swung open the slab lies along the Annex's east side
 const annexDoorBox = vaultBox([ANNEX_DOOR[0], 1.35, ANNEX_DOOR[1]], 1.2, 1.35, 0.18);
 const annexOpenBox = vaultBox([-0.85, 1.35, -5.85], 0.2, 1.35, 1.1);
-// the built Seed Ark is solid: one box round its gondola and crawler legs (lm_seed_ark.py), standing on the deck
-const arkBox = (() => {
-  const g = seedArk?.group.position ?? { x: 0, y: -1000, z: 0 };
-  return { cx: g.x, cy: g.y + 2.0, cz: g.z, hx: 3.6, hy: 2.0, hz: 1.7 };
-})();
 function syncLandmarks(dt: number, t: number) {
   landmarks.update(dt, player.pos.x, player.pos.z, t, env.night);
   if (!frost) {
     physics.setBlock('door:vault', landmarks.airlockBlocked, vaultDoorBox);
     physics.setBlock('door:annex', landmarks.annexBlocked, annexDoorBox);
     physics.setBlock('door:annex-open', !landmarks.annexBlocked, annexOpenBox);
-    seedArk?.update(t, env.night);
-    physics.setBlock('ark', !!world.ark?.built, arkBox);
   }
+  arkScene.update(dt, t, env.night, camera.position);
   let built = 0;
   for (const l of landmarks.items.values()) {
     if (!l.loaded) continue;
@@ -2610,7 +2858,7 @@ const interiorLamps = INTERIOR_LAMPS.filter((l) => landmarks.items.has(l.landmar
 const interiorLampPos = interiorLamps.map((l) => landmarks.point(l.landmark, ...l.at));
 /** lampSort indices from here up are lamps the player built (entries of lampAt) */
 const LAMP_BASE = 1_000_000;
-const lampAt: { p: [number, number, number]; post: boolean }[] = [];
+const lampAt: { p: [number, number, number]; post: boolean; intensity?: number }[] = [];
 
 // ---- shader and texture warm-up ---------------------------------------------------------------------
 // The first time a material is drawn, the browser compiles its shaders and uploads its textures right then, which
@@ -2663,6 +2911,7 @@ function warmUp(root: THREE.Object3D, cam: THREE.Camera, target: THREE.WebGLRend
 }
 
 let frames = 0;
+let coverFrames = 0;
 function frame(now: number) {
   requestAnimationFrame(frame);
   if (travelling) return;
@@ -2676,23 +2925,40 @@ function frame(now: number) {
   const alpha = stepper.advance(dt, (step) => {
     stepWorld(world, !freezeTime);
     listenForDestroyers();
-    if (isPaused()) return;
-    player.step(step, isMenuOpen() ? noInput() : input());
+    if (isPaused() || arkScene.busy) return;
+    player.step(step, isMenuOpen() || grapple?.active ? noInput() : input());
     const px = player.pos.x;
     const pz = player.pos.z;
     stepVitals(world.player, step, {
       indoors:
         !!structureAt(world.structures, px, player.pos.y, pz) ||
+        inArkCabin(world, px, player.pos.y, pz) ||
         (!frost && inVaultAir(...landmarks.vaultLocal(px, pz))),
-      oxygen: !!breatherAt(world.machines, px, pz),
+      oxygen: !!breatherAt(world.machines, px, pz) || inArkCabin(world, px, player.pos.y, pz),
       terraform: world.terraform,
+      cold: frost
+        ? coldRate({
+            indoors: !!structureAt(world.structures, px, player.pos.y, pz),
+            warm: (warmNow =
+              isHeated(world, px, player.pos.y - 1, pz) || inArkCabin(world, px, player.pos.y, pz)),
+            night: isNight(world.time),
+            surge: surgeAt(world.coldClock ?? 0).phase === 'surge',
+          })
+        : undefined,
     });
     if (world.player.dead) blackOut();
   });
+  updateGrapple(dt);
   physics.update(player.pos.x, player.pos.z, 1);
   terrain.update(player.pos.x, player.pos.z, 1);
   farTerrain.update(...terrain.completeSquare(player.pos.x, player.pos.z));
-  hud.update(world.player.vitals, world.player.wellFed);
+  hud.update(world.player.vitals, world.player.wellFed, warmNow);
+  coldFx?.update({
+    dt,
+    cold: world.player.vitals.hazard,
+    warm: warmNow,
+    surge: surgeAt(world.coldClock ?? 0),
+  });
   if (!isPaused()) vitalAlerts.update(world.player.vitals);
   unlockPopup.update(dt, isPaused() || isMenuOpen());
   guideAcc += dt;
@@ -2704,6 +2970,7 @@ function frame(now: number) {
     guide.update(world, viPerSecond(world.machines, worldVi(world)), player.pos.x, player.pos.z, yaw);
     checkLore();
     checkUnlocks();
+    checkGrapplePattern();
     listenForStations();
     // the zone just ran out of energy (or got it back)
     const p = powerState(world.machines);
@@ -2743,6 +3010,8 @@ function frame(now: number) {
   updateHives(dt);
   updateAlgae(dt);
   updateHabitats(dt);
+  updateColdSounds(dt);
+  frozenTags?.update(world.machines, camera.position);
   if (grove.solidsKey !== groveSolids) {
     groveSolids = grove.solidsKey;
     physics.setProps('grove', grove.solids);
@@ -2764,8 +3033,10 @@ function frame(now: number) {
     const bag = isMenuOpen() || buildMode ? null : bags.aim(camera.position, fwd);
     const c = bag || isMenuOpen() || buildMode ? null : caches.aim(camera.position, fwd);
     const g = bag || c || isMenuOpen() || buildMode ? null : groundAim();
+    arkTarget = bag || c || g || buildMode || isMenuOpen() ? null : arkScene.aim(camera.position, fwd);
     let text = '';
-    if (bag) text = 'E  Open your dropped bag';
+    if (arkTarget) text = arkScene.prompt(arkTarget);
+    else if (bag) text = 'E  Open your dropped bag';
     else if (c) {
       const opened = world.collected.includes(c.id);
       text = opened
@@ -2782,8 +3053,8 @@ function frame(now: number) {
             ? `${label} · press ${toolKey('reclaimer')} for the Reclaimer`
             : `${label} · craft a Reclaimer (Tab) to collect it`;
       if (g.kind === 'drop') text += ' · E pick up';
-    } else if (!isMenuOpen() && !buildMode && onLaunchDeck()) {
-      text = arkState(world).built ? 'E  Board the Seed Ark' : 'E  Seed Ark console';
+    } else if (!isMenuOpen() && !buildMode && onLaunchDeck() && !arkScene.inCabin()) {
+      text = arkHere(world) ? 'E  Board the Seed Ark' : 'E  Seed Ark console';
     } else if (!isMenuOpen() && !buildMode && !world.annexOpen && atAnnexDoor()) {
       text = 'Sealed blast door · the key slot beside it is empty';
     }
@@ -2829,8 +3100,10 @@ function frame(now: number) {
   terrain.terraform.value = shown;
   const eye = player.eye(alpha);
   camera.position.set(eye[0], eye[1], eye[2]);
-  euler.set(pitch, yaw, 0);
+  euler.set(pitch + (coldFx?.shiver.x ?? 0), yaw + (coldFx?.shiver.y ?? 0), 0);
   camera.quaternion.setFromEuler(euler);
+  arkScene.view(camera, now / 1000);
+  arkScene.drawEffects(dt, innerHeight * renderer.getPixelRatio(), camera);
 
   fwdTmp.set(0, 0, -1).applyQuaternion(camera.quaternion);
   gameAudio.update({
@@ -2845,9 +3118,10 @@ function frame(now: number) {
     fwd: fwdTmp,
     terraform: shown,
     hour: world.time,
-    surface: surfaceAt(player.pos.x, player.pos.z),
+    surface: arkScene.inCabin() ? 'metal' : surfaceAt(player.pos.x, player.pos.z),
     frost,
-    indoors: structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+    indoors:
+      arkScene.inCabin() || structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
   });
   env.apply(shown, world.time, camera.position);
   if (!frost) water.update(shown, camera, dt * waterWarp);
@@ -2892,6 +3166,13 @@ function frame(now: number) {
       i: LAMP_BASE + lampAt.length - 1,
     });
   }
+  for (const { p, intensity } of arkScene.lamps(env.night, camera.position)) {
+    lampAt.push({ p, post: false, intensity });
+    lampSort.push({
+      d: Math.hypot(p[0] - camera.position.x, p[2] - camera.position.z) - 1.5,
+      i: LAMP_BASE + lampAt.length - 1,
+    });
+  }
   lampSort.sort((a, b) => a.d - b.d);
   lamps.forEach((l, k) => {
     const e = k < activeLamps ? lampSort[k] : undefined;
@@ -2899,7 +3180,7 @@ function frame(now: number) {
     if (e && e.i >= LAMP_BASE) {
       const a = lampAt[e.i - LAMP_BASE];
       l.position.set(a.p[0], a.p[1], a.p[2]);
-      l.intensity = a.post ? 3 + env.night * 13 : 1.5 + env.night * 7;
+      l.intensity = a.intensity ?? (a.post ? 3 + env.night * 13 : 1.5 + env.night * 7);
     } else if (e && e.i < 0) {
       const p = interiorLampPos[-1 - e.i];
       l.position.set(p[0], p[1], p[2]);
@@ -2995,12 +3276,15 @@ function frame(now: number) {
   for (let i = 0; i < 2 && textureQueue.length; i++) renderer.initTexture(textureQueue.shift()!);
   renderer.info.reset(); // autoReset is off so draw/triangle counts cover every pass, not just the last
   const r0 = performance.now();
-  post.composer.render();
-  if (viewmodel.ready && viewmodel.visible && !isMenuOpen()) {
-    renderer.autoClear = false;
-    renderer.clearDepth();
-    renderer.render(viewmodel.scene, viewmodel.camera);
-    renderer.autoClear = true;
+  // under the crossing only a few frames are drawn (to compile and upload): after that the GPU is the crossing's
+  if (!arkScene.covered || ++coverFrames < 24) {
+    post.composer.render();
+    if (viewmodel.ready && viewmodel.visible && !isMenuOpen()) {
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      renderer.render(viewmodel.scene, viewmodel.camera);
+      renderer.autoClear = true;
+    }
   }
   profiler.cpuRenderMs += (performance.now() - r0 - profiler.cpuRenderMs) * 0.1;
   profiler.tick(now);
@@ -3016,6 +3300,17 @@ function frame(now: number) {
     );
   }
 }
+arkScene.clearOfHull();
+if (arriving) {
+  arkScene.beginArrival(crossing);
+  // lift the crossing once this zone is drawn and its models are in (or after 45 s, whatever happened)
+  const drawn = new Promise<void>((done) => whenZoneReady(done));
+  void Promise.race([
+    Promise.allSettled([drawn, landmarksLoaded, arkScene.ark.load()]),
+    new Promise((done) => setTimeout(done, 45000)),
+  ]).then(() => arkScene.zoneReady());
+  audio.unlock(); // the engines, if the browser carries the last page's permission over
+}
 requestAnimationFrame(frame);
 
 (window as unknown as { __game: unknown }).__game = {
@@ -3025,6 +3320,8 @@ requestAnimationFrame(frame);
   landmarks,
   travelTo,
   zone,
+  arkScene,
+  travelScreen,
   machines,
   caches,
   bags,

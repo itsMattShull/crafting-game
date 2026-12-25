@@ -3,6 +3,7 @@
  * Pure data. Machine costs are derived from a per-family base cost scaled by level.
  */
 import { MACHINE_DATA } from './machine-defs';
+import { isFrost } from './zone';
 import { PIECE_ORDER, PIECES, type PieceType } from './build';
 import type { Items } from './items';
 import { GENERATOR_LEVEL, BASIN_GENERATOR_LEVELS, RETIRED_MACHINES } from './energy';
@@ -27,6 +28,10 @@ export interface Recipe {
   unlock: number;
   /** a machine family that must already stand in the world (the Compost Bin needs a Grass Spreader) */
   requires?: string;
+  /** built only in the Frost Spine: not offered in the Dust Basin menu */
+  frostOnly?: boolean;
+  /** Frost Vi needed in the Frost Spine, where it differs from `unlock` */
+  frostUnlock?: number;
   /** retired pieces that stay loadable from older saves but are not offered in the menu */
   hidden?: boolean;
   /** level within a leveled family (1 when not leveled) and the number of levels */
@@ -92,6 +97,10 @@ interface FamilyInfo {
   levelText?: string[];
   levelCost?: Cost[];
   requires?: string;
+  frostOnly?: boolean;
+  frostUnlock?: number;
+  /** the cost is as written: not divided by COST_DIVISOR (the Frost Spine plan gives whole counts) */
+  exact?: boolean;
 }
 /** Level 1 cost; higher levels scale it up (see `scaleCost`). */
 const FAMILIES: Record<string, FamilyInfo> = {
@@ -123,7 +132,51 @@ const FAMILIES: Record<string, FamilyInfo> = {
   wind_turbine: {
     cost: { scrap: 12, alloy: 3, circuit: 2 },
     unlock: LATER_ZONE,
+    frostUnlock: 10_000,
     text: 'Level 3 generator (80 kW). Power from the steady wind.',
+  },
+  // ---- Frost Spine (Matt, 2026-12-25). Each heater warms only the ground within its reach; walls do not help ----
+  ember_stove: {
+    cost: { scrap: 3, clay: 2, alloy: 1, emberstone: 2 },
+    exact: true,
+    unlock: 0,
+    frostOnly: true,
+    text: 'A stove that burns Emberstone. Warms everything within 6 m, indoors or out, and needs no power. Take it apart and you get all of it back, so it can travel with you.',
+  },
+  radiant_heater: {
+    cost: { alloy: 3, circuit: 1, emberstone: 2, frost_lichen: 2 },
+    exact: true,
+    unlock: 50_000,
+    frostOnly: true,
+    text: 'An electric dish heater that warms everything within 12 m. Uses 4 kW.',
+  },
+  thermal_tower: {
+    cost: { alloy: 4, circuit: 2, emberstone: 3, ice_core: 3, titanium: 1 },
+    exact: true,
+    unlock: 500_000,
+    frostOnly: true,
+    text: 'A tall heat mast that warms everything within 25 m. Uses 10 kW.',
+  },
+  thaw_engine: {
+    cost: { alloy: 6, circuit: 3, emberstone: 4, ice_core: 4, titanium: 4 },
+    exact: true,
+    unlock: 2_000_000,
+    frostOnly: true,
+    text: 'A great engine that warms everything within 50 m and melts the snow around it. Uses 20 kW.',
+  },
+  core_drill: {
+    cost: { scrap: 4, alloy: 3, circuit: 2, emberstone: 2 },
+    exact: true,
+    unlock: 50_000,
+    frostOnly: true,
+    text: 'Bores into the glacier and racks an Ice Core every minute and a half. It can only stand on the ice. Uses 5 kW.',
+  },
+  melt_tower: {
+    cost: { alloy: 3, circuit: 1, emberstone: 3, frost_lichen: 2 },
+    exact: true,
+    unlock: 50_000,
+    frostOnly: true,
+    text: 'Melts the snow around it and returns water to the land. It freezes up unless a heater reaches it. Uses 4 kW.',
   },
   hydro_wheel: {
     cost: { scrap: 16, alloy: 4 },
@@ -447,12 +500,15 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
       : Array.isArray(u)
         ? (u[level - 1] ?? u[u.length - 1])
         : u;
-  const cost = fam?.levelCost
-    ? shrink(fam.levelCost[level - 1] ?? fam.cost)
-    : scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
-  const glass = seaGlassFor(d.family, unlock);
+  const cost = fam?.exact
+    ? { ...fam.cost }
+    : fam?.levelCost
+      ? shrink(fam.levelCost[level - 1] ?? fam.cost)
+      : scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
+  // Sea Glass and Cobalt are Dust Basin materials: nothing made for the Frost Spine asks for them
+  const glass = fam?.frostOnly ? 0 : seaGlassFor(d.family, unlock);
   if (glass > 0) cost.sea_glass = glass;
-  const ore = cobaltFor(d.family, unlock);
+  const ore = fam?.frostOnly ? 0 : cobaltFor(d.family, unlock);
   if (ore > 0) cost.cobalt = ore;
   add({
     key: `machine:${id}`,
@@ -464,6 +520,8 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     cost,
     unlock,
     requires: fam?.requires,
+    frostOnly: fam?.frostOnly,
+    frostUnlock: fam?.frostUnlock,
     hidden: RETIRED_MACHINES.has(id),
     level,
     levels: levelCount[d.family],
@@ -482,7 +540,12 @@ export function spend(items: Items, cost: Cost): void {
 export function refund(items: Items, cost: Cost): void {
   for (const [k, v] of Object.entries(cost)) items[k] = (items[k] ?? 0) + v;
 }
-export const isUnlocked = (r: Recipe, vi: number, all = false) => all || vi + 1e-9 >= r.unlock;
+/** Vi this blueprint needs in the zone the player is in. */
+export const recipeUnlock = (r: Recipe): number =>
+  isFrost() && r.frostUnlock !== undefined ? r.frostUnlock : r.unlock;
+/** Whether the build menu of the current zone lists it at all. */
+export const inThisZone = (r: Recipe): boolean => !r.hidden && (!r.frostOnly || isFrost());
+export const isUnlocked = (r: Recipe, vi: number, all = false) => all || vi + 1e-9 >= recipeUnlock(r);
 
 /** Why a recipe cannot be built yet, or null when it can (affordability aside). */
 export function lockReason(
@@ -494,8 +557,10 @@ export function lockReason(
   kept?: readonly string[],
 ): string | null {
   if (all) return null;
-  if (r.unlock === LATER_ZONE) return 'Unlocks in a later zone';
-  if (!isUnlocked(r, vi) && !kept?.includes(r.key)) return `Unlocks at ${formatViShort(r.unlock)}`;
+  if (r.frostOnly && !isFrost()) return 'Only in the Frost Spine';
+  const known = !!kept?.includes(r.key);
+  if (recipeUnlock(r) === LATER_ZONE && !known) return 'Unlocks in a later zone';
+  if (!isUnlocked(r, vi) && !known) return `Unlocks at ${formatViShort(recipeUnlock(r))}`;
   if (r.requires && !builtFamilies.has(r.requires))
     return `Build a ${MACHINE_DATA[`${r.requires}_1`]?.label ?? r.requires} first`;
   return null;
@@ -512,6 +577,10 @@ export function unlockedBetween(from: number, to: number): Recipe[] {
   if (!(to > from)) return [];
   return RECIPES.filter(
     (r) =>
-      !r.hidden && Number.isFinite(r.unlock) && r.unlock > 0 && !isUnlocked(r, from) && isUnlocked(r, to),
-  ).sort((a, b) => a.unlock - b.unlock);
+      inThisZone(r) &&
+      Number.isFinite(recipeUnlock(r)) &&
+      recipeUnlock(r) > 0 &&
+      !isUnlocked(r, from) &&
+      isUnlocked(r, to),
+  ).sort((a, b) => recipeUnlock(a) - recipeUnlock(b));
 }

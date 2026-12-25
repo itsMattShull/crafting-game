@@ -29,6 +29,11 @@ export interface SurvivalContext {
   oxygen?: boolean;
   /** World restoration 0..1: a healed world is less hazardous. */
   terraform: number;
+  /**
+   * Frost Spine: the hazard meter shows cold, changing by this many points a second (negative near a heat source),
+   * in place of the dust hazard (sim/cold.ts coldRate).
+   */
+  cold?: number;
 }
 
 export const AIR_DRAIN = 100 / 75; // per second outside, no gear: 75 seconds of air (opening-hour design)
@@ -66,7 +71,7 @@ function worn(p: PlayerState): GearDef[] {
 }
 
 /** Product of one multiplier over the equipped gear. */
-function mult(p: PlayerState, key: 'airMult' | 'hazardMult' | 'waterMult'): number {
+function mult(p: PlayerState, key: 'airMult' | 'hazardMult' | 'waterMult' | 'coldMult'): number {
   let m = 1;
   for (const g of worn(p)) if (g[key]) m *= g[key]!;
   return m;
@@ -84,14 +89,16 @@ export function inventorySlots(p: PlayerState): number {
 export function stepVitals(p: PlayerState, dt: number, ctx: SurvivalContext): void {
   if (p.dead) return;
   const v = p.vitals;
+  const cold = ctx.cold !== undefined;
+  if (cold) v.hazard += ctx.cold! * (ctx.cold! > 0 ? mult(p, 'coldMult') : 1) * dt;
   if (ctx.indoors) {
     v.air += AIR_REFILL * dt;
-    v.hazard -= HAZARD_CLEAR * dt;
+    if (!cold) v.hazard -= HAZARD_CLEAR * dt;
     v.water -= WATER_DRAIN * 0.5 * mult(p, 'waterMult') * dt;
   } else {
     if (ctx.oxygen) v.air += AIR_REFILL * 0.5 * dt;
     else v.air -= AIR_DRAIN * mult(p, 'airMult') * dt;
-    v.hazard += HAZARD_BUILD * (0.25 + 0.75 * (1 - ctx.terraform)) * mult(p, 'hazardMult') * dt;
+    if (!cold) v.hazard += HAZARD_BUILD * (0.25 + 0.75 * (1 - ctx.terraform)) * mult(p, 'hazardMult') * dt;
     v.water -= WATER_DRAIN * mult(p, 'waterMult') * dt;
   }
   v.air = clamp(v.air);
@@ -142,6 +149,9 @@ export const CONSUMABLES: Record<string, Partial<Vitals>> = {
   egg_custard: { health: 55, water: 15 },
   oxygen_canister: { air: 60 },
   medkit: { health: 50, hazard: -30 },
+  // Frost Spine (Matt, 2026-12-25): a hot lichen broth from the Kitchen, and ice cores melted to drinking water
+  lichen_broth: { health: 20, water: 15, hazard: -50 },
+  ice_core: { water: 50 },
 };
 export const isConsumable = (id: string): boolean => id in CONSUMABLES;
 

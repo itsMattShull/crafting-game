@@ -1,7 +1,7 @@
 import './buildmenu.css';
 import { itemIcon, recipeIcon } from '../render/icons';
 import { ITEMS, ITEM_ORDER } from '../sim/items';
-import { GROUPS, RECIPES, canAfford, lockReason, type Recipe } from '../sim/recipes';
+import { GROUPS, RECIPES, canAfford, inThisZone, lockReason, type Recipe } from '../sim/recipes';
 import { worldVi, type WorldState } from '../sim/world';
 import { energyCost, energyMade, formatKw } from '../sim/energy';
 import { FACTORS, FACTOR_LABEL, machineRates } from '../sim/vitality';
@@ -53,7 +53,7 @@ export function createBuildMenu(opts: BuildMenuOptions) {
   const affordable = (r: Recipe) => !!world.free || canAfford(world.items, r.cost);
 
   for (const g of GROUPS) {
-    const list = RECIPES.filter((r) => r.group === g && !r.hidden);
+    const list = RECIPES.filter((r) => r.group === g && inThisZone(r));
     if (!list.length) continue;
     const h = document.createElement('h2');
     h.textContent = g === 'Base Building' ? 'Base Building' : g;
@@ -142,7 +142,7 @@ export function createBuildMenu(opts: BuildMenuOptions) {
   }
 
   // icons are drawn a few at a time so opening the menu never stalls a frame
-  const iconQueue: Recipe[] = RECIPES.filter((r) => !r.hidden);
+  const iconQueue: Recipe[] = RECIPES.filter(inThisZone);
   let iconTimer = 0;
   let iconBusy = 0;
   function pumpIcons() {

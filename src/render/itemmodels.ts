@@ -290,6 +290,61 @@ function materials() {
     canvasLight: std({ map: grain, color: 0xe6c27a, roughness: 0.9, metalness: 0 }),
     maskBlack: std({ color: 0x232327, roughness: 0.55, metalness: 0.15 }),
     cobaltPaint: std({ color: 0x3a5aa8, roughness: 0.32, metalness: 0.7 }),
+    // Frost Spine: snow crust, Emberstone's warm glow, Frost Lichen, Ice Core, Titanium, broth and lining
+    snow: std({ color: 0xf2f7fb, roughness: 0.82, metalness: 0 }),
+    emberRock: std({ map: grain, color: 0x7a5c50, roughness: 0.85, metalness: 0, flatShading: true }),
+    ember: std({
+      color: 0xff8a2a,
+      roughness: 0.18,
+      metalness: 0,
+      emissive: 0xff5a0a,
+      emissiveIntensity: 1.25,
+      flatShading: true,
+    }),
+    emberHot: std({ color: 0xffd27a, emissive: 0xffab33, emissiveIntensity: 1.7, flatShading: true }),
+    lichen: std({
+      color: 0x3f9c93,
+      roughness: 0.7,
+      metalness: 0,
+      emissive: 0x0d3a37,
+      emissiveIntensity: 0.35,
+      flatShading: true,
+    }),
+    lichenSilver: std({ color: 0xbfd8d6, roughness: 0.6, metalness: 0.15, flatShading: true }),
+    coreIce: std({
+      color: 0x8fd4f7,
+      roughness: 0.08,
+      metalness: 0,
+      emissive: 0x2a7fb8,
+      emissiveIntensity: 0.4,
+      transparent: true,
+      opacity: 0.88,
+    }),
+    coreBand: std({
+      color: 0xe6f6ff,
+      roughness: 0.35,
+      metalness: 0,
+      emissive: 0x6fb4d8,
+      emissiveIntensity: 0.3,
+    }),
+    titanium: std({
+      color: 0xcfc6ee,
+      roughness: 0.16,
+      metalness: 1,
+      emissive: 0x2a2148,
+      emissiveIntensity: 0.35,
+      flatShading: true,
+    }),
+    ceramic: std({ color: 0xe9ded0, roughness: 0.28, metalness: 0.05 }),
+    broth: std({
+      color: 0x6db39a,
+      roughness: 0.15,
+      metalness: 0,
+      emissive: 0x17493a,
+      emissiveIntensity: 0.35,
+    }),
+    liningOrange: std({ color: 0xd9782f, roughness: 0.75, metalness: 0 }),
+    liningSilver: std({ color: 0xc3cbd2, roughness: 0.4, metalness: 0.6 }),
     canteenBody: std({ color: 0x5aa7c8, roughness: 0.4, metalness: 0.55 }),
     // the wrist Compass: brass case, pale dial, red north needle
     brass: std({ color: 0xc9a45a, roughness: 0.3, metalness: 0.85 }),
@@ -572,6 +627,148 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
     }
     return out;
   },
+  emberstone: (v) => {
+    const s = Math.floor(v * 1000) + 811;
+    const out: [string, THREE.BufferGeometry][] = [
+      [
+        'emberRock',
+        lumpy(new THREE.IcosahedronGeometry(0.19, 2), 0.05, 8, s)
+          .scale(1.25, 0.45, 1.05)
+          .translate(0, 0.05, 0),
+      ],
+      [
+        'snow',
+        lumpy(new THREE.IcosahedronGeometry(0.11, 2), 0.02, 9, s + 1)
+          .scale(1.5, 0.28, 1.1)
+          .translate(-0.14, 0.04, 0.1),
+      ],
+    ];
+    const n = 4 + Math.floor(v * 3);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + v * 6;
+      const lean = i === 0 ? 0.1 : 0.35 + rnd(i, s, 1) * 0.35;
+      const h = i === 0 ? 0.19 + v * 0.05 : 0.07 + rnd(i, s, 2) * 0.1;
+      const r = i === 0 ? 0.055 : 0.03 + rnd(i, s, 3) * 0.022;
+      const d = i === 0 ? 0 : 0.06 + rnd(i, s, 4) * 0.05;
+      out.push([
+        i % 3 === 0 ? 'emberHot' : 'ember',
+        xf(
+          crystal(r, h, s + i),
+          [Math.cos(a) * d, 0.09, Math.sin(a) * d],
+          [Math.sin(a) * lean, 0, -Math.cos(a) * lean],
+        ),
+      ]);
+    }
+    return out;
+  },
+  frost_lichen: (v) => {
+    const s = Math.floor(v * 1000) + 907;
+    const out: [string, THREE.BufferGeometry][] = [
+      [
+        'rock',
+        lumpy(new THREE.IcosahedronGeometry(0.18, 2), 0.05, 7, s).scale(1.3, 0.5, 1.1).translate(0, 0.06, 0),
+      ],
+    ];
+    // rosettes of ruffled, forked lobes crusted over the stone
+    for (let c = 0; c < 5; c++) {
+      const ca = c * 2.39996 + v * 5;
+      const cd = c === 0 ? 0 : 0.09 + rnd(c, s, 1) * 0.08;
+      const cx = Math.cos(ca) * cd;
+      const cz = Math.sin(ca) * cd;
+      const cy = 0.145 - cd * cd * 2.4;
+      const lobes = 7 + Math.floor(rnd(c, s, 2) * 4);
+      for (let i = 0; i < lobes; i++) {
+        const a = (i / lobes) * Math.PI * 2 + c;
+        const len = 0.028 + rnd(i + c * 17, s, 3) * 0.03;
+        const lobe = lumpy(new THREE.IcosahedronGeometry(0.02, 1), 0.008, 40, s + i + c)
+          .scale(len / 0.02, 0.35, 0.75)
+          .translate(len * 0.85, 0, 0);
+        out.push([
+          i % 3 === 0 ? 'lichenSilver' : 'lichen',
+          xf(lobe, [cx, cy, cz], [0, a, 0.22 + rnd(i, s, 4) * 0.35]),
+        ]);
+      }
+      out.push(['lichenSilver', new THREE.SphereGeometry(0.016, 8, 6).translate(cx, cy + 0.008, cz)]);
+    }
+    return out;
+  },
+  ice_core: (v) => {
+    const s = Math.floor(v * 1000) + 1013;
+    const out: [string, THREE.BufferGeometry][] = [];
+    // two drilled cores lying crossed in a little snow, their old year bands showing
+    const core = (len: number, r: number, pos: number[], rot: number[]) => {
+      out.push(['coreIce', xf(new THREE.CylinderGeometry(r, r, len, 20), pos, rot)]);
+      for (const k of [-0.3, -0.05, 0.28]) {
+        const band = new THREE.CylinderGeometry(r * 1.015, r * 1.015, 0.012, 20, 1, true).translate(
+          0,
+          k * len,
+          0,
+        );
+        out.push(['coreBand', xf(band, pos, rot)]);
+      }
+    };
+    core(0.38, 0.055, [0, 0.07, 0], [0, 0.3 + v * 0.4, Math.PI / 2]);
+    core(0.26, 0.048, [0.03, 0.15, 0.03], [0, -0.9 + v * 0.3, Math.PI / 2]);
+    out.push([
+      'snow',
+      lumpy(new THREE.IcosahedronGeometry(0.15, 2), 0.03, 8, s).scale(1.5, 0.22, 1.1).translate(0, 0.02, 0),
+    ]);
+    return out;
+  },
+  titanium: (v) => {
+    const s = Math.floor(v * 1000) + 1201;
+    const out: [string, THREE.BufferGeometry][] = [
+      [
+        'rock',
+        lumpy(new THREE.IcosahedronGeometry(0.2, 2), 0.06, 7, s).scale(1.2, 0.5, 1.05).translate(0, 0.06, 0),
+      ],
+    ];
+    // bright, sharp facets breaking out of the stone
+    const n = 6 + Math.floor(v * 3);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + v * 4;
+      const d = i === 0 ? 0 : 0.07 + rnd(i, s, 1) * 0.08;
+      const r = i === 0 ? 0.09 : 0.035 + rnd(i, s, 2) * 0.03;
+      out.push([
+        'titanium',
+        xf(
+          new THREE.OctahedronGeometry(r, 0).scale(1, 1.35, 0.8),
+          [Math.cos(a) * d, 0.14 + (i === 0 ? 0.03 : 0), Math.sin(a) * d],
+          [rnd(i, s, 3) - 0.5, rnd(i, s, 4) * 3, rnd(i, s, 5) - 0.5],
+        ),
+      ]);
+    }
+    return out;
+  },
+  lichen_broth: () => {
+    const profile = [
+      [0, 0.005],
+      [0.06, 0.005],
+      [0.07, 0.02],
+      [0.11, 0.06],
+      [0.125, 0.11],
+      [0.115, 0.112],
+      [0.1, 0.065],
+      [0, 0.05],
+    ].map(([x, y]) => new THREE.Vector2(x, y));
+    const out: [string, THREE.BufferGeometry][] = [
+      ['ceramic', new THREE.LatheGeometry(profile, 32)],
+      ['broth', new THREE.CylinderGeometry(0.108, 0.108, 0.006, 32).translate(0, 0.092, 0)],
+      ['lichenSilver', xf(new THREE.TorusGeometry(0.122, 0.005, 6, 40), [0, 0.104, 0], [Math.PI / 2, 0, 0])],
+    ];
+    for (let i = 0; i < 5; i++) {
+      const a = i * 2.39996;
+      out.push([
+        'lichen',
+        lumpy(new THREE.IcosahedronGeometry(0.018, 1), 0.007, 40, 5 + i)
+          .scale(1.4, 0.35, 1)
+          .translate(Math.cos(a) * 0.055, 0.097, Math.sin(a) * 0.055),
+      ]);
+    }
+    return out;
+  },
+  lining_mk1: () => liningParts(1),
+  lining_mk2: () => liningParts(2),
   clay: (v) => {
     const s = Math.floor(v * 1000);
     return [
@@ -779,6 +976,33 @@ function breatherParts(can: string): [string, THREE.BufferGeometry][] {
     ],
     ['rubber', xf(new THREE.TorusGeometry(0.12, 0.008, 6, 32, Math.PI), [0, 0.13, -0.02], [0, 0, 0])],
   ];
+}
+
+/** The Thermal Lining: a quilted vest with a high collar; Mk2 adds a silver weave and a warm cell. */
+function liningParts(tier: number): [string, THREE.BufferGeometry][] {
+  const body = tier >= 2 ? 'liningSilver' : 'liningOrange';
+  const trim = tier >= 2 ? 'liningOrange' : 'canvasDark';
+  const out: [string, THREE.BufferGeometry][] = [];
+  // two front panels, each a stack of soft quilted rolls
+  for (const side of [-1, 1])
+    for (let i = 0; i < 5; i++) {
+      const w = i === 4 ? 0.075 : 0.11;
+      const roll = new THREE.CapsuleGeometry(0.03, w, 6, 12).rotateZ(Math.PI / 2).scale(1, 1, 1.15);
+      out.push([body, roll.translate(side * (0.072 - (i === 4 ? 0.012 : 0)), 0.05 + i * 0.058, 0)]);
+    }
+  out.push([trim, new THREE.BoxGeometry(0.018, 0.27, 0.05).translate(0, 0.16, 0.014)]);
+  out.push([
+    trim,
+    xf(new THREE.TorusGeometry(0.055, 0.022, 8, 20, Math.PI * 1.4), [0, 0.335, -0.01], [1.3, 0, -0.63]),
+  ]);
+  out.push([trim, new THREE.BoxGeometry(0.27, 0.032, 0.085).translate(0, 0.022, 0)]);
+  out.push(['steel', new THREE.BoxGeometry(0.014, 0.03, 0.012).translate(0, 0.27, 0.045)]);
+  if (tier >= 2)
+    out.push([
+      'ember',
+      new THREE.CylinderGeometry(0.022, 0.022, 0.012, 16).rotateX(Math.PI / 2).translate(0.07, 0.22, 0.042),
+    ]);
+  return out;
 }
 
 /** A frame pack: canvas body and flap on rails; Mk2 adds side pouches and a cobalt frame, Mk3 a glowing lifter. */

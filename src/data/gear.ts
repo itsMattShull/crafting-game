@@ -4,7 +4,7 @@
  * Gear of one group does the same job at different tiers (Breather, Breather Mk2). Only one of a group is worn at
  * a time, like Planet Crafter's backpack and oxygen tank: equipping a better tier swaps the old one into the pack.
  */
-export type GearGroup = 'breather' | 'filter' | 'canteen' | 'pack' | 'compass';
+export type GearGroup = 'breather' | 'filter' | 'canteen' | 'pack' | 'compass' | 'lining';
 
 export interface GearDef {
   id: string;
@@ -17,6 +17,8 @@ export interface GearDef {
   airMult?: number;
   hazardMult?: number;
   waterMult?: number;
+  /** Multiplier on how fast the cold fills the hazard meter in Frost Spine (dust filters do nothing there). */
+  coldMult?: number;
   /** Extra inventory slots. */
   slots?: number;
   color: string;
@@ -67,6 +69,24 @@ export const GEAR: Record<string, GearDef> = {
     group: 'compass',
     tier: 1,
     color: '#c9a45a',
+  },
+  lining_mk1: {
+    id: 'lining_mk1',
+    label: 'Thermal Lining Mk1',
+    desc: 'A quilted liner of frost lichen wool under the suit. In Frost Spine the cold fills your hazard meter 35% slower (about 4 and a half minutes outside).',
+    group: 'lining',
+    tier: 1,
+    coldMult: 0.65,
+    color: '#5fae9e',
+  },
+  lining_mk2: {
+    id: 'lining_mk2',
+    label: 'Thermal Lining Mk2',
+    desc: 'The liner rebuilt over titanium heat foil. The cold fills your hazard meter 60% slower (about 7 and a half minutes outside). Replaces the Mk1.',
+    group: 'lining',
+    tier: 2,
+    coldMult: 0.4,
+    color: '#a99adf',
   },
   pack_mk1: {
     id: 'pack_mk1',

@@ -9,10 +9,10 @@ import { itemMeta } from './itemmeta';
 import { iconHtml } from './slots';
 import { closeMenu, escClosesMenus, openMenu } from './uistate';
 
-const esc = (s: string) =>
+export const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-interface Overlay {
+export interface Overlay {
   root: HTMLElement;
   body: HTMLElement;
   isOpen: boolean;
@@ -21,7 +21,7 @@ interface Overlay {
 }
 
 /** A centred panel with a close button; Esc, Tab or E close it. */
-function overlay(id: string, cls: string, onOpen: () => void, onClose: () => void): Overlay {
+export function overlay(id: string, cls: string, onOpen: () => void, onClose: () => void): Overlay {
   const root = document.createElement('div');
   root.id = id;
   root.className = `lore-overlay ${cls}`;
@@ -183,20 +183,6 @@ export function createArkConsole(hooks: {
     close: () => o.close(),
     refresh() {
       if (o.isOpen) render();
-    },
-  };
-}
-
-/** "Coming soon" card shown when the player boards the Seed Ark: the next zone is not built yet. */
-export function createComingSoon(hooks: { onOpen(): void; onClose(): void }): { show(): void } {
-  const o = overlay('ark-soon', 'lore-soon', hooks.onOpen, hooks.onClose);
-  return {
-    show() {
-      o.body.innerHTML = `<div class="lore-found">Seed Ark</div><h2>The next zone is coming soon</h2>
-        <p>The Ark's engines hum, but the course past the rim isn't charted yet. The next zone is still being built.</p>
-        <p>Your basin keeps growing while you wait, so keep restoring it.</p>
-        <div class="lore-hint">Tab or E to close</div>`;
-      o.open();
     },
   };
 }
