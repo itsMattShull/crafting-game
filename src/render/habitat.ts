@@ -1,15 +1,26 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { HABITAT_RADIUS } from '../sim/production';
+import {
+  Creature,
+  Spring,
+  angleTo,
+  approach,
+  clamp,
+  groundTilt,
+  loadCreature,
+  pickWeighted,
+  rng,
+  type CreatureModel,
+} from './creature';
 
 /**
  * Dune hoppers round an Animal Habitat (sim/production.ts counts them; art/tools/creature_hopper.py makes the rigged
- * model with its sit, graze, look, hop and sleep clips). Each hopper lives inside the Habitat's radius: it grazes,
- * sits, hops to the next patch (mostly onto Grass Spreader cover), turns to watch the player when they come close,
- * scatters if they rush at it, and at night hops home and curls up on the Habitat's straw. Nothing here is saved:
- * the hoppers are placed fresh from the Habitat's id each load. They move along the ground with no physics.
+ * model and its clips). Each hopper lives inside the Habitat's radius: it grazes, sits up to nibble, washes its face,
+ * scratches an ear, digs, sniffs the air, stretches and now and then leaps for joy; it travels in hops, turning with
+ * one first and pausing between them; it rears up to watch the player, its head and ears following, thumps a warning
+ * and bolts in long bounds if they rush it (the others look up), and at night hops home and curls up on the Habitat's
+ * straw. Nothing here is saved: the hoppers are placed fresh from the Habitat's id each load. They move along the
+ * ground with no physics.
  */
 export interface HabitatView {
   id: number;
@@ -29,12 +40,12 @@ export interface HopperSound {
   dist: number;
 }
 
-const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 /** The model is a little jerboa-sized animal; drawn a bit bigger so it reads at a distance. */
 const SCALE = 1.25;
-/** Metres covered by one bound of the hop clip at its normal speed (0.53 s). */
+/** Metres covered by one leap: the pottering hop and the long bound it bolts with. */
 const STRIDE = 0.4 * SCALE;
-const FLEE_SPEED = 1.8;
+const BOUND = 0.72 * SCALE;
+const FLEE_SPEED = 1.25;
 const HIDE_BEYOND = 75;
 const LOOK_RANGE = 7;
 const SCARE_RANGE = 2.6;
@@ -48,29 +59,76 @@ const BEDS = [
   { p: new THREE.Vector2(0.86, 1.0), r: -1.1, y: 0.06 },
 ];
 
-type Clip = 'sit' | 'graze' | 'look' | 'hop' | 'sleep';
+/** Things it does where it is. Loops run for a while; the rest play through once. */
+type Act =
+  | 'sit'
+  | 'graze'
+  | 'nibble'
+  | 'sniff'
+  | 'groom'
+  | 'scratch'
+  | 'dig'
+  | 'stretch'
+  | 'shake'
+  | 'thump'
+  | 'binky';
+const ACTS: [Act, number][] = [
+  ['graze', 30],
+  ['sit', 20],
+  ['nibble', 12],
+  ['sniff', 10],
+  ['groom', 10],
+  ['dig', 7],
+  ['scratch', 6],
+  ['stretch', 3],
+  ['binky', 4],
+  ['shake', 2],
+];
+const LOOPS: ReadonlySet<Act> = new Set(['sit', 'graze']);
+/** When each drum of the thump clip lands (seconds): a paw thump sounds with it. */
+const THUMPS = [0.27, 0.53, 0.8];
+/** Bones the live layer turns on top of the clips. */
+const LAYERED = ['neck', 'head', 'ear-1', 'ear1', 'eartip-1', 'eartip1', 'tail1', 'tail2', 'tail3'];
 type State = 'idle' | 'hop' | 'look' | 'sleep';
 
+interface Path {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  /** leaps to cover the distance, after `pre` leaps on the spot to turn round */
+  n: number;
+  pre: number;
+  speed: number;
+  t: number;
+  /** seconds of hesitation left between two leaps */
+  rest: number;
+}
 interface Hopper {
   i: number;
-  root: THREE.Object3D;
-  mixer: THREE.AnimationMixer;
-  acts: Record<Clip, THREE.AnimationAction>;
-  clip: Clip;
+  body: Creature;
   state: State;
   x: number;
   z: number;
   y: number;
   yaw: number;
-  /** seconds left in the current idle / look / sleep */
+  /** seconds left in what it is doing */
   wait: number;
-  /** current hop path: from, to, number of bounds, bounds done, speed multiplier */
-  path: { ax: number; az: number; bx: number; bz: number; n: number; speed: number; t: number } | null;
+  act: Act;
+  path: Path | null;
   /** where to go after this path (a chain: porch then bed, porch then out) */
   then: { x: number; z: number; sleep: boolean } | null;
   home: boolean;
+  thumps: number[];
   /** seconds until it next might chirp */
   chirp: number;
+  gaze: { yaw: number; pitch: number };
+  ears: [Spring, Spring];
+  tips: [Spring, Spring];
+  flick: [number, number];
+  tail: Spring;
+  pitch: number;
+  roll: number;
   rand: () => number;
 }
 interface Live {
@@ -78,22 +136,14 @@ interface Live {
   hoppers: Hopper[];
 }
 
-function rng(seed: number) {
-  let s = seed >>> 0 || 1;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
 const ease = (t: number) => {
-  const u = Math.min(1, Math.max(0, (t - 0.1) / 0.75));
+  const u = Math.min(1, Math.max(0, (t - 0.12) / 0.72));
   return u * u * (3 - 2 * u);
 };
 
 export class HabitatFx {
   readonly group = new THREE.Group();
-  private template: THREE.Object3D | null = null;
-  private clips: THREE.AnimationClip[] = [];
+  private model: CreatureModel | null = null;
   private live = new Map<number, Live>();
   private sounds: HopperSound[] = [];
 
@@ -107,18 +157,7 @@ export class HabitatFx {
 
   async load() {
     try {
-      const g = await loader.loadAsync(`${import.meta.env.BASE_URL}models/machines/creature_hopper.glb`);
-      g.scene.traverse((o) => {
-        const m = o as THREE.SkinnedMesh;
-        if (m.isMesh) {
-          m.castShadow = true;
-          m.receiveShadow = true;
-          // the hop lifts it off its rest bounds
-          m.frustumCulled = false;
-        }
-      });
-      this.template = g.scene;
-      this.clips = g.animations;
+      this.model = await loadCreature('creature_hopper');
     } catch (e) {
       console.warn('dune hopper model failed', e);
     }
@@ -133,16 +172,9 @@ export class HabitatFx {
   }
 
   private spawn(v: HabitatView, i: number, fresh: boolean): Hopper | null {
-    if (!this.template) return null;
-    const root = cloneSkinned(this.template);
-    root.scale.setScalar(SCALE);
-    const mixer = new THREE.AnimationMixer(root);
-    const acts = {} as Record<Clip, THREE.AnimationAction>;
-    for (const name of ['sit', 'graze', 'look', 'hop', 'sleep'] as Clip[]) {
-      const clip = this.clips.find((c) => c.name === name);
-      if (clip) acts[name] = mixer.clipAction(clip);
-    }
-    if (!acts.sit || !acts.hop) return null;
+    if (!this.model) return null;
+    const body = new Creature(this.model, SCALE, LAYERED);
+    if (!body.has('sit') || !body.has('hop')) return null;
     const rand = rng(v.id * 7919 + i * 104729);
     // a hopper that is new right now comes out of the burrow; one already living here is somewhere in its range
     let x: number, z: number;
@@ -154,30 +186,35 @@ export class HabitatFx {
     }
     const h: Hopper = {
       i,
-      root,
-      mixer,
-      acts,
-      clip: 'sit',
+      body,
       state: 'idle',
       x,
       z,
       y: this.ground(x, z),
       yaw: rand() * Math.PI * 2,
       wait: 1 + rand() * 3,
+      act: 'sit',
       path: null,
       then: null,
       home: false,
+      thumps: [],
       chirp: 4 + rand() * 20,
+      gaze: { yaw: 0, pitch: 0 },
+      ears: [new Spring(130, 9), new Spring(130, 9)],
+      tips: [new Spring(90, 5), new Spring(90, 5)],
+      flick: [1 + rand() * 5, 2 + rand() * 5],
+      tail: new Spring(60, 7),
+      pitch: 0,
+      roll: 0,
       rand,
     };
     // stagger the clips so a group never moves in step
-    acts.sit.play();
-    acts.sit.time = rand() * acts.sit.getClip().duration;
+    body.play('sit', { at: rand() * body.duration('sit') });
     if (fresh) {
       const [px, pz] = this.toWorld(v, PORCH);
       this.go(h, px, pz, 1);
     }
-    this.group.add(root);
+    this.group.add(body.root);
     return h;
   }
 
@@ -218,33 +255,52 @@ export class HabitatFx {
     return this.pick(v, g ? g.x : v.x, g ? g.z : v.z + 4, h.rand);
   }
 
-  private play(h: Hopper, clip: Clip, fade = 0.25) {
-    if (h.clip === clip) return;
-    const next = h.acts[clip] ?? h.acts.sit;
-    const prev = h.acts[h.clip];
-    next.reset();
-    next.setEffectiveWeight(1);
-    next.play();
-    if (prev) prev.crossFadeTo(next, fade, false);
-    h.clip = clip;
-  }
-
   private go(h: Hopper, x: number, z: number, speed: number) {
     const d = Math.hypot(x - h.x, z - h.z);
     if (d < 0.05) return;
-    h.path = { ax: h.x, az: h.z, bx: x, bz: z, n: Math.max(1, Math.round(d / STRIDE)), speed, t: 0 };
+    const bolting = speed > 1;
+    // facing well away from where it is going: one leap on the spot to come round first
+    const pre = !bolting && Math.abs(angleTo(h.yaw, Math.atan2(x - h.x, z - h.z))) > 1.1 ? 1 : 0;
+    const n = Math.max(1, Math.round(d / (bolting ? BOUND : STRIDE)));
+    h.path = { ax: h.x, az: h.z, bx: x, bz: z, n, pre, speed, t: 0, rest: 0 };
     h.state = 'hop';
-    this.play(h, 'hop', 0.12);
-    // the path's own clock drives the clip, so the bounds and the ground covered never drift apart (even at a low frame rate)
-    h.acts.hop.timeScale = 0;
-    h.acts.hop.time = 0;
+    h.thumps.length = 0;
+    h.body.play(bolting ? 'bound' : 'hop', { fade: 0.12 });
+    // the path's own clock drives the clip, so the leaps and the ground covered never drift apart
+    h.body.scrub(0);
   }
 
-  private idle(h: Hopper) {
+  /** Stay put and do something: graze, sit, nibble, wash, scratch, dig, stretch, sniff, thump or leap for joy. */
+  private doAct(h: Hopper, what: Act = pickWeighted(ACTS, h.rand()), seconds?: number) {
     h.state = 'idle';
-    const graze = h.rand() < 0.62;
-    this.play(h, graze ? 'graze' : 'sit');
-    h.wait = graze ? 4 + h.rand() * 7 : 2.5 + h.rand() * 4;
+    h.act = what;
+    h.path = null;
+    h.thumps.length = 0;
+    if (LOOPS.has(what)) {
+      h.body.play(what, { fade: 0.3 });
+      h.wait = seconds ?? (what === 'graze' ? 4 + h.rand() * 7 : 2.5 + h.rand() * 4);
+    } else {
+      h.body.play(what, { fade: 0.22, once: true });
+      h.wait = seconds ?? h.body.duration(what);
+    }
+    if (what === 'thump') h.thumps.push(...THUMPS);
+  }
+
+  /** One bolts: the others nearby sit up, and some drum a warning. */
+  private alarm(from: Hopper, others: readonly Hopper[]) {
+    for (const o of others) {
+      if (o === from || o.home || o.state !== 'idle' || o.act === 'thump') continue;
+      if (Math.hypot(o.x - from.x, o.z - from.z) > 7) continue;
+      if (o.rand() < 0.45) this.doAct(o, 'thump');
+      else this.watch(o, 1.5 + o.rand() * 2);
+    }
+  }
+
+  private watch(h: Hopper, seconds: number) {
+    h.state = 'look';
+    h.thumps.length = 0;
+    h.body.play('look', { fade: 0.3 });
+    h.wait = seconds;
   }
 
   update(
@@ -270,18 +326,18 @@ export class HabitatFx {
         }
       }
       L.view = v;
-      while (L.hoppers.length < v.hoppers && this.template) {
+      while (L.hoppers.length < v.hoppers && this.model) {
         const h = this.spawn(v, L.hoppers.length, true);
         if (!h) break;
         L.hoppers.push(h);
       }
-      for (const h of L.hoppers) this.step(v, h, dt, night, player, playerSpeed, eye);
+      for (const h of L.hoppers) this.step(v, h, L.hoppers, dt, night, player, playerSpeed, eye);
     }
     for (const [id, L] of this.live) {
       if (seen.has(id)) continue;
       for (const h of L.hoppers) {
-        h.mixer.stopAllAction();
-        this.group.remove(h.root);
+        h.body.dispose();
+        this.group.remove(h.body.root);
       }
       this.live.delete(id);
     }
@@ -291,6 +347,7 @@ export class HabitatFx {
   private step(
     v: HabitatView,
     h: Hopper,
+    others: readonly Hopper[],
     dt: number,
     night: boolean,
     player: THREE.Vector3,
@@ -299,6 +356,7 @@ export class HabitatFx {
   ) {
     const pd = Math.hypot(player.x - h.x, player.z - h.z);
     const bed = BEDS[h.i % BEDS.length];
+    const was = h.yaw;
     // ---- decide
     if (night && !h.home && h.state !== 'hop' && h.rand() < dt * 0.25) {
       // bed time: hop to the porch, then onto the straw
@@ -308,14 +366,9 @@ export class HabitatFx {
       h.then = { x: bx, z: bz, sleep: true };
       this.go(h, px, pz, 1);
     } else if (!night && h.home && h.state === 'sleep' && h.rand() < dt * 0.2) {
-      // morning: wake, hop off the straw past the porch and out
+      // morning: wake with a long stretch; it hops out when that is done
       h.home = false;
-      const [px, pz] = this.toWorld(v, PORCH);
-      this.play(h, 'sit');
-      h.state = 'idle';
-      h.wait = 1.5;
-      h.then = null;
-      this.go(h, px, pz, 1);
+      this.doAct(h, 'stretch');
     } else if (!h.home && h.state !== 'sleep') {
       const scared = pd < SCARE_RANGE || (pd < 5 && playerSpeed > 4.5);
       if (scared && !(h.state === 'hop' && h.path && h.path.speed > 1)) {
@@ -332,46 +385,41 @@ export class HabitatFx {
         h.then = null;
         this.go(h, x, z, FLEE_SPEED);
         this.chirp(h, pd, 0.6);
-      } else if (h.state === 'idle' && pd < LOOK_RANGE && h.rand() < dt * 1.5) {
-        h.state = 'look';
-        this.play(h, 'look', 0.3);
-        h.wait = 2.5 + h.rand() * 3;
+        this.alarm(h, others);
+      } else if (h.state === 'idle' && h.act !== 'thump' && pd < LOOK_RANGE && h.rand() < dt * 0.7) {
+        this.watch(h, 2.5 + h.rand() * 3);
         this.chirp(h, pd, 0.35);
       }
     }
     // ---- act
-    if (h.state === 'hop' && h.path) {
-      const p = h.path;
-      const dur = h.acts.hop.getClip().duration;
-      const was = Math.floor(p.t / dur);
-      p.t += dt * p.speed;
-      const k = Math.floor(p.t / dur);
-      if (k > was) this.thud(h, pd);
-      h.acts.hop.time = k < p.n ? p.t - k * dur : 0;
-      const u = Math.min(1, (k + (k < p.n ? ease(p.t / dur - k) : 0)) / p.n);
-      h.x = p.ax + (p.bx - p.ax) * u;
-      h.z = p.az + (p.bz - p.az) * u;
-      const want = Math.atan2(p.bx - p.ax, p.bz - p.az);
-      h.yaw = turn(h.yaw, want, dt * 9);
-      if (k >= p.n) {
-        h.path = null;
-        const nx = h.then;
-        h.then = null;
-        if (nx) this.go(h, nx.x, nx.z, nx.sleep ? 0.8 : 1);
-        // no next leg: settle down (asleep on the straw when it came home)
-        if (!h.path) {
-          if (h.home) this.sleep(h, v, bed);
-          else this.idle(h);
-        }
-      }
-    } else if (h.state === 'look') {
-      h.yaw = turn(h.yaw, Math.atan2(player.x - h.x, player.z - h.z), dt * 3);
+    if (h.state === 'hop' && h.path) this.travel(v, h, dt, pd, bed);
+    else if (h.state === 'look') {
+      const want = Math.atan2(player.x - h.x, player.z - h.z);
+      // head and ears follow first; it only shuffles round when you get behind it
+      if (Math.abs(angleTo(h.yaw, want)) > 1.2) h.yaw += clamp(angleTo(h.yaw, want), dt * 2.5);
       h.wait -= dt;
-      if (h.wait <= 0) this.idle(h);
+      if (h.wait <= 0 || pd > LOOK_RANGE + 1) this.doAct(h);
     } else if (h.state === 'idle') {
       h.wait -= dt;
+      for (let i = h.thumps.length - 1; i >= 0; i--) {
+        h.thumps[i] -= dt;
+        if (h.thumps[i] <= 0) {
+          h.thumps.splice(i, 1);
+          this.thud(h, pd);
+        }
+      }
       if (h.wait <= 0) {
-        if (h.rand() < 0.3) this.idle(h);
+        // up from the straw: stretch, shake, then out by the porch
+        const indoors = nearPad(v, h.x, h.z);
+        if (indoors && h.act === 'stretch') this.doAct(h, 'shake');
+        else if (indoors && h.act === 'shake') {
+          const [x, z] = this.nextSpot(v, h);
+          const [px, pz] = this.toWorld(v, PORCH);
+          h.then = { x, z, sleep: false };
+          this.go(h, px, pz, 1);
+        } else if (h.act === 'groom' && h.rand() < 0.4) this.doAct(h, 'shake');
+        else if (h.act === 'dig' && h.rand() < 0.5) this.doAct(h, 'sniff');
+        else if (h.rand() < 0.7) this.doAct(h);
         else {
           const [x, z] = this.nextSpot(v, h);
           this.go(h, x, z, 1);
@@ -383,15 +431,106 @@ export class HabitatFx {
         this.chirp(h, pd, 0.3);
       }
     }
-    // ---- place
-    const onStraw = h.home && h.state === 'sleep';
+    this.place(v, h, dt, was, bed, player, eye);
+  }
+
+  private travel(v: HabitatView, h: Hopper, dt: number, pd: number, bed: (typeof BEDS)[number]) {
+    const p = h.path!;
+    const bolting = p.speed > 1;
+    const dur = h.body.duration(bolting ? 'bound' : 'hop');
+    const total = p.n + p.pre;
+    if (p.rest > 0) p.rest -= dt;
+    else {
+      const was = Math.floor(p.t / dur);
+      p.t += dt * p.speed;
+      const now = Math.floor(p.t / dur);
+      if (now > was) {
+        this.thud(h, pd);
+        // now and then it stops a moment between leaps, as if listening
+        if (!bolting && !h.home && now < total && h.rand() < 0.22) {
+          p.t = now * dur;
+          p.rest = 0.3 + h.rand() * 0.9;
+        }
+      }
+    }
+    const k = Math.floor(p.t / dur);
+    h.body.scrub(k < total ? p.t - k * dur : 0);
+    const moved = k - p.pre + (k < total ? ease(p.t / dur - k) : 0);
+    const u = Math.min(1, Math.max(0, k < p.pre ? 0 : moved) / p.n);
+    h.x = p.ax + (p.bx - p.ax) * u;
+    h.z = p.az + (p.bz - p.az) * u;
+    // it turns while it is off the ground
+    const phase = p.t / dur - k;
+    if (phase > 0.12 && phase < 0.84)
+      h.yaw += clamp(angleTo(h.yaw, Math.atan2(p.bx - p.ax, p.bz - p.az)), dt * (bolting ? 12 : 7));
+    if (k < total) return;
+    h.path = null;
+    const next = h.then;
+    h.then = null;
+    if (next) this.go(h, next.x, next.z, next.sleep ? 0.8 : 1);
+    // no next leg: settle down (asleep on the straw when it came home)
+    if (!h.path) {
+      if (h.home) this.sleep(h, v, bed);
+      else if (bolting) this.watch(h, 1.5 + h.rand() * 2.5);
+      else this.doAct(h);
+    }
+  }
+
+  private place(
+    v: HabitatView,
+    h: Hopper,
+    dt: number,
+    was: number,
+    bed: (typeof BEDS)[number],
+    player: THREE.Vector3,
+    eye: THREE.Vector3,
+  ) {
+    const [bx, bz] = this.toWorld(v, bed.p);
+    const onStraw = h.state !== 'hop' && Math.hypot(h.x - bx, h.z - bz) < 0.1;
     const gy = this.ground(h.x, h.z);
-    h.y = onStraw ? Math.max(gy, v.y + bed.y) : nearPad(v, h.x, h.z) ? Math.max(gy, v.y + 0.06) : gy;
-    h.root.position.set(h.x, h.y, h.z);
-    h.root.rotation.y = h.yaw;
-    const far = Math.hypot(eye.x - h.x, eye.z - h.z) > HIDE_BEYOND;
-    h.root.visible = !far;
-    if (!far) h.mixer.update(dt);
+    const pad = nearPad(v, h.x, h.z);
+    h.y = onStraw ? Math.max(gy, v.y + bed.y) : pad ? Math.max(gy, v.y + 0.06) : gy;
+    const tilt = pad ? [0, 0] : groundTilt(this.ground, h.x, h.z, h.yaw, 0.32, 0.18);
+    const ease = Math.min(1, dt * 8);
+    h.pitch += (tilt[0] - h.pitch) * ease;
+    h.roll += (tilt[1] - h.roll) * ease;
+    const root = h.body.root;
+    root.position.set(h.x, h.y, h.z);
+    root.rotation.set(h.pitch, h.yaw, h.roll);
+    const dist = Math.hypot(eye.x - h.x, eye.z - h.z);
+    root.visible = dist <= HIDE_BEYOND;
+    if (!root.visible) return;
+    h.body.update(dt);
+    if (dist < 30 && dt > 0) this.layer(h, dt, angleTo(was, h.yaw) / dt, player, eye);
+  }
+
+  /** On top of the clips: head and ears that follow you, ears that flick and flop, and a trailing tail. */
+  private layer(h: Hopper, dt: number, spin: number, player: THREE.Vector3, eye: THREE.Vector3) {
+    const pd = Math.hypot(player.x - h.x, player.z - h.z);
+    const busy = h.state === 'sleep' || h.state === 'hop';
+    const free = !busy && (h.state === 'look' || h.act === 'sit' || h.act === 'sniff');
+    const off = angleTo(h.yaw, Math.atan2(eye.x - h.x, eye.z - h.z));
+    const watching = pd < LOOK_RANGE && Math.abs(off) < 2.2;
+    const flat = Math.max(0.3, Math.hypot(eye.x - h.x, eye.z - h.z));
+    const up = clamp(-Math.atan2(eye.y - (h.y + 0.3), flat), 0.55);
+    h.gaze.yaw = approach(h.gaze.yaw, free && watching ? clamp(off, 1.3) : 0, dt * 4);
+    h.gaze.pitch = approach(h.gaze.pitch, free && watching ? up : 0, dt * 2.5);
+    h.body.aim('neck', h.yaw, h.gaze.yaw * 0.4, h.gaze.pitch * 0.35);
+    h.body.aim('head', h.yaw, h.gaze.yaw * 0.6, h.gaze.pitch * 0.55);
+    // an ear swivels your way while the head is busy elsewhere
+    const listen = !busy && !free && watching ? clamp(off * 0.5, 0.7) : 0;
+    for (const [k, side] of [-1, 1].entries()) {
+      h.flick[k] -= dt;
+      if (h.flick[k] <= 0 && h.state !== 'sleep') {
+        h.flick[k] = 1.2 + h.rand() * 6;
+        h.ears[k].v += (h.rand() < 0.5 ? -1 : 1) * (3 + h.rand() * 3);
+      }
+      const bend = h.ears[k].step(0, dt);
+      h.body.aim(`ear${side}`, h.yaw, listen + clamp(-spin * 0.03, 0.3), bend);
+      h.body.aim(`eartip${side}`, h.yaw, 0, h.tips[k].step(bend * 1.4, dt) - bend);
+    }
+    const swing = h.tail.step(clamp(-spin * 0.14, 0.6), dt);
+    for (const name of ['tail1', 'tail2', 'tail3']) h.body.aim(name, h.yaw, swing * 0.5, 0);
   }
 
   private sleep(h: Hopper, v: HabitatView, bed: (typeof BEDS)[number]) {
@@ -401,7 +540,7 @@ export class HabitatFx {
     h.yaw = bed.r + (v.rot * Math.PI) / 2;
     h.state = 'sleep';
     h.path = null;
-    this.play(h, 'sleep', 0.6);
+    h.body.play('sleep', { fade: 1.1, at: h.rand() * h.body.duration('sleep') });
   }
 
   private chirp(h: Hopper, dist: number, chance: number) {
@@ -412,18 +551,24 @@ export class HabitatFx {
     if (dist < 9) this.sounds.push({ id: 'hopper-hop', pos: [h.x, h.y, h.z], dist });
   }
 
-  /** Where each hopper is (for tests and the debug view). */
-  positions(id: number): { x: number; z: number; state: string }[] {
-    return (this.live.get(id)?.hoppers ?? []).map((h) => ({ x: h.x, z: h.z, state: h.state }));
+  /** Where each hopper is and what it is doing (for tests and the debug view). */
+  positions(id: number): { x: number; z: number; state: string; clip: string; yaw: number }[] {
+    return (this.live.get(id)?.hoppers ?? []).map((h) => ({
+      x: h.x,
+      z: h.z,
+      yaw: h.yaw,
+      state: h.state,
+      clip: h.body.clip,
+    }));
+  }
+
+  /** Make hopper `i` of Habitat `id` do something now (for tests and screenshots). */
+  perform(id: number, i: number, what: Act, seconds?: number) {
+    const h = this.live.get(id)?.hoppers[i];
+    if (h) this.doAct(h, what, seconds);
   }
 }
 
-function turn(a: number, b: number, k: number): number {
-  let d = b - a;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return a + d * Math.min(1, k);
-}
 /** On the Habitat's packed-earth pad (it stands 6 cm proud of the ground). */
 function nearPad(v: HabitatView, x: number, z: number) {
   return Math.hypot(x - v.x, z - v.z) < 1.25;
