@@ -74,6 +74,8 @@ import { BEACON_COLORS, BEACON_TYPE, cleanBeaconName, isBeacon, nextBeaconColor 
 import { nearbyStorage, usesNearby } from './nearby';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 import { BED_TYPE, currentBed, isBed } from './bed';
+import { setActiveZone, zoneOf, type ZoneId } from './zone';
+import { RECIPES } from './recipes';
 
 export const SIM_DT = 1 / 60;
 
@@ -142,6 +144,90 @@ export interface WorldState {
   bed?: number;
   /** Trees Sapling Nurseries planted (sim/grove.ts); grown ones outlive their Nursery. Optional: older saves lack it. */
   trees?: GroveTree[];
+  /** The zone the per-zone fields above describe (sim/zone.ts). Missing: the Dust Basin. */
+  zone?: ZoneId;
+  /** The per-zone fields of the zones the player is not in (see `ZONE_KEYS`). */
+  away?: Partial<Record<ZoneId, ZoneState>>;
+  /** Blueprints unlocked in a zone already left (recipe keys and craft ids): they stay unlocked everywhere. */
+  blueprints?: string[];
+}
+
+/**
+ * The fields that stay behind with a zone. Everything else in `WorldState` travels with the player: the pack, food,
+ * gear, tools, upgrades, keys, logs, meters, the Ark and the clock. Containers keyed `ark:...` (the Ark's hold) and
+ * the pack's layout travel too.
+ */
+export const ZONE_KEYS = [
+  'terraform',
+  'factors',
+  'structures',
+  'doors',
+  'machines',
+  'collected',
+  'containers',
+  'gathered',
+  'drops',
+  'visited',
+  'bags',
+  'layouts',
+  'scanned',
+  'bed',
+  'trees',
+] as const;
+export type ZoneState = Partial<Pick<WorldState, (typeof ZONE_KEYS)[number]>>;
+
+/** A zone nobody has set foot in: no base, nothing opened or gathered, Vi at 0. */
+function freshZone(): ZoneState {
+  return {
+    terraform: 0,
+    factors: zeroFactors(),
+    structures: [],
+    doors: [],
+    machines: [],
+    collected: [],
+    containers: {},
+    gathered: [],
+    drops: [],
+    visited: [],
+  };
+}
+
+/** Every blueprint the current zone's Vi has unlocked. */
+function unlockedHere(state: WorldState): string[] {
+  const vi = worldVi(state) + 1e-9;
+  return [
+    ...RECIPES.filter((r) => !r.hidden && r.unlock > 0 && r.unlock <= vi).map((r) => r.key),
+    ...CRAFT_RECIPES.filter((r) => (r.unlock ?? 0) > 0 && r.unlock! <= vi).map((r) => r.id),
+  ];
+}
+
+/** Swap the world over to another zone, keeping the one left behind as it was. */
+function travel(state: WorldState, to: ZoneId): boolean {
+  const from = zoneOf(state);
+  if (to === from) return false;
+  state.blueprints = [...new Set([...(state.blueprints ?? []), ...unlockedHere(state)])];
+  const left: Record<string, unknown> = {};
+  const here = state as unknown as Record<string, unknown>;
+  const arrive = (state.away?.[to] ?? freshZone()) as Record<string, unknown>;
+  for (const k of ZONE_KEYS) if (here[k] !== undefined) left[k] = here[k];
+  // the Ark's hold and the pack's sorting come along
+  const carried: Record<string, Items> = {};
+  for (const [k, v] of Object.entries(state.containers)) if (k.startsWith('ark:')) carried[k] = v;
+  const oldLayouts = state.layouts ?? {};
+  left.containers = Object.fromEntries(Object.entries(state.containers).filter(([k]) => !(k in carried)));
+  left.layouts = Object.fromEntries(
+    Object.entries(oldLayouts).filter(([k]) => k !== PACK && !k.startsWith('ark:')),
+  );
+  for (const k of ZONE_KEYS) delete here[k];
+  Object.assign(here, arrive);
+  state.containers = { ...state.containers, ...carried };
+  for (const [k, v] of Object.entries(oldLayouts))
+    if (k === PACK || k.startsWith('ark:')) (state.layouts ??= {})[k] = v;
+  (state.away ??= {})[from] = left as ZoneState;
+  delete state.away[to];
+  state.zone = to;
+  setActiveZone(to);
+  return true;
 }
 
 /** What the player dropped on dying: lies where they fell until everything in it is taken back. */
@@ -270,7 +356,9 @@ export type Command =
    */
   | { type: 'die'; x: number; y: number; z: number }
   /** Take as much out of a dropped bag as fits in the pack. */
-  | { type: 'takeBag'; id: number };
+  | { type: 'takeBag'; id: number }
+  /** Move to another zone: this one's base and finds stay behind (`ZONE_KEYS`), the pack and gear come along. */
+  | { type: 'travel'; zone: ZoneId };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
 /** What planting a Grow Cell takes. */
@@ -568,6 +656,7 @@ function refundOrDrop(state: WorldState, cost: Items, x: number, y: number, z: n
 }
 
 export function createWorld(seed = 1337): WorldState {
+  setActiveZone('basin');
   return {
     version: 1,
     seed,
@@ -602,6 +691,7 @@ export const hasKey = (state: WorldState, id: string): boolean => (state.keys ??
 
 /** Returns false if the command was rejected. */
 export function applyCommand(state: WorldState, cmd: Command): boolean {
+  setActiveZone(zoneOf(state));
   const ok = runCommand(state, cmd);
   if (ok && state.layouts) syncLayouts(state);
   return ok;
@@ -609,6 +699,8 @@ export function applyCommand(state: WorldState, cmd: Command): boolean {
 
 function runCommand(state: WorldState, cmd: Command): boolean {
   switch (cmd.type) {
+    case 'travel':
+      return travel(state, cmd.zone);
     case 'setTerraform':
       state.terraform = Math.min(1, Math.max(0, cmd.value));
       state.factors = factorsForTerraform(state.terraform);
@@ -805,7 +897,13 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       const station = bench && MACHINE_DATA[bench.type]?.family;
       const r = CRAFT_RECIPES.find((x) => x.id === cmd.id && x.station === station);
       if (!bench || !r) return false;
-      if (!state.free && !state.unlockAll && worldVi(state) < (r.unlock ?? 0)) return false;
+      if (
+        !state.free &&
+        !state.unlockAll &&
+        !state.blueprints?.includes(r.id) &&
+        worldVi(state) < (r.unlock ?? 0)
+      )
+        return false;
       if (!canAffordNear(state, bench.id, r.cost)) return false;
       if (r.upgrade) {
         // fitted to the tool itself, once
@@ -1116,6 +1214,7 @@ function buildStarterBase(state: WorldState, cx: number, cz: number): void {
 }
 
 export function stepWorld(state: WorldState, advanceTime = true): void {
+  setActiveZone(zoneOf(state));
   state.tick++;
   // the zone's energy budget decides which machines run (all or none of the energy users)
   applyPower(state.machines);

@@ -490,10 +490,12 @@ export function lockReason(
   vi: number,
   builtFamilies: ReadonlySet<string>,
   all = false,
+  /** blueprints unlocked in a zone already left (world.blueprints): they stay unlocked */
+  kept?: readonly string[],
 ): string | null {
   if (all) return null;
   if (r.unlock === LATER_ZONE) return 'Unlocks in a later zone';
-  if (!isUnlocked(r, vi)) return `Unlocks at ${formatViShort(r.unlock)}`;
+  if (!isUnlocked(r, vi) && !kept?.includes(r.key)) return `Unlocks at ${formatViShort(r.unlock)}`;
   if (r.requires && !builtFamilies.has(r.requires))
     return `Build a ${MACHINE_DATA[`${r.requires}_1`]?.label ?? r.requires} first`;
   return null;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FACTORS, FACTOR_LABEL, BASIN_VI, factorRates, formatVi, viTotal } from '../sim/vitality';
+import { FACTORS, FACTOR_LABEL, factorRates, formatVi, viTotal, zoneFullVi } from '../sim/vitality';
 import { energyCost, energyMade, formatKw, powerState } from '../sim/energy';
 import { ensureFactors, type WorldState } from '../sim/world';
 
@@ -87,7 +87,7 @@ function paint(kind: ScreenKind, world: WorldState | null) {
     g.fillText(`+${formatVi(rate)}/s`, W - 28, 362);
     g.textAlign = 'left';
     // restoration progress along the bottom edge
-    const p = Math.min(1, total / BASIN_VI);
+    const p = Math.min(1, total / zoneFullVi());
     g.fillStyle = 'rgba(255,255,255,0.08)';
     g.fillRect(28, 380, W - 56, 6);
     g.fillStyle = GREEN;

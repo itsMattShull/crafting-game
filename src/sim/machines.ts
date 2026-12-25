@@ -10,6 +10,7 @@ import {
   PIECES,
   cutsFor,
   footprint as structureFootprint,
+  onFrostIce,
   rotXZ,
   terrainHeight,
   type Door,
@@ -412,6 +413,11 @@ export function findMachinePlacement(
     return p;
   // beds, rugs and things hung on walls belong inside a building
   if (d.place === 'indoor') return p;
+  const foot = { x0: box.cx - box.hx, x1: box.cx + box.hx, z0: box.cz - box.hz, z1: box.cz + box.hz };
+  if (onFrostIce(foot, state.seed)) {
+    p.reason = 'Nothing can be built on the ice: it will break as the zone thaws';
+    return p;
+  }
   for (const s of state.structures) {
     const f = structureFootprint(s);
     if (

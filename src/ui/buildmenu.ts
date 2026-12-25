@@ -47,7 +47,8 @@ export function createBuildMenu(opts: BuildMenuOptions) {
   let isOpen = false;
   const slots = new Map<string, HTMLElement>();
   const built = () => new Set(world.machines.map((m) => MACHINE_DATA[m.type]?.family));
-  const why = (r: Recipe) => lockReason(r, worldVi(world), built(), opts.unlockAll || !!world.free);
+  const why = (r: Recipe) =>
+    lockReason(r, worldVi(world), built(), opts.unlockAll || !!world.free, world.blueprints);
   const unlocked = (r: Recipe) => why(r) === null;
   const affordable = (r: Recipe) => !!world.free || canAfford(world.items, r.cost);
 
