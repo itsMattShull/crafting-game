@@ -2983,8 +2983,10 @@ async function getReady(): Promise<void> {
     Promise.allSettled([landmarksLoaded, arkScene.ark.load()]).then(assetsIdle),
     sleep(arriving ? 300_000 : 15_000),
   ]);
-  // the sky's reflections are baked a few frames in; every lit shader is built around them
-  while (!scene.environment) await new Promise(requestAnimationFrame);
+  // the sky's reflections are baked a few frames in; every lit shader is built around them. (Never wait for ever:
+  // a bake that fails should not leave the loading cover up.)
+  const bakeBy = performance.now() + 20_000;
+  while (!scene.environment && performance.now() < bakeBy) await new Promise(requestAnimationFrame);
   try {
     await Promise.race([
       warmEverything({
