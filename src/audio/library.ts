@@ -878,6 +878,115 @@ function henCluck(): Buf {
   note(t + 0.12, 0.26, 560, 470, 1);
   return D.lp(out, 5500);
 }
+/** Puffram's voice: a low, round "hoo" that closes into a hum through its nose. */
+function puffHoo(f0: number, f1: number, len: number, close: number): Buf {
+  let ph = 0;
+  const tone = D.gen(len, (t) => {
+    const u = t / len;
+    const f = f0 + (f1 - f0) * u + 2.2 * Math.sin(TAU * 4.6 * t) * u;
+    ph += (TAU * f) / D.SR;
+    // open "oo" at first, then the mouth shuts and only the bottom of the note is left
+    const open = 1 - D.smooth(close - 0.12, close + 0.12, t);
+    const s =
+      Math.sin(ph) +
+      (0.2 + 0.42 * open) * Math.sin(ph * 2) +
+      (0.06 + 0.24 * open) * Math.sin(ph * 3) +
+      0.1 * open * Math.sin(ph * 4);
+    return s * D.smooth(0, 0.07, t) * (1 - D.smooth(len - 0.24, len, t)) * (0.62 + 0.38 * open);
+  });
+  return D.lp(tone, 900);
+}
+
+/** A puff of breath through a soft nose. */
+function puffBreath(len: number, f: number, seed: number, peak = 0.05): Buf {
+  const rng = new Rng(seed);
+  return D.mul(
+    D.lp(D.bp(D.pink(len, rng), f, 0.7), 2600),
+    (t) => D.smooth(0, peak, t) * Math.exp(-Math.max(0, t - peak) / (len * 0.28)),
+  );
+}
+
+function pufframHum(): Buf {
+  const out = D.buf(1.35);
+  D.mixInto(out, puffHoo(138, 118, 1.25, 0.42), 0.02, 0.9);
+  D.mixInto(out, lvl(puffBreath(0.4, 700, 511), 0.06), 0, 1);
+  return out;
+}
+
+/** Letting itself down again after a fright. */
+function pufframHuff(): Buf {
+  const out = D.buf(0.95);
+  D.mixInto(out, lvl(puffBreath(0.8, 620, 512, 0.09), 0.7), 0, 1);
+  D.mixInto(out, puffHoo(112, 84, 0.5, 0.2), 0.08, 0.35);
+  return out;
+}
+
+/** Wool springing out, or a lock coming away: a muffled pop. */
+function pufframPop(): Buf {
+  const out = D.buf(0.24);
+  D.mixInto(
+    out,
+    D.chirp(210, 96, 0.12, (t) => Math.min(1, t / 0.003) * Math.exp(-t / 0.035)),
+    0.004,
+    0.9,
+  );
+  D.mixInto(out, lvl(puffBreath(0.16, 1100, 513, 0.008), 0.24), 0, 1);
+  return D.lp(out, 1800);
+}
+
+/** Tearing off a mouthful and grinding it. */
+function pufframMunch(): Buf {
+  const rng = new Rng(514);
+  const out = D.buf(0.95);
+  for (let k = 0; k < 3; k++) {
+    const len = 0.16;
+    const crunch = D.mul(
+      D.white(len, rng),
+      (t) => Math.exp(-t / 0.045) * (0.4 + 0.6 * Math.abs(Math.sin(TAU * 34 * t))),
+    );
+    D.mixInto(out, lvl(D.lp(D.bp(crunch, 1500 - k * 180, 0.8), 3200), 0.34 - k * 0.05), 0.02 + k * 0.29, 1);
+    D.mixInto(out, lvl(thump(88, 0.1, 0.03, 0.4), 0.12), 0.02 + k * 0.29, 1);
+  }
+  return out;
+}
+
+/** A breath in, held, and a small wet sneeze. */
+function pufframSneeze(): Buf {
+  const rng = new Rng(515);
+  const out = D.buf(1.35);
+  const breathIn = D.mul(
+    D.bp(D.pink(0.62, rng), 1300, 1.1),
+    (t) => D.smooth(0, 0.55, t) * (1 - D.smooth(0.56, 0.61, t)),
+  );
+  D.mixInto(out, lvl(breathIn, 0.16), 0, 1);
+  const burst = D.mul(
+    D.lp(D.bp(D.white(0.42, rng), 1900, 0.6), 5200),
+    (t) => Math.min(1, t / 0.006) * Math.exp(-t / 0.075),
+  );
+  D.mixInto(out, lvl(burst, 0.6), 0.74, 1);
+  D.mixInto(
+    out,
+    D.chirp(420, 190, 0.18, (t) => Math.min(1, t / 0.006) * Math.exp(-t / 0.06)),
+    0.735,
+    0.5,
+  );
+  return out;
+}
+
+/** One bite of the hand shears: two blades sliding past each other through wool. */
+function pufframSnip(): Buf {
+  const rng = new Rng(516);
+  const out = D.buf(0.34);
+  const slide = D.mul(
+    D.hp(D.bp(D.white(0.2, rng), 4300, 1.4), 2200),
+    (t) => D.smooth(0, 0.05, t) * (1 - D.smooth(0.12, 0.16, t)),
+  );
+  D.mixInto(out, lvl(slide, 0.22), 0, 1);
+  D.mixInto(out, lvl(resonate(impact(0.3, 0.13, 0.8, rng), LATCH_MODES), 0.3), 0, 1);
+  D.mixInto(out, lvl(puffBreath(0.2, 900, 517, 0.03), 0.2), 0.02, 1);
+  return D.lp(out, 7500);
+}
+
 /** A hen flapping off in a fluster: a quick run of wingbeats, feathery and dusty. */
 function henFlap(): Buf {
   const rng = new Rng(761);
@@ -1439,6 +1548,48 @@ const interaction: SoundDef[] = [
     title: 'Hen flaps away',
     desc: 'A quick, fading run of nine feathery wingbeats with a dusty edge, about three quarters of a second: a hen startled into a flapping run when you rush at her.',
     make: () => finishShot(henFlap(), 0.45, 0.06),
+  },
+  {
+    id: 'puffram-hum',
+    category: 'Regrowth moments',
+    title: 'Puffram hums',
+    desc: 'A low, round "hoo-mm" through the nose: content, being stroked, or asleep with one eye open.',
+    make: () => finishShot(pufframHum(), 0.45, 0.12),
+  },
+  {
+    id: 'puffram-huff',
+    category: 'Regrowth moments',
+    title: 'Puffram huffs',
+    desc: 'A long soft breath out as it lets itself down again after puffing up at a fright.',
+    make: () => finishShot(pufframHuff(), 0.42, 0.08),
+  },
+  {
+    id: 'puffram-pop',
+    category: 'Regrowth moments',
+    title: 'Puffram wool pops',
+    desc: 'A muffled pop: the wool springing out when it puffs up, and each lock coming away under the shears.',
+    make: () => finishShot(pufframPop(), 0.45, 0.03),
+  },
+  {
+    id: 'puffram-munch',
+    category: 'Regrowth moments',
+    title: 'Puffram munches',
+    desc: 'Three soft crunches: a mouthful of grass torn off and ground from side to side.',
+    make: () => finishShot(pufframMunch(), 0.35, 0.05),
+  },
+  {
+    id: 'puffram-sneeze',
+    category: 'Regrowth moments',
+    title: 'Puffram sneezes',
+    desc: 'A breath in, a pause, and a small sneeze that shakes a tuft loose.',
+    make: () => finishShot(pufframSneeze(), 0.45, 0.08),
+  },
+  {
+    id: 'puffram-snip',
+    category: 'Regrowth moments',
+    title: 'Hand shears',
+    desc: 'One bite of the hand shears through a fleece.',
+    make: () => finishShot(pufframSnip(), 0.4, 0.04),
   },
   {
     id: 'glimmer-yip',

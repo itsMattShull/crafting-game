@@ -7,6 +7,7 @@ import { HiveFx, type HiveView } from './render/hive';
 import { HabitatFx, type HabitatView } from './render/habitat';
 import { CoopFx, type CoopView } from './render/coop';
 import { GlimmerFx, type GlimmerView } from './render/glimmer';
+import { PufframFx, type PufframSoundId, type ShedView } from './render/puffram';
 import {
   NEST_SLOTS,
   PET_SEARCH_SECONDS,
@@ -17,6 +18,16 @@ import {
   petName,
   stepPet,
 } from './sim/pet';
+import {
+  PUFF_MAX,
+  PUFF_SECONDS,
+  isShed,
+  puffsOf,
+  readyToShear,
+  woolOf,
+  woolSecondsLeft,
+  type Puff,
+} from './sim/puffram';
 import { setPetObstacles } from './sim/petnav';
 import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
@@ -80,6 +91,7 @@ import {
   terrainHeight,
   type PieceType,
   type Placement,
+  rotXZ,
 } from './sim/build';
 import { BASIN_CENTRE, heightAt, landmarkFloor, worldToLocal } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
@@ -428,6 +440,22 @@ const coopFx = new CoopFx(
 );
 scene.add(coopFx.group);
 void coopFx.load();
+// Puffram grazing round each Shearing Shed (sim/puffram.ts counts them and grows their wool)
+const pufframFx = new PufframFx(
+  (x, z) => heightAt(x, z, world.seed),
+  (x, y, z) =>
+    y < waterLevel.value + 0.1 ||
+    terrain.propAt(x, z, 0.2) ||
+    nearStructure(world.structures, x, z, 0.45) ||
+    nearMachine(
+      world.machines.filter((m) => !isShed(m)),
+      x,
+      z,
+      0.4,
+    ),
+);
+scene.add(pufframFx.group);
+void pufframFx.load();
 // Glimmer, the pet of the level 3 Habitat (sim/pet.ts walks it; this draws it)
 const glimmerFx = new GlimmerFx((x, z) => heightAt(x, z, world.seed));
 scene.add(glimmerFx.group);
@@ -665,6 +693,14 @@ function syncMachines() {
       groundCover.remove(`m${id}`);
       coverTypes.delete(id);
     }
+  // no grass up through the straw of a Shearing Shed
+  groundCover.setFloors(
+    world.machines.filter(isShed).map((m) => {
+      const [w, d] = m.rot & 1 ? [0.7, 1.4] : [1.4, 0.7];
+      const [ox, oz] = rotXZ(0, -0.5, m.rot);
+      return { x0: m.x + ox - w, x1: m.x + ox + w, z0: m.z + oz - d, z1: m.z + oz + d };
+    }),
+  );
 }
 
 function syncStructures() {
@@ -1017,6 +1053,10 @@ function aimingAtPet(): boolean {
   if (along < 0.2 || along > 3.2) return false;
   // a nest rim and pile can still be picked out around a sleeping one
   if (to.addScaledVector(fwd, -along).length() > (asleep ? 0.2 : 0.32)) return false;
+  return nothingBefore(along);
+}
+/** Is there no ground or building in the way within `along` metres of the crosshair? */
+function nothingBefore(along: number): boolean {
   const hit = aimRay(world, [camera.position.x, camera.position.y, camera.position.z], [fwd.x, fwd.y, fwd.z]);
   if (!hit) return true;
   const h = hit.point;
@@ -1055,6 +1095,102 @@ function petText(): string {
   if (p.mode === 'sleep') return `${name} is fast asleep · E stroke gently`;
   if (p.mode === 'petted') return `${name} · E again for a belly rub`;
   return `${name} · E stroke · V whistle`;
+}
+/** The Puffram at the crosshair, close enough to touch and with nothing solid in between. */
+function aimedPuff(): { m: Machine; i: number; puff: Puff } | null {
+  if (!world.machines.some(isShed)) return null;
+  fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const at = pufframFx.aim(camera.position, fwd);
+  const m = at && world.machines.find((x) => x.id === at.id);
+  const puff = m && puffsOf(m)[at!.i];
+  return m && puff && nothingBefore(at!.dist) ? { m, i: at!.i, puff } : null;
+}
+/** Seconds of holding on it takes to shear a full coat, and how short a press still counts as a stroke. */
+const SHEAR_HOLD = 2.4;
+const TAP = 0.22;
+/** A Puffram under the player's hand: held down it is shorn, let go at once it is stroked. */
+let shearing: { id: number; i: number; t: number; mouse: boolean } | null = null;
+const handAt = new THREE.Vector3();
+/** E or a click on a Puffram. */
+function touchPuff(at: { m: Machine; i: number; puff: Puff }, mouse: boolean) {
+  if (readyToShear(at.puff)) shearing = { id: at.m.id, i: at.i, t: 0, mouse };
+  else pufframFx.pet(at.m.id, at.i, camera.position);
+}
+function updateShearing(dt: number) {
+  if (!shearing) return;
+  const s = shearing;
+  const before = s.t;
+  const at = pufframFx.positions(s.id)[s.i];
+  const near = at && Math.hypot(at.x - camera.position.x, at.z - camera.position.z) < 3.4;
+  const held =
+    !buildMode && document.pointerLockElement === canvas && (s.mouse ? shearClick : keys.has('KeyE'));
+  // the wool comes to where the gathering hand is: low and to the right
+  handAt.set(0.22, -0.25, -0.5).applyQuaternion(camera.quaternion).add(camera.position);
+  if (!held || !near) {
+    shearing = null;
+    if (before < TAP && near) pufframFx.pet(s.id, s.i, camera.position);
+    else if (before >= TAP) pufframFx.shear(s.id, s.i, null, handAt);
+    return;
+  }
+  // a slow frame must not turn a tap into a hold
+  s.t += Math.min(dt, 0.1);
+  if (s.t < TAP) return;
+  if (before < TAP && slotsUsed(world.items, world.inventory) >= inventorySlots(world.player)) {
+    shearing = null;
+    toast('Your backpack is full: make room for the Wool first');
+    return;
+  }
+  const done = Math.min(1, (s.t - TAP) / SHEAR_HOLD);
+  pufframFx.shear(s.id, s.i, done, handAt);
+  if (done < 1) return;
+  shearing = null;
+  const had = world.items.wool ?? 0;
+  if (!applyCommand(world, { type: 'shearPuff', id: s.id, index: s.i }))
+    return pufframFx.shear(s.id, s.i, null, handAt);
+  pufframFx.shorn(s.id, s.i, handAt);
+  audio.play('pickup-small', { volume: 0.5 });
+  toast(`+${(world.items.wool ?? 0) - had} Wool`, 'good');
+}
+let shearClick = false;
+/** G on a Puffram: a handful of Plant Fiber, and its wool grows faster for a while. */
+function feedPuff(at: { m: Machine; i: number; puff: Puff }) {
+  if (readyToShear(at.puff)) toast('Its coat is already full: shear it first');
+  else if (at.puff.snack) toast('It is still munching: its wool is growing twice as fast');
+  else if (applyCommand(world, { type: 'feedPuff', id: at.m.id, index: at.i })) {
+    pufframFx.feed(at.m.id, at.i, camera.position);
+    toast('It munches the Plant Fiber: its wool grows twice as fast for a while', 'good');
+  } else toast('You have no Plant Fiber to give it');
+}
+const minutes = (s: number) => (s >= 90 ? `${Math.round(s / 60)} min` : `${Math.max(1, Math.ceil(s))}s`);
+/** The crosshair line for a Puffram. */
+function puffText({ m, i, puff }: { m: Machine; i: number; puff: Puff }): string {
+  if (shearing && shearing.t >= TAP)
+    return `Shearing · ${Math.round(Math.min(1, (shearing.t - TAP) / SHEAR_HOLD) * 100)}%`;
+  const mood = pufframFx.mood(m.id, i);
+  const name = mood === 'asleep' ? 'Puffram, asleep' : mood === 'puffed' ? 'Puffram, startled' : 'Puffram';
+  if (readyToShear(puff)) return `${name} · full coat · hold E to shear · tap E to stroke`;
+  const wool = m.working
+    ? `coat full in ${minutes(woolSecondsLeft(puff))}`
+    : `wool ${Math.round(woolOf(puff) * 100)}%, not growing: the shed has no power`;
+  const parts = [name, wool, 'E stroke'];
+  if (puff.snack) parts.push(m.working ? 'munching: wool grows twice as fast' : 'munching');
+  else if ((world.items.fiber ?? 0) > 0) parts.push('G give Plant Fiber');
+  return parts.join(' · ');
+}
+/** What a Shearing Shed is doing, for the crosshair. */
+function shedStatus(m: Machine): string {
+  const puffs = puffsOf(m);
+  const n = puffs.length;
+  const out = n ? `${n} Puffram living here` : 'no Puffram yet';
+  if (!m.working) return `${out} · No power: no wool grows and none join`;
+  const full = puffs.filter(readyToShear).length;
+  const wool = full
+    ? `${full} ready to shear`
+    : n
+      ? `next coat full in ${minutes(Math.min(...puffs.map(woolSecondsLeft)))}`
+      : '';
+  const more = n >= PUFF_MAX ? '' : `next one in ${minutes(PUFF_SECONDS - (m.progress ?? 0))}`;
+  return [out, wool, more].filter(Boolean).join(' · ');
 }
 /** What the nest says, on its screen and at the crosshair. */
 function nestStatus(m: Machine): string {
@@ -1964,6 +2100,10 @@ addEventListener('keydown', (e) => {
   const door = doorAtRay(world.doors, aimOrigin, aimDir);
   if (e.code === 'KeyV') return whistle();
   if (e.code === 'KeyE' && !buildMode && aimingAtPet()) return touchPet();
+  if ((e.code === 'KeyE' || e.code === 'KeyG') && !buildMode) {
+    const puff = aimedPuff();
+    if (puff) return e.code === 'KeyE' ? touchPuff(puff, false) : feedPuff(puff);
+  }
   if (e.code === 'KeyF') {
     // taking things apart is a building action: only while in build mode. Otherwise, with the Reclaimer in hand,
     // F switches its flashlight on or off.
@@ -2038,6 +2178,7 @@ addEventListener('keydown', (e) => {
             )
           : null;
       if (next && isPetNest(next.type)) toast('The Glimmer Nest is built new, from the construction menu');
+      else if (isPetNest(m.type)) toast('The Shearing Shed is built new, from the construction menu');
       else if (why) toast(`Level ${next!.level}: ${why}`);
       else if (
         next &&
@@ -2332,13 +2473,18 @@ function updateReclaimer(dt: number) {
 }
 
 addEventListener('mouseup', (e) => {
-  if (e.button === 0) mouseHeld = false;
+  if (e.button === 0) mouseHeld = shearClick = false;
 });
 addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== canvas) return;
   if (!buildMode) {
     // a click on Glimmer strokes it, as E does (and does not open the nest it may be lying in)
     if (e.button === 0 && viewmodel.held !== 'grapple' && aimingAtPet()) return touchPet();
+    const puff = e.button === 0 && viewmodel.held !== 'grapple' ? aimedPuff() : null;
+    if (puff) {
+      shearClick = true;
+      return touchPuff(puff, true);
+    }
     if (e.button === 0) {
       // left click a Workbench: its crafting screen; an Extractor, Compost Bin, Water Condenser or locker: its slots
       const m = currentAim().machine;
@@ -2546,6 +2692,7 @@ function updateHabitats(dt: number) {
       jitter: 0.08,
     });
   updateCoops(dt, speed);
+  updatePuffs(dt, speed);
 }
 
 const GLIMMER_VOLUME = {
@@ -2611,6 +2758,51 @@ function updateCoops(dt: number, speed: number) {
       pos: snd.pos,
       volume: (snd.id === 'hen-flap' ? 0.5 : 0.45) * Math.max(0.15, 1 - snd.dist / 14),
       jitter: 0.1,
+    });
+}
+
+const PUFFRAM_VOLUME: Record<PufframSoundId, number> = {
+  'puffram-hum': 0.45,
+  'puffram-huff': 0.5,
+  'puffram-pop': 0.5,
+  'puffram-munch': 0.4,
+  'puffram-sneeze': 0.45,
+  'puffram-snip': 0.5,
+  'glimmer-step': 0.2,
+};
+/** The Puffram round each Shearing Shed, their voices, and the player's hands in their wool. */
+function updatePuffs(dt: number, speed: number) {
+  const views: ShedView[] = [];
+  for (const m of world.machines)
+    if (isShed(m))
+      views.push({
+        id: m.id,
+        x: m.x,
+        y: m.y,
+        z: m.z,
+        rot: m.rot,
+        puffs: puffsOf(m).map((p) => ({ wool: woolOf(p), snack: !!p.snack })),
+      });
+  if (!views.length && !pufframFx.busy) return;
+  if (!isPaused()) updateShearing(dt);
+  const pet = world.pet && nestOf(world) ? world.pet : null;
+  const sounds = pufframFx.update(
+    views,
+    isPaused() ? 0 : dt,
+    world.time < 6 || world.time > 19.5,
+    {
+      player: new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z),
+      playerSpeed: speed,
+      pet: pet && { x: pet.x, z: pet.z, speed: pet.speed },
+    },
+    camera.position,
+  );
+  for (const snd of sounds)
+    audio.play(snd.id, {
+      pos: snd.pos,
+      volume: PUFFRAM_VOLUME[snd.id] * snd.volume * Math.max(0.1, 1 - snd.dist / 18),
+      rate: snd.rate,
+      jitter: 0.06,
     });
 }
 
@@ -2714,6 +2906,7 @@ function machineText(m: Machine | null): string {
   if (isHabitat(m)) parts.push(habitatStatus(m));
   if (isPetNest(m.type)) parts.push(nestStatus(m));
   if (isCoop(m)) parts.push(coopStatus(m));
+  if (isShed(m)) parts.push(shedStatus(m));
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage' || d.family === 'extractor')
     parts.push('U upgrade · J downgrade');
   if (buildMode) parts.push('F take apart');
@@ -3163,6 +3356,7 @@ async function getReady(): Promise<void> {
           ...habitatFx.standIns(),
           ...coopFx.standIns(),
           ...glimmerFx.standIns(),
+          ...pufframFx.standIns(),
           ...beaconLights.standIns(),
           ...(frozenTags?.standIns() ?? []),
           ...itemStandIns(),
@@ -3539,18 +3733,21 @@ function frame(now: number) {
     const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
     // "F take apart" only while building; doors open by themselves
     const aimPiece = aim && !aim.machine && !aimDoor && buildMode ? aim.hit?.structure : null;
+    const aimPuff = aim && !buildMode ? aimedPuff() : null;
     const prompt =
       aim && !buildMode && aimingAtPet()
         ? petText()
-        : aimDoor
-          ? buildMode
-            ? `${isWindow(aimDoor) ? 'Window' : 'Door'} · F take apart`
-            : ''
-          : aim?.machine
-            ? machineText(aim.machine)
-            : aimPiece && Math.hypot(aim!.aimX - camera.position.x, aim!.aimZ - camera.position.z) < 9
-              ? `${PIECES[aimPiece.type].label} · F take apart`
-              : '';
+        : aimPuff
+          ? puffText(aimPuff)
+          : aimDoor
+            ? buildMode
+              ? `${isWindow(aimDoor) ? 'Window' : 'Door'} · F take apart`
+              : ''
+            : aim?.machine
+              ? machineText(aim.machine)
+              : aimPiece && Math.hypot(aim!.aimX - camera.position.x, aim!.aimZ - camera.position.z) < 9
+                ? `${PIECES[aimPiece.type].label} · F take apart`
+                : '';
     const k = text + '|' + prompt;
     if (k !== hudKey) {
       hudKey = k;
@@ -3663,6 +3860,7 @@ void getReady()
   habitatFx,
   coopFx,
   glimmerFx,
+  pufframFx,
   algaeFx,
   isMenuOpen,
   /** false while the game is still getting ready behind the cover or the crossing */

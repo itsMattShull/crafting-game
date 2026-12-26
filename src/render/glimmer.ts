@@ -17,6 +17,7 @@ import {
   rng,
   type CreatureModel,
 } from './creature';
+import { addCoatGlow, coatGlow, furShells, shadeMesh } from './fur';
 import { itemObject } from './itemmodels';
 
 export interface GlimmerView {
@@ -65,54 +66,11 @@ const LAYERED = [
   'tail3',
   'lantern',
 ];
-/**
- * A soft patch of shade under it, so it stands and sits on the ground at every quality: Low has no sun shadows, and the
- * others' are too coarse for something this small.
- */
-function shadeMesh(): THREE.Mesh {
-  const N = 32;
-  const px = new Uint8Array(N * N * 4);
-  for (let y = 0; y < N; y++)
-    for (let x = 0; x < N; x++) {
-      const r = Math.min(1, Math.hypot(x - (N - 1) / 2, y - (N - 1) / 2) / (N / 2 - 1));
-      px[(y * N + x) * 4 + 3] = 255 * (1 - r * r) ** 2;
-    }
-  const map = new THREE.DataTexture(px, N, N);
-  map.magFilter = map.minFilter = THREE.LinearFilter;
-  map.needsUpdate = true;
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({
-      color: 0x2c1004,
-      fog: false,
-      map,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    }),
-  );
-  mesh.rotation.order = 'YXZ';
-  return mesh;
-}
 const UP = new THREE.Vector3(0, 1, 0);
 const hipsAt = new THREE.Vector3();
 const chestAt = new THREE.Vector3();
 const side = new THREE.Vector3();
 const forward = new THREE.Vector3();
-
-/** A little of its own light in the coat, so it never turns into a black shape after dark. */
-const coatGlow = { value: 0 };
-function addCoatGlow(shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }) {
-  shader.uniforms.uCoatGlow = coatGlow;
-  shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform float uCoatGlow;')
-    .replace(
-      '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uCoatGlow;',
-    );
-}
 
 /** Fur as shells: the skin drawn again, a little further out each time, keeping only the dots where hairs pass. */
 function furMaterial(): THREE.MeshStandardMaterial {
@@ -262,21 +220,7 @@ export class GlimmerFx {
       const mesh = o as THREE.SkinnedMesh;
       if (mesh.isSkinnedMesh && (mesh.material as THREE.Material).name === 'glimmer_fur') skins.push(mesh);
     });
-    return skins.map((skin) => {
-      const g = new THREE.InstancedBufferGeometry();
-      g.index = skin.geometry.index;
-      for (const [name, a] of Object.entries(skin.geometry.attributes)) g.setAttribute(name, a);
-      g.instanceCount = SHELLS;
-      const shell = new THREE.SkinnedMesh(g, this.fur);
-      shell.bind(skin.skeleton, skin.bindMatrix);
-      shell.position.copy(skin.position);
-      shell.quaternion.copy(skin.quaternion);
-      shell.scale.copy(skin.scale);
-      shell.receiveShadow = true;
-      shell.frustumCulled = false;
-      skin.parent!.add(shell);
-      return shell;
-    });
+    return skins.map((skin) => furShells(skin, this.fur, SHELLS));
   }
 
   private spawn(): Creature | null {

@@ -16,6 +16,11 @@ export interface MachineDef extends Omit<MachineData, 'category'> {
   procedural?: 'vi_screen' | 'energy_screen' | 'beacon' | 'decor';
   /** false: the player walks through it (a rug, things hung high on a wall); default true */
   solid?: boolean;
+  /**
+   * The parts the player bumps into, [x, z, w, d, h] in metres from the model's middle, for something they can walk
+   * into the open side of; default one box round the whole footprint.
+   */
+  walls?: [number, number, number, number, number][];
   /** where it may stand: 'indoor' only on a building floor; default as INDOOR_FAMILIES says (sim/machines.ts) */
   place?: 'indoor';
   /** hung on an inside wall: placement turns it to face into the room and pushes it flat against the wall */
@@ -34,6 +39,7 @@ export type DecorKind =
   | 'chair'
   | 'shelf'
   | 'rug'
+  | 'fleece_rug'
   | 'plant_pot'
   | 'banner'
   | 'log_frame';
@@ -124,6 +130,27 @@ out.animal_habitat_3 = {
   emitters: [],
   solid: false,
 };
+// the Shearing Shed: open at the front (+z), its rubbing post at the front left and a trough at the front right
+out.animal_habitat_4 = {
+  glb: 'mach_animal_habitat_4',
+  family: 'animal_habitat',
+  level: 4,
+  label: 'Shearing Shed',
+  category: 'life',
+  w: 3.05,
+  d: 2.4,
+  h: 1.55,
+  cx: 0,
+  cz: -0.1,
+  tris: 24000,
+  clips: [],
+  emitters: [],
+  walls: [
+    [0, -0.5, 2.74, 1.34, 1.45],
+    [-1.42, 0.55, 0.14, 0.95, 0.86],
+    [1.02, 0.86, 0.76, 0.26, 0.25],
+  ],
+};
 out.vi_screen = screen('vi_screen', 'Vitality Screen');
 out.energy_screen = screen('energy_screen', 'Energy Screen');
 // a slim post with a coloured lamp, built in code (render/beacons.ts); outdoor only, needs no power
@@ -162,6 +189,7 @@ out.table = decor('table', 'Table', 1.4, 0.8, 0.76);
 out.chair = decor('chair', 'Chair', 0.5, 0.52, 0.92);
 out.shelf = decor('shelf', 'Shelf', 1.2, 0.4, 1.85, { place: 'indoor', wallMount: true });
 out.rug = decor('rug', 'Rug', 2.0, 1.4, 0.03, { place: 'indoor', solid: false });
+out.fleece_rug = decor('fleece_rug', 'Fleece Rug', 1.9, 1.3, 0.06, { place: 'indoor', solid: false });
 out.plant_pot = decor('plant_pot', 'Plant Pot', 0.56, 0.56, 1.0);
 out.banner = decor('banner', 'Warden Banner', 0.8, 0.26, 2.6, {
   place: 'indoor',

@@ -345,6 +345,7 @@ function materials() {
     }),
     liningOrange: std({ color: 0xd9782f, roughness: 0.75, metalness: 0 }),
     liningSilver: std({ color: 0xc3cbd2, roughness: 0.4, metalness: 0.6 }),
+    liningWool: std({ color: 0xe6cfc6, roughness: 1, metalness: 0 }),
     canteenBody: std({ color: 0x5aa7c8, roughness: 0.4, metalness: 0.55 }),
     // the wrist Compass: brass case, pale dial, red north needle
     brass: std({ color: 0xc9a45a, roughness: 0.3, metalness: 0.85 }),
@@ -769,6 +770,7 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
   },
   lining_mk1: () => liningParts(1),
   lining_mk2: () => liningParts(2),
+  lining_mk3: () => liningParts(3),
   clay: (v) => {
     const s = Math.floor(v * 1000);
     return [
@@ -980,7 +982,7 @@ function breatherParts(can: string): [string, THREE.BufferGeometry][] {
 
 /** The Thermal Lining: a quilted vest with a high collar; Mk2 adds a silver weave and a warm cell. */
 function liningParts(tier: number): [string, THREE.BufferGeometry][] {
-  const body = tier >= 2 ? 'liningSilver' : 'liningOrange';
+  const body = tier >= 3 ? 'liningWool' : tier === 2 ? 'liningSilver' : 'liningOrange';
   const trim = tier >= 2 ? 'liningOrange' : 'canvasDark';
   const out: [string, THREE.BufferGeometry][] = [];
   // two front panels, each a stack of soft quilted rolls

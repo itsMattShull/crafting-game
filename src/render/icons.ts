@@ -107,6 +107,7 @@ const FOOD_GLB: Record<string, string> = {
   // Hen Coop products
   egg: 'item_egg',
   feather: 'item_feather',
+  wool: 'item_wool',
   // Science Bench products, pictured the same way (Matt, 2026-12-24)
   bacteria: 'item_bacteria',
   fertilizer: 'item_fertilizer',

@@ -5,6 +5,7 @@
  * A machine's footprint is the ground bounding box of its model. `x, z` is where the model origin sits, and the
  * footprint centre is offset from it by the model's own (cx, cz), rotated with the machine.
  */
+import type { Puff } from './puffram';
 import { MACHINE_DATA, type MachineDef as MachineData } from './machine-defs';
 import {
   PIECES,
@@ -63,6 +64,8 @@ export interface Machine {
   crust?: number;
   /** Sapling Nursery: its last try found no open, flat ground above the lake line to plant on. */
   stuck?: boolean;
+  /** Shearing Shed: its Puffram and how much wool each has on (sim/puffram.ts); `progress` times the next to come. */
+  puffs?: Puff[];
   /** Destroyer: "Destroy when full" is on, so it empties itself whenever its slots fill up. */
   autoDestroy?: boolean;
   /** Frost Spine crop and water machines: no heater reaches it, so it stands still (sim/cold.ts). */
@@ -95,9 +98,9 @@ export const MAX_MACHINES = 400;
 export const MACHINE_MAX_DEV = 1.0;
 /**
  * Low, wide machines sit at the lowest ground under them, so on a slope the high side would bury them: their raised
- * beds need flatter ground (a Farm Plot's beds are only 0.42 m tall).
+ * beds need flatter ground (a Farm Plot's beds are only 0.42 m tall, the Shearing Shed's floor 0.15 m).
  */
-const FLAT_DEV: Record<string, number> = { farm_plot: 0.3, grow_cell_mk2: 0.45 };
+const FLAT_DEV: Record<string, number> = { farm_plot: 0.3, grow_cell_mk2: 0.45, animal_habitat_4: 0.3 };
 /** Seconds a crop spends in each of its three growth stages. */
 export const CROP_STAGE_SECONDS = 40;
 
@@ -238,6 +241,7 @@ export const INDOOR_FAMILIES: ReadonlySet<string> = new Set([
   'chair',
   'shelf',
   'rug',
+  'fleece_rug',
   'plant_pot',
   'banner',
   'log_frame',
@@ -430,7 +434,7 @@ export function findMachinePlacement(
   const p: MachinePlacement = { type, x, y: nest ? (lo + hi) / 2 : lo, z, rot, valid: false };
   if (
     state.machines.length >= MAX_MACHINES ||
-    hi - lo > (nest ? 0.2 : (FLAT_DEV[MACHINE_DATA[type].family] ?? MACHINE_MAX_DEV))
+    hi - lo > (nest ? 0.2 : (FLAT_DEV[type] ?? FLAT_DEV[MACHINE_DATA[type].family] ?? MACHINE_MAX_DEV))
   )
     return p;
   // beds, rugs and things hung on walls belong inside a building

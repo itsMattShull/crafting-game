@@ -665,6 +665,68 @@ function rug(p: Parts) {
   top.rotation.x = -Math.PI / 2;
 }
 
+/** A sheepskin-soft rug of Puffram wool: a lumpy pile with a wavering edge, rose in the middle and cream round it. */
+function fleeceRug(p: Parts) {
+  const { w, d } = MACHINE_DATA.fleece_rug;
+  const NX = 84;
+  const NZ = 58;
+  const g = new THREE.PlaneGeometry(w, d, NX, NZ).rotateX(-Math.PI / 2);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  const wave = (x: number, z: number) =>
+    Math.abs(Math.sin(x * 31 + Math.sin(z * 23) * 1.4) * Math.cos(z * 34 + Math.sin(x * 19) * 1.3));
+  for (let i = 0; i < pos.count; i++) {
+    const [ix, iz] = [i % (NX + 1), Math.floor(i / (NX + 1))];
+    let [x, z] = [pos.getX(i), pos.getZ(i)];
+    // from the middle out: 0 .. 1 at the edge, along a rounded, wavering outline
+    const [u, v] = [(x / w) * 2, (z / d) * 2];
+    const a = Math.atan2(v, u);
+    const square = Math.max(Math.abs(u), Math.abs(v));
+    const round = Math.pow(Math.abs(u) ** 4 + Math.abs(v) ** 4, 0.25) || 1;
+    const pull = (square / round) * (0.955 + 0.022 * Math.sin(a * 9) + 0.018 * Math.sin(a * 23 + 1));
+    [x, z] = [x * pull, z * pull];
+    const edge = Math.min(1, (1 - square) * 7);
+    const jitter = (rnd(ix * 3 + iz * 131) - 0.5) * 0.006;
+    pos.setXYZ(i, x + jitter, 0.004 + edge ** 0.5 * (0.026 + 0.02 * wave(x, z) + jitter), z + jitter);
+  }
+  g.computeVertexNormals();
+  p.named(
+    'decor_fleece_rug',
+    g,
+    new THREE.MeshStandardMaterial({ map: fleeceTexture(), roughness: 1, metalness: 0 }),
+    0,
+    0,
+    0,
+    false,
+  );
+}
+
+let fleeceTex: THREE.Texture | null = null;
+/** Curls of wool, cream round the edge and pale rose within. */
+export function fleeceTexture(): THREE.Texture {
+  return (fleeceTex ??= canvasTexture(768, 526, (g) => {
+    const [W, H] = [768, 526];
+    g.fillStyle = '#cbb8ac';
+    g.fillRect(0, 0, W, H);
+    g.lineCap = 'round';
+    // thousands of little curls, dark at the roots first and pale at the tips last
+    for (let i = 0; i < 15000; i++) {
+      const x = rnd(i) * W;
+      const y = rnd(i + 0.37) * H;
+      const [u, v] = [(x / W) * 2 - 1, (y / H) * 2 - 1];
+      const rose = Math.max(0, Math.min(1, (1.02 - Math.hypot(u, v) + (rnd(i + 0.71) - 0.5) * 0.5) * 1.5));
+      const tip = i / 15000;
+      const mix = (cream: number, pink: number) =>
+        Math.round((cream + (pink - cream) * rose) * (0.72 + 0.3 * tip + (rnd(i + 0.13) - 0.5) * 0.1));
+      g.strokeStyle = `rgb(${mix(238, 226)},${mix(224, 178)},${mix(208, 172)})`;
+      g.lineWidth = 1.2 + rnd(i + 0.9) * 1.2;
+      const a = rnd(i + 0.53) * Math.PI * 2;
+      g.beginPath();
+      g.arc(x, y, 2.5 + rnd(i + 0.29) * 4, a, a + 2.4 + rnd(i + 0.6) * 2);
+      g.stroke();
+    }
+  }));
+}
+
 function plantPot(p: Parts) {
   // a glazed pot turned on a lathe, with a bone rim
   const prof = [
@@ -792,6 +854,9 @@ export function buildDecorModel(kind: DecorKind): THREE.Group {
       break;
     case 'shelf':
       shelf(p);
+      break;
+    case 'fleece_rug':
+      fleeceRug(p);
       break;
     case 'rug':
       rug(p);
