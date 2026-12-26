@@ -88,6 +88,15 @@ export const GEAR: Record<string, GearDef> = {
     coldMult: 0.4,
     color: '#a99adf',
   },
+  lining_mk3: {
+    id: 'lining_mk3',
+    label: 'Thermal Lining Mk3',
+    desc: 'Thick Puffram wool quilted with hen feathers. The cold fills your hazard meter 75% slower (about 12 minutes outside). Replaces the Mk2.',
+    group: 'lining',
+    tier: 3,
+    coldMult: 0.25,
+    color: '#e8c9c6',
+  },
   pack_mk1: {
     id: 'pack_mk1',
     label: 'Pack Mk1',

@@ -25,6 +25,7 @@ import {
   isPetNest,
   type Machine,
 } from './machines';
+import { isShed, stepShed } from './puffram';
 import { hash2 } from './rng';
 import { inCobaltZone, inSeaGlassZone } from './resources';
 import { inEmberGround, inLichenGround, inTitaniumGround } from './frost-resources';
@@ -393,6 +394,8 @@ export function stepProduction(
         addTo(box, 'feather', 1);
         m.moult = 0;
       }
+    } else if (isShed(m)) {
+      stepShed(m, dt);
     } else if (fam === 'algae_tower') {
       m.crust = Math.min(CRUST_SECONDS, (m.crust ?? 0) + dt);
       const box = (boxes[`machine:${m.id}`] ??= {});

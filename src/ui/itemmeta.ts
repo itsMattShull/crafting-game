@@ -96,7 +96,9 @@ const ITEM_DESC: Record<string, string> = {
   honey:
     'A jar of wildflower honey from a Pollinator Hive. Cook it with berries, potatoes or gourds at a Kitchen for food that fills you up more.',
   egg: 'Fresh eggs from the hens of a Hen Coop. Cook them at a Kitchen: Fried Eggs, Potato & Egg Hash or Honey Egg Custard.',
-  feather: 'A russet hen feather from a Hen Coop. Light and warm: keep them, later recipes will use them.',
+  feather:
+    'A russet hen feather from a Hen Coop. Light and warm: with Wool they make the warmest Thermal Lining.',
+  wool: 'Soft, warm wool sheared from a Puffram at a Shearing Shed. Makes a Fleece Rug and the warmest Thermal Lining.',
   sea_glass:
     'Frosted glass worn smooth by a sea that dried up long ago. Found only around the Lantern, or dug by an Extractor standing near it. The Water Condenser and later machines need it.',
   cobalt:

@@ -20,6 +20,7 @@ export type ItemId =
   | 'fertilizer'
   | 'egg'
   | 'feather'
+  | 'wool'
   | 'emberstone'
   | 'frost_lichen'
   | 'ice_core'
@@ -59,6 +60,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   // laid by the Hen Coop's hens (Matt, 2026-12-24): the Kitchen cooks Eggs; Feathers are kept for later recipes
   egg: { label: 'Eggs', color: '#c99463', glyph: 'Eg' },
   feather: { label: 'Feathers', color: '#a4532a', glyph: 'Ft' },
+  wool: { label: 'Wool', color: '#e6d6cb', glyph: 'Wo' },
   // Frost Spine's four (Matt, 2026-12-25): each lies in its own part of the zone
   emberstone: { label: 'Emberstone', color: '#ff8a2a', glyph: 'Em' },
   frost_lichen: { label: 'Frost Lichen', color: '#63c4b4', glyph: 'Fl' },
@@ -264,6 +266,15 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
     station: 'menders_bench',
     unlock: 300_000,
     from: 'lining_mk1',
+    frostOnly: true,
+  },
+  // Puffram wool stuffed with the hens' feathers: the warmest there is
+  {
+    id: 'lining_mk3',
+    cost: { wool: 4, feather: 3, titanium: 2 },
+    station: 'menders_bench',
+    unlock: 4_000_000,
+    from: 'lining_mk2',
     frostOnly: true,
   },
   { id: 'lichen_broth', cost: { frost_lichen: 2, water_flask: 1 }, station: 'kitchen', frostOnly: true },

@@ -7,7 +7,7 @@ import {
   type ChunkMeshData,
   type HeightFn,
 } from '../sim/terrain';
-import { cutsKey, doorLeafBox, worldBoxes, type Door, type Structure } from '../sim/build';
+import { cutsKey, doorLeafBox, rotXZ, worldBoxes, type Door, type Structure } from '../sim/build';
 import { MACHINE_DATA, machineBox, type Machine } from '../sim/machines';
 
 export { RAPIER };
@@ -21,7 +21,7 @@ export class Physics {
   private structureColliders = new Map<number, { key: string; list: RAPIER.Collider[] }>();
   private doorColliders = new Map<number, { x: number; z: number; collider: RAPIER.Collider }>();
   private propColliders = new Map<string, RAPIER.Collider[]>();
-  private machineColliders = new Map<number, { type: string; collider: RAPIER.Collider }>();
+  private machineColliders = new Map<number, { type: string; colliders: RAPIER.Collider[] }>();
 
   /** Terrain height including levelled building pads; set by the game when structures change. */
   field: HeightFn;
@@ -153,23 +153,32 @@ export class Physics {
       const m = live.get(id);
       // a levelled-up machine keeps its id but has a new footprint
       if (!m || m.type !== c.type) {
-        this.world.removeCollider(c.collider, false);
+        for (const x of c.colliders) this.world.removeCollider(x, false);
         this.machineColliders.delete(id);
       }
     }
     for (const m of machines) {
       // rugs and things hung high on a wall are walked through (or under)
       if (this.machineColliders.has(m.id) || MACHINE_DATA[m.type].solid === false) continue;
-      const b = machineBox(m);
       const h = MACHINE_DATA[m.type].h;
-      const collider = this.world.createCollider(
-        RAPIER.ColliderDesc.cuboid(b.hx, h / 2 + 0.3, b.hz).setTranslation(
-          b.cx,
-          m.y + h / 2 - 0.3 + 0.3,
-          b.cz,
+      const walls = MACHINE_DATA[m.type].walls;
+      const boxes = walls
+        ? walls.map(([x, z, w, d, tall]) => {
+            const [ox, oz] = rotXZ(x, z, m.rot);
+            const swap = m.rot & 1;
+            return { cx: m.x + ox, cz: m.z + oz, hx: (swap ? d : w) / 2, hz: (swap ? w : d) / 2, h: tall };
+          })
+        : [{ ...machineBox(m), h }];
+      const colliders = boxes.map((b) =>
+        this.world.createCollider(
+          RAPIER.ColliderDesc.cuboid(b.hx, b.h / 2 + 0.3, b.hz).setTranslation(
+            b.cx,
+            m.y + b.h / 2 - (walls ? 0.3 : 0),
+            b.cz,
+          ),
         ),
       );
-      this.machineColliders.set(m.id, { type: m.type, collider });
+      this.machineColliders.set(m.id, { type: m.type, colliders });
     }
   }
 

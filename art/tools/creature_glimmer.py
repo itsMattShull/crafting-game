@@ -11,59 +11,16 @@ eartip±1, tail1..4, lantern. Legs are solved from where the feet stand, so they
 Clips: stand, sit, lie, sleep, walk, trot, run, sniff, dig, drop, bow, shake, scratch, pet, belly, bounce.
 """
 import bpy, bmesh, math, os, sys, random
-from mathutils import Vector, Matrix, Quaternion, noise as mnoise
+from mathutils import Vector, Matrix, noise as mnoise
 from mathutils.kdtree import KDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "..", "public", "models", "machines")
 if "--out" in sys.argv:
     OUT = sys.argv[sys.argv.index("--out") + 1]
-FPS = 30
+from creature_common import *
+
 rng = random.Random(4)
-
-bpy.ops.wm.read_factory_settings(use_empty=True)
-sc = bpy.context.scene
-sc.render.fps = FPS
-
-
-def V(*a):
-    return Vector(a)
-
-
-def D(a):
-    return math.radians(a)
-
-
-def lin(c):
-    return tuple((x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4) for x in c)
-
-
-def mix(a, b, t):
-    t = max(0.0, min(1.0, t))
-    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
-
-
-def step(a, b, x):
-    t = max(0.0, min(1.0, (x - a) / (b - a)))
-    return t * t * (3 - 2 * t)
-
-
-# ------------------------------------------------------------------ materials
-def mat(name, rough=0.8, emit=None, spec=0.3):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    nt = m.node_tree
-    bs = nt.nodes["Principled BSDF"]
-    bs.inputs["Roughness"].default_value = rough
-    bs.inputs["Specular IOR Level"].default_value = spec
-    vc = nt.nodes.new("ShaderNodeVertexColor")
-    vc.layer_name = "Col"
-    nt.links.new(vc.outputs["Color"], bs.inputs["Base Color"])
-    if emit:
-        bs.inputs["Emission Color"].default_value = (*lin(emit), 1)
-        bs.inputs["Emission Strength"].default_value = 1.0
-    return m
-
 
 FUR = mat("glimmer_fur", 0.9, spec=0.15)
 EYE = mat("glimmer_eye", 0.06, spec=0.7)
@@ -71,158 +28,6 @@ WET = mat("glimmer_wet", 0.35, spec=0.45)
 GLOW = mat("glimmer_glow", 0.4, emit=(1.0, 0.72, 0.34))
 LAMP = mat("glimmer_lantern", 0.2, emit=(1.0, 0.58, 0.18), spec=0.6)
 GLINT = mat("glimmer_glint", 0.2, emit=(1.0, 0.98, 0.95))
-
-
-# ------------------------------------------------------------------ mesh helpers
-def link(me, name="o"):
-    o = bpy.data.objects.new(name, me)
-    sc.collection.objects.link(o)
-    return o
-
-
-def smooth_shade(o):
-    for p in o.data.polygons:
-        p.use_smooth = True
-
-
-def ell(c, r, rot=(0, 0, 0), seg=16):
-    bm = bmesh.new()
-    bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=seg // 2 + 2, radius=1)
-    me = bpy.data.meshes.new("e")
-    bm.to_mesh(me)
-    bm.free()
-    r = r if hasattr(r, "__len__") else (r, r, r)
-    M = Matrix.Translation(c) @ Matrix.Rotation(D(rot[2]), 4, "Z") @ Matrix.Rotation(D(rot[1]), 4, "Y") \
-        @ Matrix.Rotation(D(rot[0]), 4, "X") @ Matrix.Diagonal((*r, 1))
-    me.transform(M)
-    o = link(me)
-    smooth_shade(o)
-    return o
-
-
-def catmull(pts, radii, n=10):
-    pts = [Vector(p) for p in pts]
-    path, rad = [], []
-    for i in range(len(pts) - 1):
-        p0, p1, p2, p3 = pts[max(i - 1, 0)], pts[i], pts[i + 1], pts[min(i + 2, len(pts) - 1)]
-        for k in range(n):
-            t = k / n
-            path.append(0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
-                               + (-p0 + 3 * p1 - 3 * p2 + p3) * t ** 3))
-            rad.append(radii[i] + (radii[i + 1] - radii[i]) * t)
-    path.append(pts[-1])
-    rad.append(radii[-1])
-    return path, rad
-
-
-def tube(pts, radii, seg=10, n=4):
-    path, rad = catmull(pts, radii, n)
-    bm = bmesh.new()
-    rings, side = [], None
-    for i, p in enumerate(path):
-        d = (path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]).normalized()
-        if side is None:
-            side = d.cross(V(0, 0, 1) if abs(d.z) < 0.9 else V(1, 0, 0)).normalized()
-        else:
-            side = (side - d * side.dot(d)).normalized()
-        o2 = d.cross(side)
-        rings.append([bm.verts.new(p + (side * math.cos(a) + o2 * math.sin(a)) * rad[i])
-                      for a in (2 * math.pi * j / seg for j in range(seg))])
-    for a, b in zip(rings, rings[1:]):
-        for j in range(seg):
-            bm.faces.new((a[j], a[(j + 1) % seg], b[(j + 1) % seg], b[j]))
-    bm.faces.new(list(reversed(rings[0])))
-    bm.faces.new(rings[-1])
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    me = bpy.data.meshes.new("t")
-    bm.to_mesh(me)
-    bm.free()
-    o = link(me)
-    smooth_shade(o)
-    return o
-
-
-def join(objs, name):
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in objs:
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = objs[0]
-    bpy.ops.object.join()
-    objs[0].name = name
-    return objs[0]
-
-
-def apply_mod(o, name, kind, **kw):
-    bpy.context.view_layer.objects.active = o
-    md = o.modifiers.new(name, kind)
-    for k, v in kw.items():
-        setattr(md, k, v)
-    bpy.ops.object.modifier_apply(modifier=md.name)
-
-
-def blob(parts, voxel=0.003, sm=8, name="body"):
-    objs = []
-    for p in parts:
-        if p[0] == "cap":
-            _, a, b, ra, rb = p
-            a, b = Vector(a), Vector(b)
-            n = max(5, int((b - a).length / (min(ra, rb) * 0.35)) + 1)
-            for i in range(n + 1):
-                u = i / n
-                objs.append(ell(a.lerp(b, u), ra + (rb - ra) * u, seg=12))
-        else:
-            objs.append(ell(p[0], p[1], p[2] if len(p) > 2 else (0, 0, 0), seg=20))
-    body = join(objs, name)
-    apply_mod(body, "rm", "REMESH", mode="VOXEL", voxel_size=voxel)
-    apply_mod(body, "sm", "SMOOTH", factor=0.6, iterations=sm)
-    smooth_shade(body)
-    return body
-
-
-def carve(o, centre, radius, depth, axis=None):
-    me = o.data
-    me.update()
-    c = Vector(centre)
-    ns = [v.normal.copy() for v in me.vertices]
-    for i, v in enumerate(me.vertices):
-        d = (v.co - c).length
-        if d < radius:
-            w = 1 - step(0, 1, d / radius)
-            v.co -= (Vector(axis) if axis else ns[i]) * depth * w
-    me.update()
-
-
-def decimate(o, tris):
-    n = sum(len(p.vertices) - 2 for p in o.data.polygons)
-    if n > tris:
-        apply_mod(o, "dec", "DECIMATE", ratio=tris / n)
-    smooth_shade(o)
-
-
-def paint(o, material, col, furlen=None, flow=None):
-    """Vertex colour (given as sRGB), fur length (m) and comb direction (Blender axes) from position and normal."""
-    me = o.data
-    me.update()
-    ns = [v.normal.copy() for v in me.vertices]
-    cols, lens, flows = [], [], []
-    for i, v in enumerate(me.vertices):
-        p, n = v.co, ns[i]
-        cols += [*lin(col(p, n)), 1.0]
-        lens.append(furlen(p, n) if furlen else 0.0)
-        f = Vector(flow(p, n)) if flow else V(0, 0, -1)
-        f = f - n * f.dot(n)
-        f = f.normalized() if f.length > 1e-5 else V(0, 0, 0)
-        flows += [f.x, f.z, -f.y]  # glTF axes: the exporter leaves custom attributes as they are
-    for a in ("Col", "_furlen", "_flow"):
-        if a in me.attributes:
-            me.attributes.remove(me.attributes[a])
-    me.color_attributes.new("Col", "FLOAT_COLOR", "POINT").data.foreach_set("color", cols)
-    me.attributes.new("_furlen", "FLOAT", "POINT").data.foreach_set("value", lens)
-    me.attributes.new("_flow", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", flows)
-    me.color_attributes.active_color = me.color_attributes["Col"]
-    me.materials.clear()
-    me.materials.append(material)
-
 
 # ------------------------------------------------------------------ anatomy (the concept's rest pose, head straight)
 COAT, BACK, CREAM = (0.43, 0.42, 0.52), (0.18, 0.18, 0.28), (0.86, 0.80, 0.73)
@@ -353,7 +158,7 @@ paint(body, FUR, coat, body_len, body_flow)
 # ---- tail
 TAIL = [V(0, 0.17, 0.292), V(0.004, 0.25, 0.292), V(0.012, 0.32, 0.335), V(0.012, 0.345, 0.415),
         V(0.006, 0.315, 0.482), V(0.0, 0.265, 0.497)]
-tail = tube(TAIL, [0.031, 0.023, 0.018, 0.014, 0.01, 0.007], seg=12, n=5)
+brush = tube(TAIL, [0.031, 0.023, 0.018, 0.014, 0.01, 0.007], seg=12, n=5)
 tail_path = catmull(TAIL, [0] * 6, 16)[0]
 kdp = KDTree(len(tail_path))
 for i, q in enumerate(tail_path):
@@ -373,7 +178,7 @@ def tail_flow(p, n):
     return (tail_path[min(i + 1, len(tail_path) - 1)] - tail_path[max(i - 1, 0)]).normalized() + V(0, 0, 0.15)
 
 
-paint(tail, FUR, tail_col,
+paint(brush, FUR, tail_col,
       lambda p, n: 0.011 + 0.02 * step(0.0, 0.07, (p - TAIL[0]).length) * step(0.02, 0.1, (p - TAIL[-1]).length),
       tail_flow)
 
@@ -472,79 +277,11 @@ EARS = {s: make_ear(s) for s in (-1, 1)}
 rigid = []  # (object, bone)
 
 
-def frame(look):
-    l = look.normalized()
-    right = l.cross(V(0, 0, 1)).normalized()
-    return l, right, right.cross(l)
-
-
-def shell(c, r, look, keep, col, material, bone, segs=(24, 18)):
-    l, right, up = frame(look)
-    bm = bmesh.new()
-    bmesh.ops.create_uvsphere(bm, u_segments=segs[0], v_segments=segs[1], radius=r)
-    bmesh.ops.transform(bm, matrix=l.to_track_quat("Z", "Y").to_matrix().to_4x4(), verts=bm.verts)
-    if keep:
-        dead = [f for f in bm.faces if not keep(f.calc_center_median().normalized(), l, right, up)]
-        bmesh.ops.delete(bm, geom=dead, context="FACES")
-    bmesh.ops.translate(bm, verts=bm.verts, vec=c)
-    me = bpy.data.meshes.new("s")
-    bm.to_mesh(me)
-    bm.free()
-    o = link(me)
-    smooth_shade(o)
-    paint(o, material, lambda p, n: col((p - c).normalized(), l, right, up))
-    rigid.append((o, bone))
-    return o
-
-
 for ec, look, s in EYES:
-    c = ec - look * 0.0022
-    r = 0.0158
     gaze = look.lerp(V(0, -1, 0.0), 0.6).normalized()
-
-    def eye_col(d, l, right, up, gaze=gaze):
-        ang = math.degrees(math.acos(max(-1, min(1, d.dot(gaze)))))
-        if ang < 26:
-            return (0.02, 0.012, 0.01)
-        if ang < 54:
-            k = (ang - 26) / 28
-            low = step(0.1, -0.7, d.dot(up))
-            c_ = mix((0.34, 0.19, 0.06), (0.48, 0.31, 0.10), step(0.0, 0.4, k))
-            c_ = mix(c_, (0.72, 0.52, 0.16), low * step(0.05, 0.5, k))
-            return mix(c_, (0.07, 0.035, 0.02), step(0.75, 1.0, k))
-        return mix((0.2, 0.12, 0.09), (0.55, 0.42, 0.36), step(57, 76, ang))
-
-    shell(c, r, gaze, None, eye_col, EYE, "head", segs=(32, 24))
-    to_eye = (gaze + V(0, -0.2, 0)).normalized()
-    for off, size in ((V(0.3 * 1, 0, 0.36), 0.17), (V(-0.3, 0, -0.32), 0.07)):
-        gd = (to_eye + off).normalized()
-        g = ell((0, 0, 0), (r * size, r * size, r * size * 0.35), seg=10)
-        g.data.transform(gd.to_track_quat("Z", "Y").to_matrix().to_4x4())
-        g.data.transform(Matrix.Translation(c + gd * r * 1.01))
-        paint(g, GLINT, lambda p, n: (1, 0.98, 0.95))
-        rigid.append((g, "head"))
     skin = tuple(x * 0.9 for x in coat(ec + V(0, -0.02, 0.012), V(0, -1, 0)))
-
-    def opening(d, l, right, up, s=s):
-        z = d.dot(l)
-        if z <= 0:
-            return 9.0
-        az = math.degrees(math.atan2(d.dot(right), z))
-        el = math.degrees(math.asin(max(-1, min(1, d.dot(up)))))
-        t = D(7) * (1 if right.x * s > 0 else -1)
-        a2 = az * math.cos(t) + el * math.sin(t)
-        e2 = -az * math.sin(t) + el * math.cos(t)
-        return (abs(a2) / 49) ** 2 + (abs(e2) / (41 if e2 > 0 else 29)) ** 2
-
-    # the lids that are always there, leaving an almond opening with a dark rim
-    shell(c, r * 1.075, look, lambda d, l, right, up, opening=opening: opening(d, l, right, up) > 0.95 and d.dot(l) > -0.15,
-          lambda d, l, right, up, opening=opening, skin=skin: mix((0.05, 0.032, 0.038), skin, step(1.05, 1.6, opening(d, l, right, up))),
-          FUR, "head", segs=(40, 30))
-    # the upper lid that blinks: rests above the opening and swings down over it
-    phi = lambda d, l, right, up: math.degrees(math.atan2(d.dot(up), d.dot(l)))
-    shell(c, r * 1.12, look, lambda d, l, right, up, phi=phi, k=None: 42 < phi(d, l, right, up) < 156 and abs(d.dot(right)) < 0.93,
-          lambda d, l, right, up, phi=phi, skin=skin: mix((0.05, 0.032, 0.038), skin, step(46, 58, phi(d, l, right, up))),
-          FUR, f"lid{s}", segs=(32, 24))
+    rigid += make_eye(ec - look * 0.0022, 0.0158, look, gaze, s, ((0.34, 0.19, 0.06), (0.48, 0.31, 0.10), (0.72, 0.52, 0.16)),
+                      skin, EYE, GLINT, FUR)
 
 # ---- nose, mouth, claws, whiskers
 nose = blob([(T(0, -0.1170, -0.011), (0.0162, 0.0115, 0.0128)), (T(0, -0.1140, -0.019), (0.009, 0.009, 0.01))],
@@ -644,22 +381,11 @@ for k in range(5):
     rigid.append((petal, "lantern"))
 
 # ------------------------------------------------------------------ armature
-arm = bpy.data.armatures.new("glimmer_rig")
-rig = bpy.data.objects.new("glimmer_rig", arm)
-sc.collection.objects.link(rig)
-bpy.context.view_layer.objects.active = rig
-bpy.ops.object.mode_set(mode="EDIT")
-B = {}
+SKELETON = []
 
 
 def bone(name, h, t, parent=None):
-    b = arm.edit_bones.new(name)
-    b.head, b.tail = h, t
-    b.roll = 0
-    if parent:
-        b.parent = B[parent]
-    B[name] = b
-    return b
+    SKELETON.append((name, h, t, parent))
 
 
 bone("root", (0, 0, 0), (0, 0, 0.05))
@@ -681,42 +407,22 @@ bone("tail2", TAIL[1], TAIL[2], "tail1")
 bone("tail3", TAIL[2], TAIL[3], "tail2")
 bone("tail4", TAIL[3], TAIL[5], "tail3")
 bone("lantern", TAIL[5], TAIL[5] + V(0, -0.012, -0.06), "tail4")
-LEG = {(kind, s): g_leg(kind, s) for kind in "fh" for s in (-1, 1)}
+LEGS = {(kind, s): g_leg(kind, s) for kind in "fh" for s in (-1, 1)}
 for s in (-1, 1):
-    j = LEG[("f", s)]
+    j = LEGS[("f", s)]
     bone(f"uarm{s}", j[0], j[1], "chest")
     bone(f"farm{s}", j[1], j[2], f"uarm{s}")
     bone(f"paw{s}", j[2], j[3] + V(0, -0.03, -0.012), "root")
-    j = LEG[("h", s)]
+    j = LEGS[("h", s)]
     bone(f"thigh{s}", j[0], j[1], "hips")
     bone(f"shank{s}", j[1], j[2], f"thigh{s}")
     bone(f"foot{s}", j[2], j[3] + V(0, -0.02, -0.016), "root")
-bpy.ops.object.mode_set(mode="OBJECT")
+rig = make_rig("glimmer_rig", SKELETON)
 
 # heat weights for the body and head; everything else is weighted by hand
 AUTO = ["hips", "mid", "chest", "neck", "head"] + [f"{b}{s}" for b in ("uarm", "farm", "paw", "thigh", "shank", "foot") for s in (-1, 1)]
-for b in arm.bones:
-    b.use_deform = b.name in AUTO
 join([body, head], "glimmer_body")
-bpy.ops.object.select_all(action="DESELECT")
-body.select_set(True)
-rig.select_set(True)
-bpy.context.view_layer.objects.active = rig
-bpy.ops.object.parent_set(type="ARMATURE_AUTO")
-heavy = sum(1 for v in body.data.vertices if v.groups)
-print("RESULT heat verts", heavy, "of", len(body.data.vertices))
-assert heavy == len(body.data.vertices)
-body.parent = None
-for m in list(body.modifiers):
-    body.modifiers.remove(m)
-for b in arm.bones:
-    b.use_deform = b.name != "root"
-
-
-def group(o, name):
-    return o.vertex_groups.get(name) or o.vertex_groups.new(name=name)
-
-
+heat_weights(body, rig, AUTO)
 for o, bn in rigid + spots:
     group(o, bn).add([v.index for v in o.data.vertices], 1.0, "REPLACE")
 for s in (-1, 1):
@@ -728,169 +434,24 @@ for s in (-1, 1):
             group(o, f"eartip{s}").add([v.index], t, "REPLACE")
             group(o, "head").add([v.index], (1 - t) * base * 0.6, "REPLACE")
 # tail: by the nearest point along its path (16 samples per control span)
-for v in tail.data.vertices:
-    i = kdp.find(v.co)[1] / 16.0
-    names = ["tail1", "tail2", "tail3", "tail4", "tail4"]
-    k = min(4, int(i))
-    f = i - k
-    w = {}
-    if f > 0.7 and k < 4:
-        a = (f - 0.7) / 0.6
-        w[names[k]] = w.get(names[k], 0) + 1 - a
-        w[names[k + 1]] = w.get(names[k + 1], 0) + a
-    elif f < 0.3 and k > 0:
-        a = (0.3 - f) / 0.6
-        w[names[k]] = w.get(names[k], 0) + 1 - a
-        w[names[k - 1]] = w.get(names[k - 1], 0) + a
-    else:
-        w[names[k]] = 1
-    for bn, x in w.items():
-        group(tail, bn).add([v.index], x, "ADD")
+chain_weights(brush, ["tail1", "tail2", "tail3", "tail4", "tail4"], lambda co: kdp.find(co)[1] / 16.0)
 
-mesh = join([body, tail] + [o for s in (-1, 1) for o, _ in EARS[s][0]] + [o for o, _ in rigid + spots], "glimmer")
-md = mesh.modifiers.new("rig", "ARMATURE")
-md.object = rig
-mesh.parent = rig
-rig.animation_data_create()
-for pb in rig.pose.bones:
-    pb.rotation_mode = "QUATERNION"
-REST = {b.name: b.matrix_local.to_3x3() for b in arm.bones}
-HEADS = {b.name: b.head_local.copy() for b in arm.bones}
-PARENT = {b.name: b.parent.name if b.parent else None for b in arm.bones}
+mesh = finish_mesh([body, brush] + [o for s in (-1, 1) for o, _ in EARS[s][0]] + [o for o, _ in rigid + spots], rig, "glimmer")
 
-# ------------------------------------------------------------------ posing
-# A pose: {bone: {"r": (pitch, roll, yaw), "w": offset, "q": rotation}} in armature axes: pitch + tips the nose down,
-# roll + rolls the top toward +x (its left), yaw + turns toward +x. On top of that a pose can ask, in world terms, for
-# where its feet stand ("_feet"), which way each length of tail points ("_tail"), which way it faces ("_head") and how
-# the light hangs ("_lamp"); finish() works out the bones, so feet stay planted and joints never come apart.
-FORE, NOSE = V(0, -1, 0), T(0, -0.128, -0.012)
-CHAIN = ["tail1", "tail2", "tail3", "tail4"]
-TAIL_REST = [(TAIL[1] - TAIL[0]), (TAIL[2] - TAIL[1]), (TAIL[3] - TAIL[2]), (TAIL[5] - TAIL[3])]
-I3 = Matrix.Identity(3)
+# ------------------------------------------------------------------ posing (creature_common.py)
+FORE = V(0, -1, 0)
+bind(rig, mesh, LEGS, T(0, -0.128, -0.012),
+     [("tail1", TAIL[0], TAIL[1]), ("tail2", TAIL[1], TAIL[2]), ("tail3", TAIL[2], TAIL[3]), ("tail4", TAIL[3], TAIL[5])])
 
 
-def P():
-    return {}
-
-
-def add(pose, bn, r=None, w=None):
-    d = pose.setdefault(bn, {})
-    if r is not None:
-        d["r"] = tuple(a + b for a, b in zip(d.get("r", (0, 0, 0)), r))
-    if w is not None:
-        d["w"] = tuple(a + b for a, b in zip(d.get("w", (0, 0, 0)), w))
-    return pose
-
-
-def qarm(r):
-    pitch, roll, yaw = r
-    return Matrix.Rotation(D(yaw), 3, "Z") @ Matrix.Rotation(D(roll), 3, "Y") @ Matrix.Rotation(D(pitch), 3, "X")
-
-
-def fk(pose, bn):
-    """The matrix taking rest points on this bone to where the pose puts them."""
-    if bn is None:
-        return Matrix.Identity(4)
-    d = pose.get(bn, {})
-    turn = qarm(d.get("r", (0, 0, 0))) @ d.get("q", I3)
-    h = HEADS[bn]
-    return fk(pose, PARENT[bn]) @ Matrix.Translation(h + Vector(d.get("w", (0, 0, 0)))) @ turn.to_4x4() @ Matrix.Translation(-h)
-
-
-def face(pose, bn, R):
-    """Turn a bone to this orientation in the world (relative to rest), whatever its parents do."""
-    pose.setdefault(bn, {})["q"] = fk(pose, PARENT[bn]).to_3x3().inverted() @ R
-    pose[bn]["r"] = (0, 0, 0)
-
-
-def point(pose, bn, rest_dir, to):
-    """Swing a bone so that its rest direction points along `to` in the world."""
-    par = fk(pose, PARENT[bn]).to_3x3()
-    d = pose.setdefault(bn, {})
-    d["q"] = Vector(rest_dir).rotation_difference(par.inverted() @ Vector(to)).to_matrix()
-
-
-LEG = {(kind, s): g_leg(kind, s) for kind in "fh" for s in (-1, 1)}
-TOE = {k: j[3] + V(0, -0.02, -0.014) for k, j in LEG.items()}  # what a foot turns about: where its toes meet the ground
-BONES = {"f": ("uarm", "farm", "paw"), "h": ("thigh", "shank", "foot")}
-OVER = [0.0]
-
-
-def basis(a, n):
-    a = a.normalized()
-    n = (n - a * n.dot(a)).normalized()
-    return Matrix((a, n, a.cross(n))).transposed()
-
-
-def leg(pose, kind, s, toe, R):
-    """Foot at `toe` turned to R (world); then the two leg bones above it, knee forward or elbow back."""
-    up, low, foot = (f"{b}{s}" for b in BONES[kind])
-    A, B_, C, _ = LEG[(kind, s)]
-    parent = PARENT[up]
-    top = fk(pose, parent)
-    hip = top @ A
-    want = toe + R @ (C - TOE[(kind, s)])
-    la, lb = (B_ - A).length, (C - B_).length
-    d = want - hip
-    far = (la + lb) * 0.997
-    if d.length > far:
-        OVER[0] = max(OVER[0], d.length - far)
-        d = d.normalized() * far
-        want = hip + d
-    if d.length < abs(la - lb) + 0.004:
-        d = d.normalized() * (abs(la - lb) + 0.004)
-        want = hip + d
-    dn = d.normalized()
-    across = top.to_3x3() @ V(1, 0, 0)  # the joint folds in the plane of the body, a little outward
-    pole = across.cross(dn).normalized() * (1 if kind == "f" else -1) + across * s * (0.06 if kind == "f" else 0.3)
-    if kind == "h":  # sitting folds the knees up beside the belly
-        fold = pose.get("_haunch", 0.0)
-        pole = pole * (1 - fold) + V(s * 0.35, -0.5, 1).normalized() * fold
-    side = (pole - dn * pole.dot(dn)).normalized()
-    x = (la * la - lb * lb + d.length_squared) / (2 * d.length)
-    knee = hip + dn * x + side * math.sqrt(max(0.0, la * la - x * x))
-    nr = (B_ - A).cross(C - B_)
-    n = (knee - hip).cross(want - knee)
-    par = top.to_3x3()
-    Ru = basis(knee - hip, n) @ basis(B_ - A, nr).inverted()
-    Rl = basis(want - knee, n) @ basis(C - B_, nr).inverted()
-    pose[up] = {"q": par.inverted() @ Ru}
-    pose[low] = {"q": Ru.inverted() @ Rl}
-    root = fk(pose, "root")
-    pose[foot] = {"q": root.to_3x3().inverted() @ R, "w": tuple(root.inverted() @ want - C)}
-
-
-def finish(pose):
-    for i, to in enumerate(pose.get("_tail", ())):
-        point(pose, CHAIN[i], TAIL_REST[i], to)
-    if "_head" in pose:
-        face(pose, "head", qarm(pose["_head"]))
+def hang_lamp(pose):
+    """The light hangs straight down, or the way "_lamp" says."""
     sway = pose.get("lantern", {}).get("r", (0, 0, 0))
     point(pose, "lantern", V(0, -0.012, -0.06), qarm(sway) @ Vector(pose.get("_lamp", (0, 0, -1))))
     pose["lantern"]["r"] = (0, 0, 0)
-    root = fk(pose, "root")
-    for (kind, s), (toe, tilt, yaw) in pose.get("_feet", {}).items():
-        R = qarm((tilt, 0, yaw))
-        if pose.get("_rolled"):  # feet that ride with the body, off the ground
-            toe, R = root @ Vector(toe), root.to_3x3() @ R
-        leg(pose, kind, s, Vector(toe), R)
-    return pose
 
 
-def apply(pose):
-    for pb in rig.pose.bones:
-        d = pose.get(pb.name, {})
-        R = REST[pb.name]
-        turn = qarm(d.get("r", (0, 0, 0))) @ d.get("q", I3)
-        pb.rotation_quaternion = (R.inverted() @ turn @ R).to_quaternion()
-        pb.location = R.inverted() @ Vector(d.get("w", (0, 0, 0)))
-
-
-def paw(pose, kind, s, dy=0.0, dz=0.0, dx=0.0, tilt=0.0, yaw=0.0):
-    """Stand a foot this far from its rest place (dx outward), tipped (+ heel up and over the toes) and turned."""
-    pose.setdefault("_feet", {})[(kind, s)] = (TOE[(kind, s)] + V(s * dx, dy, dz), tilt, s * yaw)
-
-
+HOOKS.append(hang_lamp)
 # Standing it is up on its legs: rump level with the shoulders, hind feet a little back
 HIND_DY, HIND_TILT = 0.018, 7
 
@@ -906,147 +467,6 @@ def stand_feet(pose):
     for s in (-1, 1):
         paw(pose, "f", s)
         paw(pose, "h", s, dy=HIND_DY, tilt=HIND_TILT)
-
-
-def smooth(u):
-    u = max(0.0, min(1.0, u))
-    return u * u * (3 - 2 * u)
-
-
-def curve(f, pts):
-    if f <= pts[0][0]:
-        return pts[0][1]
-    for (a, va), (b, vb) in zip(pts, pts[1:]):
-        if f <= b:
-            return va + (vb - va) * smooth((f - a) / max(1e-6, b - a))
-    return pts[-1][1]
-
-
-GROUPS = {g.index: g.name for g in mesh.vertex_groups}
-VG = [max(((g.weight, GROUPS[g.group]) for g in v.groups), default=(0, ""))[1] for v in mesh.data.vertices]
-TORSO = {"hips", "mid", "chest"}
-LOW = {}
-
-
-def lowest(pose):
-    """How low each part of the skin comes in a finished pose."""
-    rig.animation_data.action = None  # or it would pose the rig instead
-    apply(pose)
-    bpy.context.view_layer.update()
-    ev = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    low = {}
-    for v, g in zip(ev.data.vertices, VG):
-        if v.co.z < low.get(g, 9):
-            low[g] = v.co.z
-    return low
-
-
-def rest_on(build, bones, z=0.002, steps=5):
-    """How far to lower a pose for these parts to rest on the ground (the skin shifts as the legs fold, so step up to it)."""
-    drop = 0.0
-    for _ in range(steps):
-        low = lowest(finish(build(drop)))
-        drop += min(low[b] for b in bones if b in low) - z
-    return drop
-
-
-CLIPS = {}
-
-
-def make(name, N, fn, loop=True):
-    OVER[0] = 0.0
-    poses = [finish(fn(f, f / N)) for f in range(N)]
-    over = OVER[0]
-    act = bpy.data.actions.new(name)
-    act.use_fake_user = True
-    poses.append(poses[0] if loop else finish(fn(N, 1.0)))
-    rig.animation_data.action = None
-    worst = {}
-    for pose in poses[:: max(1, N // 12)]:
-        for g, z in lowest(pose).items():
-            worst[g] = min(worst.get(g, 9), z)
-    LOW[name] = ({g: round(z * 1000) for g, z in worst.items() if z < -0.006}, round(over * 1000))
-    last = {}
-    for i, pose in enumerate(poses):
-        rig.animation_data.action = act
-        apply(pose)
-        for pb in rig.pose.bones:  # key every bone so clips never inherit a stale pose
-            q = pb.rotation_quaternion.copy()
-            if pb.name in last:
-                q.make_compatible(last[pb.name])
-                pb.rotation_quaternion = q
-            last[pb.name] = q
-            pb.keyframe_insert("rotation_quaternion", frame=i + 1)
-            pb.keyframe_insert("location", frame=i + 1)
-    CLIPS[name] = N
-
-
-TAU = 2 * math.pi
-
-
-def breathe(pose, t, n=2, k=1.0):
-    q = math.sin(TAU * n * t)
-    add(pose, "chest", r=(-1.0 * q * k, 0, 0))
-    add(pose, "mid", r=(0.6 * q * k, 0, 0))
-    add(pose, "neck", r=(0.5 * q * k, 0, 0))
-
-
-def tail(pose, up=0.0, side=0.0, lag=0.0, curl=0.0):
-    """The tail carried high, its own shape; side + swings it toward its left (+x)."""
-    for i, bn in enumerate(CHAIN):
-        k = (1.0, 0.7, 0.5, 0.35)[i]
-        add(pose, bn, r=(up * (1 if i == 0 else 0) + curl * (i > 0), 0, -(side + lag * i) * k))
-
-
-def tail_down(pose, sweep=0.0, lag=0.0, k=1.0):
-    """The tail let down to lie along the ground in an easy curve, tip and light lifted. k 0 carries it high instead."""
-    hips = fk(pose, "hips")
-    z = (hips @ TAIL[0]).z
-    dirs = []
-    for i, (x, y, up) in enumerate(((0.12, 1.0, 0), (0.45, 0.9, 0), (0.75, 0.68, 0.1), (0.55, -0.1, 0.9))):
-        long = TAIL_REST[i].length
-        if i < 2:
-            up = max(-0.8, min(0.1, (0.034 - z) / long))
-        flat = V(x, y, 0).normalized() * math.sqrt(1 - up * up) if i < 3 else V(x, y, 0)
-        d = Matrix.Rotation(D(-(sweep + lag * i)), 3, "Z") @ (flat + V(0, 0, up)).normalized()
-        z += d.z * long
-        high = hips.to_3x3() @ TAIL_REST[i].normalized()
-        dirs.append((high * (1 - k) + d * k + V(1e-4, 0, 0)).normalized())
-    pose["_tail"] = dirs
-
-
-def ears(pose, back=0.0, out=0.0, tip=0.0, left=0.0, right=0.0):
-    for s, extra in ((1, left), (-1, right)):
-        add(pose, f"ear{s}", r=(-(back + extra), s * out, 0))
-        add(pose, f"eartip{s}", r=(-tip, 0, 0))
-
-
-def lids(pose, k):
-    """0 open .. 1 shut"""
-    for s in (-1, 1):
-        add(pose, f"lid{s}", r=(76 * k, 0, 0))
-
-
-def blink(pose, f, *at):
-    for b in at:
-        if b <= f < b + 5:
-            lids(pose, (0.7, 1, 1, 0.6, 0.25)[int(f - b)])
-
-
-def mouth(pose, k):
-    add(pose, "jaw", r=(20 * k, 0, 0))
-
-
-def reach_nose(build, z, bone="neck"):
-    """The neck pitch that brings the nose to height z in the pose `build(pitch)` makes."""
-    lo, hi = -20.0, 130.0
-    for _ in range(24):
-        m = (lo + hi) / 2
-        if (fk(finish(build(m)), "head") @ NOSE).z > z:
-            lo = m
-        else:
-            hi = m
-    return (lo + hi) / 2
 
 
 # ------------------------------------------------------------------ clips
@@ -1513,51 +933,16 @@ def bounce(f, t):
 
 
 make("bounce", 24, bounce)
-for name, (low, over) in LOW.items():
-    print("RESULT check", name, "below ground (mm)", low, "overreach (mm)", over)
 
-rig.animation_data.action = bpy.data.actions["stand"]
-sc.frame_set(1)
-tris = sum(len(p.vertices) - 2 for p in mesh.data.polygons)
-print("RESULT tris", tris, "verts", len(mesh.data.vertices), "bones", len(arm.bones), CLIPS)
 os.makedirs(OUT, exist_ok=True)
-out = os.path.join(OUT, "creature_glimmer.glb")
-bpy.ops.object.select_all(action="DESELECT")
-rig.select_set(True)
-mesh.select_set(True)
-bpy.context.view_layer.objects.active = rig
-bpy.ops.export_scene.gltf(filepath=out, use_selection=True, export_format="GLB", export_skins=True, export_animations=True,
-                          export_animation_mode="ACTIONS", export_vertex_color="ACTIVE", export_def_bones=False,
-                          export_force_sampling=True, export_attributes=True, export_morph=False)
-print("RESULT glb", os.path.getsize(out))
+export_creature(os.path.join(OUT, "creature_glimmer.glb"), rig, mesh)
 
 # ------------------------------------------------------------------ the woven nest
 for o in list(sc.collection.objects):
     bpy.data.objects.remove(o)
-# the game draws machine models with their materials' plain colours (render/merged.ts), so one material a tone
-NESTS = {}
-
-
-def solid(col):
-    if col not in NESTS:
-        m = bpy.data.materials.new(f"nest{len(NESTS)}")
-        m.use_nodes = True
-        bs = m.node_tree.nodes["Principled BSDF"]
-        bs.inputs["Base Color"].default_value = (*lin(col), 1)
-        bs.inputs["Roughness"].default_value = 0.85
-        NESTS[col] = m
-    return NESTS[col]
-
-
 BARK = [(0.34, 0.23, 0.13), (0.47, 0.34, 0.19), (0.6, 0.47, 0.28), (0.26, 0.18, 0.11)]
 STRAW = [(0.76, 0.63, 0.4), (0.62, 0.5, 0.3), (0.48, 0.37, 0.21)]
 pieces = []
-
-
-def tinted(o, col):
-    o.data.materials.clear()
-    o.data.materials.append(solid(col))
-    pieces.append(o)
 
 
 def rim_h(a):  # lower at the front, so you can see in
@@ -1568,7 +953,7 @@ def rim_h(a):  # lower at the front, so you can see in
 # a woven core under the loose twigs, so no gaps show
 for ring, (R, z, r) in enumerate(((0.262, 0.018, 0.022), (0.278, 0.048, 0.024), (0.276, 0.082, 0.02))):
     pts = [V(math.cos(a) * R, math.sin(a) * R, max(0.012, z * rim_h(a))) for a in (TAU * i / 24 for i in range(25))]
-    tinted(tube(pts, [r] * len(pts), seg=6, n=1), BARK[3 if ring == 0 else 0])
+    tinted(tube(pts, [r] * len(pts), seg=6, n=1), BARK[3 if ring == 0 else 0], pieces)
 for i in range(120):
     h = rng.random()
     R = 0.268 + 0.04 * math.sin(h * 2.7) + rng.uniform(-0.022, 0.022)
@@ -1581,30 +966,23 @@ for i in range(120):
         z = 0.008 + h * 0.115 * rim_h(a) + tw * (k / 4 - 0.5) + 0.005 * math.sin(k * 3.1 + i)
         pts.append(V(math.cos(a) * r_, math.sin(a) * r_, max(0.004, z)))
     r = rng.uniform(0.0028, 0.0062)
-    tinted(tube(pts, [r * 0.6, r, r, r * 0.9, r * 0.35], seg=4, n=2), BARK[rng.randrange(4)])
+    tinted(tube(pts, [r * 0.6, r, r, r * 0.9, r * 0.35], seg=4, n=2), BARK[rng.randrange(4)], pieces)
 # soft lining: a felted pad, dry grass and tufts of shed fluff
 pad = ell((0, 0, 0.006), (0.25, 0.25, 0.016), seg=28)
-tinted(pad, (0.56, 0.46, 0.3))
+tinted(pad, (0.56, 0.46, 0.3), pieces)
 for i in range(300):
     a, q = rng.uniform(0, TAU), 0.24 * rng.random() ** 0.5
     z = 0.019 + rng.uniform(0, 0.007)
     d = a + rng.uniform(1.0, 2.1)
     p0 = V(math.cos(a) * q, math.sin(a) * q, z)
     p1 = p0 + V(math.cos(d) * 0.045, math.sin(d) * 0.045, rng.uniform(-0.004, 0.006))
-    tinted(tube([p0, p1], [0.0018, 0.0007], seg=3, n=1), STRAW[rng.randrange(3)])
+    tinted(tube([p0, p1], [0.0018, 0.0007], seg=3, n=1), STRAW[rng.randrange(3)], pieces)
 for i in range(20):
     a, q = rng.uniform(0, TAU), 0.21 * rng.random() ** 0.5
     c = V(math.cos(a) * q, math.sin(a) * q, 0.02)
     for k in range(9):
         d = V(rng.gauss(0, 1), rng.gauss(0, 1), abs(rng.gauss(0, 0.45))).normalized()
-        tinted(tube([c, c + d * 0.024], [0.0022, 0.0002], seg=3, n=1), (0.9, 0.85, 0.76))
+        tinted(tube([c, c + d * 0.024], [0.0022, 0.0002], seg=3, n=1), (0.9, 0.85, 0.76), pieces)
 nest = join(pieces, "nest")
 nest.data.transform(Matrix.Translation((0, 0, 0.025)))  # clear of the ground, which may rise a little under it
-print("RESULT nest tris", sum(len(p.vertices) - 2 for p in nest.data.polygons))
-out = os.path.join(OUT, "mach_animal_habitat_3.glb")
-bpy.ops.object.select_all(action="DESELECT")
-nest.select_set(True)
-bpy.context.view_layer.objects.active = nest
-bpy.ops.export_scene.gltf(filepath=out, use_selection=True, export_format="GLB", export_animations=False,
-                          export_vertex_color="NONE")
-print("RESULT nest glb", os.path.getsize(out))
+export_plain(os.path.join(OUT, "mach_animal_habitat_3.glb"), nest)

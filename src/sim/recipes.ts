@@ -313,12 +313,14 @@ const FAMILIES: Record<string, FamilyInfo> = {
       { scrap: 12, silica: 8, fiber: 12 },
       { scrap: 14, alloy: 4, fiber: 16, seed: 2 },
       { fiber: 20, alloy: 5, polymer: 3, seed: 3 },
+      { scrap: 18, fiber: 24, alloy: 6, polymer: 4 },
     ],
-    unlock: [250_000, 1_200_000, 2_500_000],
+    unlock: [250_000, 1_200_000, 2_500_000, 4_000_000],
     levelText: [
       'A burrow warren for the first animals to return. Build it within 25 m of a Grass Spreader: one dune hopper moves in at once and three more join over time. They graze, hop about and sleep on its straw at night.',
       'A Hen Coop: dust hens peck about round it anywhere, lay Eggs and drop Feathers into its nest boxes for you to collect, and roost inside at night. One hen comes at once and three more join over time.',
       'A woven nest for Glimmer, a dog-sized companion, indoors or out. It follows you round the base, searches nearby and brings small finds home to the nest, lights your way after dark and curls up in it at night. One Glimmer only.',
+      'A plank lean-to for Puffram, shy woolly grazers with curling horns. One comes at once and two more join over time. Each grows a full fleece in about 10 minutes: shear it by hand for 2 Wool. They sleep on the straw at night.',
     ],
     text: 'A warren for the first animals to return: dune hoppers live 25 m around it once a Grass Spreader stands in reach. One comes out at once and more join over time, up to 4. They graze, hop about and sleep on its straw at night.',
   },
@@ -397,6 +399,11 @@ const FAMILIES: Record<string, FamilyInfo> = {
     cost: { fiber: 10, clay: 3 },
     unlock: 2_000,
     text: 'A woven rug in Warden colours, dyed with clay. You can walk over it.',
+  },
+  fleece_rug: {
+    cost: { wool: 4, clay: 1 },
+    unlock: 4_000_000,
+    text: 'A deep, soft rug of Puffram wool in its own colours. You can walk over it.',
   },
   plant_pot: {
     cost: { clay: 5, seed: 2, compost: 2 },

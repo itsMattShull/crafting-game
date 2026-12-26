@@ -81,6 +81,7 @@ import { hash2 } from './rng';
 import { pruneTrees, stepGroves, type GroveTree } from './grove';
 import { BEACON_COLORS, BEACON_TYPE, cleanBeaconName, isBeacon, nextBeaconColor } from './beacons';
 import { nearbyStorage, usesNearby } from './nearby';
+import { SNACK_SECONDS, WOOL_PER_FLEECE, WOOL_SECONDS, isShed, puffsOf, readyToShear } from './puffram';
 import { cleanPetName, nestOf, strokePet, treatPet, whistlePet, type PetState } from './pet';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 import { BED_TYPE, currentBed, isBed } from './bed';
@@ -398,6 +399,8 @@ export type Command =
   /** Hand over materials from the pack for the Frost Spine landing platform; the last one finishes it. */
   | { type: 'deliverPlatform' }
   /** E on Glimmer: take what it carries, else stroke it (again for a belly rub). */
+  | { type: 'shearPuff'; id: number; index: number }
+  | { type: 'feedPuff'; id: number; index: number }
   | { type: 'petStroke' }
   | { type: 'petWhistle' }
   /** One Berry from the food in the pack. */
@@ -1141,6 +1144,25 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       pruneTrees(state);
       // the first bed built is where the player wakes (E on another bed picks that one)
       if (p.type === BED_TYPE && !currentBed(state)) state.bed = state.machines[state.machines.length - 1].id;
+      return true;
+    }
+    case 'shearPuff': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      const p = m && isShed(m) ? puffsOf(m)[cmd.index] : undefined;
+      if (!p || !readyToShear(p)) return false;
+      const got = giveToPack(state, 'wool', WOOL_PER_FLEECE);
+      if (got < 1) return false;
+      // what the pack had no room for stays on its back
+      p.wool = WOOL_SECONDS * (1 - got / WOOL_PER_FLEECE);
+      m!.made = (m!.made ?? 0) + got;
+      return true;
+    }
+    case 'feedPuff': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      const p = m && isShed(m) ? puffsOf(m)[cmd.index] : undefined;
+      if (!p || p.snack || readyToShear(p) || (state.items.fiber ?? 0) < 1) return false;
+      spend(state.items, { fiber: 1 });
+      p.snack = SNACK_SECONDS;
       return true;
     }
     case 'petStroke': {

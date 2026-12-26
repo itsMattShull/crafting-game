@@ -41,6 +41,12 @@ const CUT_WIDTH = 0.65;
 /** How fast a cut patch visibly drops (fullness per second); regrowth follows the sim directly. */
 const SHRINK_RATE = 2.5;
 
+interface Floor {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
 interface Blade {
   x: number;
   y: number;
@@ -174,16 +180,30 @@ export class GroundCover {
     }
   }
 
+  /** Floors the grass must not poke up through: blades on them are not drawn. */
+  setFloors(floors: readonly Floor[]) {
+    const key = JSON.stringify(floors);
+    if (key === this.floorKey) return;
+    this.floorKey = key;
+    this.floors = floors;
+    for (const p of this.byId.values()) p.written = -1;
+  }
+  private floors: readonly Floor[] = [];
+  private floorKey = '[]';
+  private floored = (x: number, z: number) =>
+    this.floors.some((f) => x > f.x0 && x < f.x1 && z > f.z0 && z < f.z1);
+
   private write(p: Patch) {
     if (p.written === p.shown) return;
     p.written = p.shown;
     const h = CUT_HEIGHT + (1 - CUT_HEIGHT) * p.shown;
     const w = CUT_WIDTH + (1 - CUT_WIDTH) * p.shown;
+    const off = p.pts.map((b) => this.floored(b.x, b.z));
     for (const mesh of p.meshes) {
       p.pts.forEach((b, i) => {
         _q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, b.r);
         _pos.set(b.x, b.y - 0.03, b.z);
-        _scl.set(b.s * w, b.s * h, b.s * w);
+        _scl.set(b.s * w, b.s * h, b.s * w).multiplyScalar(off[i] ? 0 : 1);
         mesh.setMatrixAt(i, _m.compose(_pos, _q, _scl));
       });
       mesh.instanceMatrix.needsUpdate = true;
