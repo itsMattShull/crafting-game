@@ -141,6 +141,7 @@
   font-size: 16px;
 }
 .rg-slot small {
+  display: block;
   opacity: 0.65;
   font-size: 12px;
 }
@@ -236,7 +237,7 @@ body.paused #hotbar {
 }
 .rg-screen.start > .rg-card {
   position: relative;
-  z-index: 1;
+  z-index: 2;
 }
 @media (min-aspect-ratio: 11/10) {
   .rg-screen.start {
@@ -251,6 +252,65 @@ body.paused #hotbar {
   height: 100%;
   z-index: 0;
   pointer-events: none;
+}
+.rg-globe-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* each pin is a dot on its zone with the name hanging under it */
+.rg-globe-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  white-space: nowrap;
+  color: #f1e8d8;
+}
+.rg-globe-pin::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #8bd06a;
+  box-shadow: 0 0 0 3px #0009;
+}
+.rg-globe-pin b,
+.rg-globe-pin small {
+  min-width: 92px;
+  padding: 0 8px;
+  background: #000a;
+  line-height: 1.4;
+  text-align: center;
+}
+.rg-globe-pin b {
+  margin-top: 8px;
+  padding-top: 3px;
+  border-radius: 6px 6px 0 0;
+  font-size: 14px;
+}
+.rg-globe-pin small {
+  padding-bottom: 3px;
+  border-radius: 0 0 6px 6px;
+  font-size: 12px;
+  color: #8bd06a;
+}
+.rg-globe-pin.dim::before {
+  background: #b9a890;
+}
+.rg-globe-pin.dim b {
+  font-weight: 500;
+}
+.rg-globe-pin.dim small {
+  color: #b9a890;
 }
 .rg-globe-cap {
   position: absolute;

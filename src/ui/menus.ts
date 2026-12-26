@@ -7,7 +7,8 @@ import { SLOT_COUNT, deleteSave, listSaves, loadSave, type SaveData, type SaveSu
 import { getSettings, setSettings } from '../settings';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from '../render/quality';
 import { closeMenu, isMenuOpen, isPaused, onMenuChange, openMenu } from './state';
-import { createGlobe, type Globe } from './globe';
+import { createGlobe, type Globe, type GlobeWorld } from './globe';
+import { GLOBE_ZONES } from './globe-zones';
 import { LATEST_UPDATES } from './updates';
 
 export type StartChoice = { mode: 'new'; name: string; slot: number } | { mode: 'load'; save: SaveData };
@@ -37,6 +38,18 @@ function fmtPlay(s: number) {
   const m = Math.floor(s / 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
+/** "Dust Basin 48% · Frost Spine 3%": every zone the world has been to. */
+function fmtZones(s: SaveSummary) {
+  return GLOBE_ZONES.flatMap((z) => {
+    const t = (s.zones as Partial<Record<string, number>>)[z.id];
+    return t === undefined ? [] : [`${z.name} ${Math.round(t * 100)}%`];
+  }).join(' · ');
+}
+const globeWorld = (s: SaveSummary | null): GlobeWorld => ({
+  // with no save yet: a fresh world, about to start in the Dust Basin
+  zones: s?.zones ?? { basin: 0 },
+  caption: s?.name ?? '',
+});
 function fmtDate(t: number) {
   return new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
@@ -126,10 +139,9 @@ export function runStartMenu(): Promise<StartChoice> {
     openMenu('start');
     const screen = el('div', 'rg-screen start');
     document.body.append(screen);
-    // swap the card, keep the globe canvas and its caption
+    // swap the card, keep the globe canvas, its zone labels and its caption
     const show = (...nodes: HTMLElement[]) => {
-      for (const c of [...screen.children])
-        if (!c.classList.contains('rg-globe') && !c.classList.contains('rg-globe-cap')) c.remove();
+      for (const c of [...screen.children]) if (!c.className.startsWith('rg-globe')) c.remove();
       screen.append(...nodes);
     };
     let saves: (SaveSummary | null)[] = Array(SLOT_COUNT).fill(null);
@@ -137,13 +149,7 @@ export function runStartMenu(): Promise<StartChoice> {
     let globe: Globe | null = null;
     const latest = () =>
       saves.reduce<SaveSummary | null>((a, s) => (s && (!a || s.savedAt > a.savedAt) ? s : a), null);
-    const showLatest = () => {
-      const l = latest();
-      globe?.setRestoration(
-        l?.restoration ?? 0,
-        l ? `${l.name} · ${Math.round(l.restoration * 100)}% restored` : '',
-      );
-    };
+    const showLatest = () => globe?.setWorld(globeWorld(latest()));
 
     const finish = (choice: StartChoice) => {
       globe?.dispose();
@@ -185,14 +191,12 @@ export function runStartMenu(): Promise<StartChoice> {
       saves.forEach((s, i) => {
         if (!s) return;
         const row = el('div', 'rg-slot');
-        row.addEventListener('mouseenter', () =>
-          globe?.setRestoration(s.restoration, `${s.name} · ${Math.round(s.restoration * 100)}% restored`),
-        );
+        row.addEventListener('mouseenter', () => globe?.setWorld(globeWorld(s)));
         row.addEventListener('mouseleave', showLatest);
         const info = el(
           'div',
           '',
-          `<b>${esc(s.name)}</b><small>Restored ${Math.round(s.restoration * 100)}% · ${fmtPlay(s.playSeconds)} played · ${fmtDate(s.savedAt)}</small>`,
+          `<b>${esc(s.name)}</b><small>${fmtZones(s)}</small><small>${fmtPlay(s.playSeconds)} played · ${fmtDate(s.savedAt)}</small>`,
         );
         const play = btn(
           'Play',
@@ -260,8 +264,7 @@ export function runStartMenu(): Promise<StartChoice> {
     void listSaves().then((s) => {
       saves = s;
       const l = latest();
-      globe = createGlobe(screen, l?.restoration ?? 0);
-      showLatest();
+      globe = createGlobe(screen, globeWorld(l), l?.zone);
       home();
     });
   });
