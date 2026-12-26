@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Fully restore the Frost Spine and its Deep Cold surges stop for good.',
   'The planet on the main menu now spins with every zone on it, and each one shows its own progress from your save as you restore it.',
   'Glimmer, a dog-sized companion, moves in with the level 3 Animal Habitat: a woven nest for indoors or out. It follows you, hunts for small finds and brings them home. E to stroke it, V to whistle.',
   'Far fewer freezes: starting up, first opening your pack or the flight chart, sprinting over new ground and flying between zones are all much smoother. The game now gets these ready behind the loading screen, which takes a couple of seconds longer.',
