@@ -6,6 +6,7 @@ import { LANDMARK_BY_ID, type LandmarkId } from './landmark-data';
 import { STARTER_CACHE } from './caches';
 import type { Bag, WorldState } from './world';
 import { COBALT_COST, SEA_GLASS_COST } from './recipes';
+import { ICE_BY_ID, iceMelted } from './ice';
 import { ARK_VI_GATE, FROST_VI_GATE, LOG_COUNT, foundIn } from './lore';
 import { GEAR } from '../data/gear';
 import { formatVi } from './vitality';
@@ -169,6 +170,12 @@ export const OBJECTIVES: Objective[] = [
   },
 ];
 
+/** What the to-do list adds while a place is still under the ice (sim/ice.ts). */
+function iceNote(id: string, w: WorldState): string {
+  const ice = ICE_BY_ID.get(id);
+  return ice && !iceMelted(ice, worldVi(w)) ? `iced until ${formatVi(ice.vi)}` : '';
+}
+
 /** Frost Spine's to-do steps (the cold and buildings work add theirs here). The dropped-bag step is shared. */
 export const FROST_OBJECTIVES: Objective[] = [
   {
@@ -202,6 +209,7 @@ export const FROST_OBJECTIVES: Objective[] = [
     when: (w) => (w.logs ?? []).includes('frost_mast'),
     done: (w) => (w.logs ?? []).includes('frost_works'),
     goal: lm('lock_works'),
+    progress: (w) => iceNote('lock_works', w),
   },
   {
     id: 'frost_grapple',
@@ -215,6 +223,7 @@ export const FROST_OBJECTIVES: Objective[] = [
     when: (w) => w.tools.includes('grapple') || (w.logs ?? []).includes('frost_highcamp'),
     done: (w) => (w.logs ?? []).includes('frost_highcamp'),
     goal: lm('high_camp'),
+    progress: (w) => iceNote('high_camp', w),
   },
   {
     id: 'frost_restore',

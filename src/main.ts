@@ -67,6 +67,8 @@ import {
 } from './sim/build';
 import { BASIN_CENTRE, heightAt, landmarkFloor, worldToLocal } from './sim/terrain';
 import { Landmarks } from './render/landmarks';
+import { IceSeals } from './render/ice';
+import { ICE_BY_ID, iceMelted, sealedAt } from './sim/ice';
 import { CacheRenderer } from './render/caches';
 import { BagRenderer } from './render/bags';
 import { Viewmodel } from './render/viewmodel';
@@ -536,6 +538,17 @@ if (frost) {
 // drifts that thaw away take their collision with them (rebuilt on the next frame)
 landmarks.onSolids = (id) => physics.clearSolids(`lm:${id}`);
 const landmarksLoaded = landmarks.loadRest();
+// Frost Spine: ice over the buildings until the zone is restored far enough to melt it (sim/ice.ts)
+const iceSeals = frost ? new IceSeals(world.seed, physics) : null;
+if (iceSeals) {
+  scene.add(iceSeals.group);
+  iceSeals.update(0, worldVi(world));
+}
+/** The cache under the crosshair; one behind unmelted ice cannot be reached. */
+const aimCache = (from: THREE.Vector3, dir: THREE.Vector3) => {
+  const c = caches.aim(from, dir);
+  return c && frost && sealedAt(c.x, c.z, worldVi(world)) ? null : c;
+};
 const caches = new CacheRenderer(world.seed);
 caches.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
 scene.add(caches.group);
@@ -668,6 +681,8 @@ if (loadedSave) {
   physics.update(p.x, p.z, 9);
   player.teleport(p.x, p.y, p.z);
   restoreExtras(loadedSave.extras);
+  // never leave anyone shut inside the ice
+  if (frost && sealedAt(p.x, p.z, worldVi(world))) player.teleport(spawnX, spawnY(), spawnZ);
 }
 // the Seed Ark: standing on its deck (either zone), its cabin, and the flights (src/flight/)
 const arkScene = new ArkScene(
@@ -1838,7 +1853,7 @@ addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyE') {
     const bag = !m && !door ? bags.aim(camera.position, fwd) : null;
-    const cache = !m && !door && !bag ? caches.aim(camera.position, fwd) : null;
+    const cache = !m && !door && !bag ? aimCache(camera.position, fwd) : null;
     if (bag) {
       audio.play('pickup-small', { volume: 0.45 });
       containerUI.open(`bag:${bag.id}`, 'Your dropped bag');
@@ -3003,8 +3018,14 @@ function frame(now: number) {
   if (guideAcc >= 0.1) {
     guideAcc = 0;
     for (const id of reachedLandmarks(world, player.pos.x, player.pos.z))
-      if (applyCommand(world, { type: 'visit', id }))
-        toast(`You reached ${LANDMARK_NAMES[id] ?? id}`, 'good');
+      if (applyCommand(world, { type: 'visit', id })) {
+        const ice = ICE_BY_ID.get(id);
+        const sealed =
+          ice && !iceMelted(ice, worldVi(world))
+            ? `. It is sealed in ice until Frost Spine reaches ${formatViShort(ice.vi)}`
+            : '';
+        toast(`You reached ${LANDMARK_NAMES[id] ?? id}${sealed}`, 'good');
+      }
     guide.update(world, viPerSecond(world.machines, worldVi(world)), player.pos.x, player.pos.z, yaw);
     checkLore();
     checkUnlocks();
@@ -3055,6 +3076,10 @@ function frame(now: number) {
     physics.setProps('grove', grove.solids);
   }
   syncLandmarks(dt, now / 1000);
+  for (const s of iceSeals?.update(dt, worldVi(world)) ?? []) {
+    toast(`The ice has melted off ${s.name}`, 'good');
+    audio.play('stage-up', { volume: 0.8 });
+  }
   caches.update(dt, player.pos.x, player.pos.z, world);
   updateRipples(dt, env.night);
   viewmodel.update(
@@ -3069,11 +3094,22 @@ function frame(now: number) {
     camera.updateMatrixWorld();
     fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
     const bag = isMenuOpen() || buildMode ? null : bags.aim(camera.position, fwd);
-    const c = bag || isMenuOpen() || buildMode ? null : caches.aim(camera.position, fwd);
+    const c = bag || isMenuOpen() || buildMode ? null : aimCache(camera.position, fwd);
     const g = bag || c || isMenuOpen() || buildMode ? null : groundAim();
     arkTarget = bag || c || g || buildMode || isMenuOpen() ? null : arkScene.aim(camera.position, fwd);
     let text = '';
-    if (arkTarget) text = arkScene.prompt(arkTarget);
+    // looking at a wall of ice says what it takes to melt it
+    let ice = null;
+    if (frost && !arkTarget && !bag && !c && !g && !buildMode && !isMenuOpen()) {
+      const d = player.sightDistance(camera.position, fwd, 9);
+      if (d < 9) {
+        const { x, z } = camera.position;
+        ice = sealedAt(x + fwd.x * d, z + fwd.z * d, worldVi(world), 1.2);
+      }
+    }
+    if (ice)
+      text = `Sealed in ice · melts at ${formatViShort(ice.vi)} (Frost Spine is at ${formatViShort(Math.floor(worldVi(world)))})`;
+    else if (arkTarget) text = arkScene.prompt(arkTarget);
     else if (bag) text = 'E  Open your dropped bag';
     else if (c) {
       const opened = world.collected.includes(c.id);
