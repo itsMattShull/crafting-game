@@ -86,9 +86,16 @@ export function createHud(parent: HTMLElement, cold = false): Hud {
     prepaint() {
       const rows = [...els.values()].map((e) => e.row).filter((r) => !r.classList.contains('low'));
       for (const r of rows) r.classList.add('low');
+      // the "Warm" and "Well Fed" tags too
+      const was = { warm: warmTag.hidden, fed: fed.hidden, text: fed.textContent };
+      warmTag.hidden = fed.hidden = false;
+      fed.textContent ||= 'Well Fed 0:00';
       const away = showFaintly(root);
       return () => {
         away();
+        warmTag.hidden = was.warm;
+        fed.hidden = was.fed;
+        fed.textContent = was.text;
         for (const r of rows) r.classList.remove('low');
       };
     },
