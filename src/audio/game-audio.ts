@@ -131,7 +131,7 @@ export class GameAudio {
     const dusk = f.hour >= 17.5 && f.hour < 20;
     let bed: string;
     if (f.frost && f.terraform < 0.55)
-      bed = f.terraform > 0.25 ? 'amb-frost-thaw' : night ? 'amb-frost-night' : 'amb-frost-day';
+      bed = f.terraform > 0.25 ? 'amb-frost-thaw' : night || dusk ? 'amb-frost-night' : 'amb-frost-day';
     else if (f.terraform < 0.2) bed = night ? 'amb-ruined-night' : 'amb-ruined-day';
     else if (f.terraform < 0.5) bed = night ? 'amb-ruined-night' : 'amb-recovering-day';
     else bed = night ? 'amb-restored-night' : dusk ? 'amb-restored-dusk' : 'amb-restored-day';

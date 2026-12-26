@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { MACHINE_DATA, type DecorKind } from '../sim/machine-defs';
 import { PLANT_POT_GROW, type Machine } from '../sim/machines';
-import { LOG_COUNT, WARDEN_LOGS } from '../sim/lore';
+import { LOG_COUNT, foundIn, logsOf } from '../sim/lore';
+import { activeZone } from '../sim/zone';
 import type { MachineInstance } from './machines';
 import { patchedMaterial } from './merged';
 
@@ -289,7 +290,7 @@ function paintLogs(found: readonly string[]) {
   g.font = '700 30px system-ui, sans-serif';
   g.textBaseline = 'middle';
   g.fillText('WARDEN LOGS', 88, 46);
-  const n = WARDEN_LOGS.filter((l) => found.includes(l.id)).length;
+  const n = foundIn(found, activeZone());
   g.fillStyle = '#7f9a94';
   g.font = '500 20px system-ui, sans-serif';
   g.textAlign = 'right';
@@ -297,7 +298,7 @@ function paintLogs(found: readonly string[]) {
   g.textAlign = 'left';
   g.fillStyle = '#d08a2e';
   g.fillRect(28, 82, LOGS_W - 56, 2);
-  WARDEN_LOGS.forEach((l, i) => {
+  logsOf(activeZone()).forEach((l, i) => {
     const y = 132 + i * 72;
     const got = found.includes(l.id);
     g.fillStyle = got ? '#9fe3b0' : '#33484a';

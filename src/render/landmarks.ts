@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { activeZone } from '../sim/zone';
+import { frostTextures, FROST_SNOW_GLSL } from './frost-ground';
 import { LANDMARK_BY_ID, landmarksOf, type LandmarkDef, type LandmarkId } from '../sim/landmark-data';
 import { landmarkFloor, localToWorld, worldToLocal } from '../sim/terrain';
 
@@ -20,6 +21,11 @@ const FOG_SCALE: Partial<Record<LandmarkId, number>> = {
   pumphouse: 0.35,
   bone_orchard: 0.35,
   launch_platform: 0.3,
+  mast_station: 0.5,
+  lock_works: 0.3,
+  sea_barrier: 0.5,
+  icebreaker: 0.5,
+  high_camp: 0.3,
 };
 
 export interface SolidMesh {
@@ -36,12 +42,37 @@ export interface LandmarkInstance {
   loaded: boolean;
   /** bounding radius around (def.x, def.z), for loading/collision streaming */
   radius: number;
+  /** Frost Spine: how far the snow has gone from this place, 0 frozen .. 1 thawed */
+  melt: number;
+}
+
+/** A part of a Frost Spine model that settles away with the thaw (snow lying on things, drifts, icicles). */
+interface Melting {
+  node: THREE.Object3D;
+  y: number;
+  /** metres it sinks by the time it is gone */
+  drop: number;
+  /** hidden from this much melt on */
+  gone: number;
+}
+
+/**
+ * How much of the snow has gone at a site this high, for this zone progress: the low coast thaws first and the
+ * summit last, matching the ground (render/frost-ground.ts).
+ */
+export function meltAt(floorY: number, thaw: number): number {
+  const hold = 0.34 + THREE.MathUtils.smoothstep(floorY, 5, 60) * 0.78 - thaw * 1.12;
+  return 1 - THREE.MathUtils.smoothstep(hold, -0.05, 0.25);
 }
 
 /** Placeholder dressing replaced by the shared rock kit. */
 const DROP_MATERIALS = /^lm_concrete_dark_sur$/;
 const NOT_SOLID =
-  /glass|lights|screen|treads|^airlock_door|^annex_door|^lantern_door|^ph_door|lens|rime_plug_rock|bo_char|warden_key|beacons/i;
+  /glass|lights|screen|treads|^snow|^adoor|^airlock_door|^annex_door|^lantern_door|^ph_door|lens|rime_plug_rock|bo_char|warden_key|beacons/i;
+/** Snow drifts in the Frost Spine models: solid while they lie, gone (and walkable through) once thawed. */
+const DRIFT = /^drift_/i;
+/** Door leaves in the Frost Spine models, hinged at their node origin: 'l' or 'r' as seen from outside. */
+const LEAF = /^adoor_([lr])_/i;
 /** Collision-only meshes in a model (the smooth ramp under the Lantern's stair, its rails): solid but never drawn. */
 const COLLISION_ONLY = /^col_/i;
 
@@ -87,13 +118,56 @@ export const INTERIOR_LAMPS: { landmark: LandmarkId; at: [number, number, number
   { landmark: 'pumphouse', at: [3.7, 3.25, 5.68], intensity: 26 },
   // Launch Platform control booth
   { landmark: 'launch_platform', at: [-12.0, 2.45, 2.0], intensity: 9 },
+  // Frost Spine (positions printed by art/tools/fs_*.py): the crate lamp, then the Mast Station hut
+  { landmark: 'mast_station', at: [8.45, 2.6, 1.6], intensity: 16 },
+  { landmark: 'mast_station', at: [16.4, 2.5, -15.3], intensity: 34 },
+  { landmark: 'mast_station', at: [22.3, 2.5, -15.0], intensity: 30 },
+  // Lock and Engine Works: the engine hall and the gatehouse
+  { landmark: 'lock_works', at: [-3.0, 4.6, 12.4], intensity: 70 },
+  { landmark: 'lock_works', at: [7.0, 4.6, 12.4], intensity: 70 },
+  { landmark: 'lock_works', at: [-9.5, 3.6, 7.5], intensity: 40 },
+  { landmark: 'lock_works', at: [-20.5, 2.8, 9.0], intensity: 30 },
+  { landmark: 'sea_barrier', at: [92.35, 3.9, 300.87], intensity: 22 },
+  // icebreaker: mess, bridge, hold and engine room
+  { landmark: 'icebreaker', at: [-8.2, 5.9, -0.6], intensity: 30 },
+  { landmark: 'icebreaker', at: [-2.8, 5.9, -0.2], intensity: 22 },
+  { landmark: 'icebreaker', at: [-4.1, 8.98, -0.3], intensity: 26 },
+  { landmark: 'icebreaker', at: [4.5, 2.6, -0.2], intensity: 26 },
+  { landmark: 'icebreaker', at: [12.5, 2.6, -0.6], intensity: 20 },
+  { landmark: 'icebreaker', at: [-10.5, 2.8, -0.6], intensity: 26 },
+  { landmark: 'icebreaker', at: [-16.5, 2.6, 1.0], intensity: 22 },
+  { landmark: 'icebreaker', at: [-12.0, 2.6, 3.4], intensity: 20 },
+  // Saltfall: the four houses, the cannery and the snow tunnel
+  { landmark: 'saltfall', at: [-26.6, 2.35, -11.0], intensity: 22 },
+  { landmark: 'saltfall', at: [-12.6, 2.35, 11.0], intensity: 22 },
+  { landmark: 'saltfall', at: [-9.4, 2.3, 11.0], intensity: 18 },
+  { landmark: 'saltfall', at: [-2.6, 2.35, -12.5], intensity: 22 },
+  { landmark: 'saltfall', at: [-31.6, 2.35, 12.0], intensity: 22 },
+  { landmark: 'saltfall', at: [17.0, 3.6, 1.6], intensity: 45 },
+  { landmark: 'saltfall', at: [24.0, 3.6, 1.6], intensity: 45 },
+  { landmark: 'saltfall', at: [30.0, 3.0, 3.0], intensity: 30 },
+  { landmark: 'saltfall', at: [-2.0, 1.8, -6.5], intensity: 8 },
+  // Glacier Camp domes and ice-cave lab
+  { landmark: 'glacier_camp', at: [-9.0, 2.4, 3.0], intensity: 24 },
+  { landmark: 'glacier_camp', at: [1.5, 2.4, 7.0], intensity: 24 },
+  { landmark: 'glacier_camp', at: [9.5, 2.4, -0.5], intensity: 24 },
+  { landmark: 'glacier_camp', at: [-1.6, 2.6, -12.9], intensity: 30 },
+  { landmark: 'glacier_camp', at: [-0.5, 2.4, -10.0], intensity: 14 },
+  // High Camp tents and chart box
+  { landmark: 'high_camp', at: [-6.0, 1.75, 4.0], intensity: 14 },
+  { landmark: 'high_camp', at: [5.5, 1.6, 5.5], intensity: 14 },
+  { landmark: 'high_camp', at: [8.0, 1.45, -3.5], intensity: 14 },
+  { landmark: 'high_camp', at: [-2.65, 1.4, -5.5], intensity: 8 },
 ];
 
 function patchFog(mat: THREE.Material, scale: number) {
   const m = mat as THREE.MeshStandardMaterial;
-  if (!('onBeforeCompile' in m)) return;
+  if (!('onBeforeCompile' in m) || m.userData.fogged) return;
+  m.userData.fogged = true;
   const u = { value: scale * scale };
-  m.onBeforeCompile = (s) => {
+  const before = m.userData.snowShaded ? m.onBeforeCompile : null;
+  m.onBeforeCompile = (s, renderer) => {
+    before?.call(m, s, renderer);
     s.uniforms.uFogScale = u;
     s.fragmentShader = s.fragmentShader
       .replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform float uFogScale;')
@@ -105,10 +179,68 @@ function patchFog(mat: THREE.Material, scale: number) {
         #endif`,
       );
   };
-  m.customProgramCacheKey = () => `lmfog${scale}`;
+  m.customProgramCacheKey = () => `lmfog${scale}${before ? '-snow' : ''}`;
 }
 
-function solidsOf(root: THREE.Object3D): SolidMesh[] {
+/**
+ * Lying snow on the Frost Spine models (roof blankets and drifts) takes the ground's own snow colour, ripples and
+ * sheen by world position, like the drifts in render/frost-props.ts, so it does not read as smooth white blobs.
+ */
+function shadeSnow(m: THREE.MeshStandardMaterial) {
+  if (m.userData.snowShaded) return;
+  m.userData.snowShaded = true;
+  m.color.setRGB(1, 1, 1);
+  const { detail, pbr } = frostTextures();
+  m.customProgramCacheKey = () => 'frost-model-snow';
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.tDetail = { value: detail };
+    shader.uniforms.tAlb = { value: pbr.albedo };
+    shader.uniforms.tNrm = { value: pbr.normal };
+    shader.uniforms.tOrm = { value: pbr.orm };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSnowW;\nvarying vec3 vSnowN;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vSnowW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vSnowN = mat3(modelMatrix) * objectNormal;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSnowW; varying vec3 vSnowN;
+        uniform sampler2D tDetail;
+        uniform highp sampler2DArray tAlb; uniform highp sampler2DArray tNrm; uniform highp sampler2DArray tOrm;
+        ${FROST_SNOW_GLSL}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 a2 = texture(tAlb, vec3(mat2(0.82, -0.57, 0.57, 0.82) * vSnowW.xz * 0.13 * 0.19 + 0.3, 0.0)).rgb;
+        vec3 lying = texture(tAlb, vec3(vSnowW.xz * 0.13, 0.0)).rgb * clamp(0.45 + 0.55 * dot(a2, vec3(0.333)) / 0.62, 0.7, 1.3);
+        // the ground map is laid from above: steep flanks take it from the side, so it does not smear into streaks
+        float flatness = smoothstep(0.45, 0.85, normalize(vSnowN).y);
+        vec3 flank = texture(tAlb, vec3(vec2(vSnowW.x + vSnowW.z, vSnowW.y) * 0.13, 0.0)).rgb;
+        diffuseColor.rgb *= mix(flank, lying, flatness) * snowTint(vSnowW.xz) * (0.9 + 0.2 * texture2D(tDetail, vSnowW.xz * 0.0045).r);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 tn = texture(tNrm, vec3(vSnowW.xz * 0.13, 0.0)).xyz * 2.0 - 1.0;
+          float up = smoothstep(0.45, 0.85, normalize(vSnowN).y);
+          normal = normalize(normal + mat3(viewMatrix) * (snowRipple(vSnowW.xz) + vec3(tn.x, 0.0, -tn.y) * 0.72) * up);
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        '#include <roughnessmap_fragment>\nroughnessFactor = texture(tOrm, vec3(vSnowW.xz * 0.13, 0.0)).y;',
+      );
+  };
+}
+
+function solidsOf(root: THREE.Object3D, skip?: RegExp): SolidMesh[] {
   root.updateMatrixWorld(true);
   const out: SolidMesh[] = [];
   const v = new THREE.Vector3();
@@ -117,7 +249,7 @@ function solidsOf(root: THREE.Object3D): SolidMesh[] {
     if (!mesh.isMesh) return;
     // a node counts as non-solid when it or any ancestor below the root has a non-solid name
     for (let p: THREE.Object3D | null = mesh; p && p !== root; p = p.parent)
-      if (NOT_SOLID.test(p.name)) return;
+      if (NOT_SOLID.test(p.name) || skip?.test(p.name)) return;
     const mat = mesh.material as THREE.Material;
     if (mat.transparent) return;
     const pos = mesh.geometry.getAttribute('position');
@@ -162,6 +294,10 @@ export class Landmarks {
   onAnnexDoor: ((open: boolean) => void) | null = null;
   private wardenKey: THREE.Object3D | null = null;
   private keyTaken = false;
+  private melting = new Map<LandmarkId, { parts: Melting[]; solid: SolidMesh[]; drifts: SolidMesh[] }>();
+  private thaw = 0;
+  /** Called when a landmark's collision changes (its drifts went, or came back). */
+  onSolids: ((id: LandmarkId) => void) | null = null;
   private lens: THREE.Object3D | null = null;
   private lensMat: THREE.MeshStandardMaterial | null = null;
 
@@ -180,7 +316,15 @@ export class Landmarks {
         [def.foot.x1, def.foot.z1],
       ])
         radius = Math.max(radius, Math.hypot(fx, fz));
-      this.items.set(def.id, { def, group, floorY, solids: [], loaded: false, radius: radius + 4 });
+      this.items.set(def.id, {
+        def,
+        group,
+        floorY,
+        solids: [],
+        loaded: false,
+        radius: def.reach ?? radius + 4,
+        melt: 0,
+      });
     }
   }
 
@@ -212,6 +356,7 @@ export class Landmarks {
         m.castShadow = !mat.transparent && i === 0;
         m.receiveShadow = !mat.transparent;
         m.frustumCulled = true;
+        if (mat.name === 'fs_snow') shadeSnow(mat);
         if (fogScale < 1) patchFog(mat, fogScale);
         if (mat.map) mat.map.anisotropy = 4;
       });
@@ -221,6 +366,7 @@ export class Landmarks {
     inst.group.visible = true;
     inst.group.updateMatrixWorld(true);
     inst.solids = solidsOf(inst.group);
+    this.setupMelt(id, inst);
     if (id === 'vault') {
       this.airlockDoor = inst.group.getObjectByName('airlock_door') ?? null;
       if (this.airlockDoor) this.airlockBase.copy(this.airlockDoor.position);
@@ -238,8 +384,59 @@ export class Landmarks {
     return inst;
   }
 
+  /** Snow, icicles and drifts that the thaw takes away (only Frost Spine models have any). */
+  private setupMelt(id: LandmarkId, inst: LandmarkInstance) {
+    const parts: Melting[] = [];
+    const drifts: SolidMesh[] = [];
+    const nodes: THREE.Object3D[] = [];
+    inst.group.traverse((o) => {
+      if (/^(snow|drift)_/i.test(o.name) && !/^(snow|drift)_/i.test(o.parent?.name ?? '')) nodes.push(o);
+    });
+    if (!nodes.length) return;
+    const box = new THREE.Box3();
+    for (const node of nodes) {
+      if (DRIFT.test(node.name)) {
+        drifts.push(...solidsOf(node));
+        box.setFromObject(node);
+        parts.push({ node, y: node.position.y, drop: box.max.y - inst.floorY + 0.2, gone: 0.97 });
+        continue;
+      }
+      // snow is a thin blanket: it sinks into whatever it lies on; icicles hang, so they just go
+      parts.push({ node, y: node.position.y, drop: 0.45, gone: 0.97 });
+      node.traverse((o) => {
+        const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
+        if (mat && !Array.isArray(mat) && /ice/i.test(mat.name))
+          parts.push({ node: o, y: o.position.y, drop: 0, gone: 0.4 });
+      });
+    }
+    const solid = solidsOf(inst.group, DRIFT);
+    this.melting.set(id, { parts, solid, drifts });
+    inst.melt = -1;
+    this.melt(id, inst);
+  }
+
+  private melt(id: LandmarkId, inst: LandmarkInstance) {
+    const m = this.melting.get(id);
+    if (!m) return;
+    const next = meltAt(inst.floorY, this.thaw);
+    if (Math.abs(next - inst.melt) < 0.004) return;
+    const was = inst.melt > 0.5;
+    const first = inst.melt < 0;
+    inst.melt = next;
+    for (const p of m.parts) {
+      p.node.position.y = p.y - p.drop * next;
+      p.node.visible = next < p.gone;
+    }
+    const gone = next > 0.5;
+    if (first || gone !== was) {
+      inst.solids = gone ? m.solid : [...m.solid, ...m.drifts];
+      if (!first) this.onSolids?.(id);
+    }
+  }
+
   private setupDoors(id: LandmarkId, inst: LandmarkInstance) {
     const wp = new THREE.Vector3();
+    this.setupLeaves(id, inst);
     if (id === 'lantern') {
       const door = inst.group.getObjectByName('lantern_door');
       if (!door) return;
@@ -290,6 +487,32 @@ export class Landmarks {
           for (const l of leaves)
             l.pivot.quaternion.copy(l.q).multiply(turn.setFromAxisAngle(up, l.sign * o * Math.PI * 0.5));
         },
+      });
+    }
+  }
+
+  /** Frost Spine doors: each leaf swings inward on the hinge at its origin when the player walks up. */
+  private setupLeaves(id: LandmarkId, inst: LandmarkInstance) {
+    const found: THREE.Object3D[] = [];
+    inst.group.traverse((o) => {
+      if (LEAF.test(o.name) && !LEAF.test(o.parent?.name ?? '')) found.push(o);
+    });
+    const box = new THREE.Box3();
+    const hinge = new THREE.Vector3();
+    for (const door of found) {
+      const sign = LEAF.exec(door.name)![1].toLowerCase() === 'l' ? 1 : -1;
+      const at = box.setFromObject(door).getCenter(new THREE.Vector3());
+      door.getWorldPosition(hinge);
+      const q = door.quaternion.clone();
+      const turn = new THREE.Quaternion();
+      this.autoDoors.push({
+        landmark: id,
+        at: [at.x, hinge.y + 1.4, at.z],
+        open: 0,
+        target: 0,
+        seconds: 0.8,
+        apply: (o) =>
+          door.quaternion.copy(q).premultiply(turn.setFromAxisAngle(UP, sign * o * Math.PI * 0.53)),
       });
     }
   }
@@ -352,7 +575,9 @@ export class Landmarks {
     return worldToLocal(LANDMARK_BY_ID.vault, x, z);
   }
 
-  update(dt: number, px: number, pz: number, time: number, night: number) {
+  update(dt: number, px: number, pz: number, time: number, night: number, thaw = 0) {
+    this.thaw = thaw;
+    for (const [id] of this.melting) this.melt(id, this.items.get(id)!);
     // the Vault airlock door slides open when the player is close
     if (this.airlockDoor) {
       const [lx, lz] = worldToLocal(LANDMARK_BY_ID.vault, px, pz);

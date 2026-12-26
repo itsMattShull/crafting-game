@@ -16,7 +16,8 @@ export function arrivalCrate(seed: number): CacheSite {
     kind: 'field_locker',
     x,
     z,
-    y: heightAt(x, z, seed),
+    // on the deck, whose top is this far above the levelled ground (sim/travel.ts DECK_TOP)
+    y: heightAt(x, z, seed) + 0.62,
     // its front faces the Ark
     rot: Math.atan2(-x, -z),
     loot: { scrap: 3, clay: 2, alloy: 1, emberstone: 2, water_flask: 1 },

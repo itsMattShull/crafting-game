@@ -5,10 +5,14 @@ Meshopt streams and every accessor stay valid. The exporter embeds 2048 px PNG a
 ~2 MB per machine; AO is low-frequency, so a 1024 px JPEG looks the same and costs ~100 KB.
 
     python tools/shrink_glb_textures.py file.glb [more.glb ...]    (rewrites in place; safe to run twice)
+
+SMALL (a regular expression on image names) holds those images to SMALL_SIZE instead: maps that barely show the
+difference, at a quarter of the graphics memory.
 """
 
 import io
 import json
+import re
 import struct
 import sys
 
@@ -17,6 +21,8 @@ from PIL import Image
 import os
 MAX_SIZE = int(os.environ.get("MAX_SIZE", "1024"))
 JPEG_QUALITY = int(os.environ.get("JPEG_QUALITY", "88"))
+SMALL = os.environ.get("SMALL", "")
+SMALL_SIZE = int(os.environ.get("SMALL_SIZE", "1024"))
 
 
 def read_glb(path):
@@ -43,13 +49,13 @@ def write_glb(path, doc, blob):
         f.write(struct.pack("<I4s", len(blob), b"BIN\x00") + blob)
 
 
-def reencode(raw):
+def reencode(raw, max_size):
     im = Image.open(io.BytesIO(raw))
     im.load()
     if im.mode in ("I;16", "I", "F"):
         im = im.convert("L")
-    if max(im.size) > MAX_SIZE:
-        k = MAX_SIZE / max(im.size)
+    if max(im.size) > max_size:
+        k = max_size / max(im.size)
         im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
     out = io.BytesIO()
     has_alpha = im.mode in ("RGBA", "LA") and im.getchannel("A").getextrema()[0] < 255
@@ -70,7 +76,8 @@ def shrink(path):
         bv = img["bufferView"]
         v = views[bv]
         raw = blob[v.get("byteOffset", 0) : v.get("byteOffset", 0) + v["byteLength"]]
-        out, mime = reencode(raw)
+        small = SMALL and re.search(SMALL, img.get("name", ""))
+        out, mime = reencode(raw, SMALL_SIZE if small else MAX_SIZE)
         if len(out) < len(raw):
             new_images[bv] = out
             img["mimeType"] = mime

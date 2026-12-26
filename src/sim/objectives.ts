@@ -6,7 +6,8 @@ import { LANDMARK_BY_ID, type LandmarkId } from './landmark-data';
 import { STARTER_CACHE } from './caches';
 import type { Bag, WorldState } from './world';
 import { COBALT_COST, SEA_GLASS_COST } from './recipes';
-import { ARK_VI_GATE, LOG_COUNT } from './lore';
+import { ICE_BY_ID, iceMelted } from './ice';
+import { ARK_VI_GATE, FROST_VI_GATE, LOG_COUNT, foundIn } from './lore';
 import { GEAR } from '../data/gear';
 import { formatVi } from './vitality';
 import { reachableLandmarks } from './beacons';
@@ -143,9 +144,9 @@ export const OBJECTIVES: Objective[] = [
     // leaving the basin (Matt, 2026-12-23): three logs plus the Vi gate unlock the Seed Ark
     id: 'logs',
     text: 'Find the three Warden logs left in the basin',
-    when: (w) => (w.visited ?? []).includes('pumphouse') || (w.logs ?? []).length > 0,
-    done: (w) => (w.logs ?? []).length >= LOG_COUNT,
-    progress: (w) => `${Math.min(LOG_COUNT, (w.logs ?? []).length)}/${LOG_COUNT}`,
+    when: (w) => (w.visited ?? []).includes('pumphouse') || foundIn(w.logs ?? [], 'basin') > 0,
+    done: (w) => foundIn(w.logs ?? [], 'basin') >= LOG_COUNT,
+    progress: (w) => `${foundIn(w.logs ?? [], 'basin')}/${LOG_COUNT}`,
   },
   {
     id: 'annex',
@@ -169,6 +170,12 @@ export const OBJECTIVES: Objective[] = [
   },
 ];
 
+/** What the to-do list adds while a place is still under the ice (sim/ice.ts). */
+function iceNote(id: string, w: WorldState): string {
+  const ice = ICE_BY_ID.get(id);
+  return ice && !iceMelted(ice, worldVi(w)) ? `iced until ${formatVi(ice.vi)}` : '';
+}
+
 /** Frost Spine's to-do steps (the cold and buildings work add theirs here). The dropped-bag step is shared. */
 export const FROST_OBJECTIVES: Objective[] = [
   {
@@ -189,6 +196,42 @@ export const FROST_OBJECTIVES: Objective[] = [
     when: (w) => w.collected.includes(ARRIVAL_CRATE_ID),
     done: (w) => hasBuilt(w, 'radiant_heater') || hasBuilt(w, 'thermal_tower') || hasBuilt(w, 'thaw_engine'),
   },
+  {
+    id: 'frost_mast_log',
+    text: "Find Warden 1's log in the Mast Station hut",
+    when: (w) => w.collected.includes(ARRIVAL_CRATE_ID),
+    done: (w) => (w.logs ?? []).includes('frost_mast'),
+    target: () => ({ x: LANDMARK_BY_ID.mast_station.x + 19, z: LANDMARK_BY_ID.mast_station.z - 15 }),
+  },
+  {
+    id: 'frost_works',
+    text: 'Follow the shore east to the Lock and Engine Works and find the log inside',
+    when: (w) => (w.logs ?? []).includes('frost_mast'),
+    done: (w) => (w.logs ?? []).includes('frost_works'),
+    goal: lm('lock_works'),
+    progress: (w) => iceNote('lock_works', w),
+  },
+  {
+    id: 'frost_grapple',
+    text: 'Make the Grapple at a Workbench',
+    when: (w) => (w.logs ?? []).includes('frost_works'),
+    done: (w) => w.tools.includes('grapple') || (w.logs ?? []).includes('frost_highcamp'),
+  },
+  {
+    id: 'frost_highcamp',
+    text: 'Climb the glacier to High Camp and find the last log',
+    when: (w) => w.tools.includes('grapple') || (w.logs ?? []).includes('frost_highcamp'),
+    done: (w) => (w.logs ?? []).includes('frost_highcamp'),
+    goal: lm('high_camp'),
+    progress: (w) => iceNote('high_camp', w),
+  },
+  {
+    id: 'frost_restore',
+    text: `Restore Frost Spine to ${formatVi(FROST_VI_GATE)} so the way downriver opens`,
+    when: (w) => foundIn(w.logs ?? [], 'frost') >= LOG_COUNT,
+    done: (w) => worldVi(w) >= FROST_VI_GATE,
+    progress: (w) => `${formatVi(worldVi(w))}/${formatVi(FROST_VI_GATE)}`,
+  },
 ];
 const stepsFor = (w: WorldState): Objective[] =>
   zoneOf(w) === 'frost' ? [...OBJECTIVES.filter((o) => o.id === 'bag'), ...FROST_OBJECTIVES] : OBJECTIVES;
@@ -202,7 +245,8 @@ export function reachedLandmarks(w: WorldState, x: number, z: number): LandmarkI
   const out: LandmarkId[] = [];
   for (const l of reachableLandmarks()) {
     if ((w.visited ?? []).includes(l.id)) continue;
-    if (Math.hypot(x - l.x, z - l.z) < VISIT_RADIUS) out.push(l.id);
+    const [mx, mz] = l.mark ?? [l.x, l.z];
+    if (Math.hypot(x - mx, z - mz) < VISIT_RADIUS) out.push(l.id);
   }
   return out;
 }

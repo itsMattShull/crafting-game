@@ -131,7 +131,7 @@ export function landmarkPads(seed: number): LandmarkPad[] {
         sum += rawHeight(wx, wz, seed);
         n++;
       }
-      y = sum / n;
+      y = base.level ?? sum / n;
       // The vault sits on the flat landing plateau; everything else is just the average of its site
       heights.set(base.id, y);
     }

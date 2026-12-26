@@ -10,6 +10,7 @@ import { TOOL_UPGRADES, type CraftRecipe } from '../sim/items';
 import { itemMeta } from './itemmeta';
 import { formatVi } from '../sim/vitality';
 import type { Recipe } from '../sim/recipes';
+import { isFrost } from '../sim/zone';
 
 /** Seconds the card stays fully on screen. */
 export const UNLOCK_SHOW_S = 8;
@@ -69,7 +70,7 @@ export function createUnlockPopup(): UnlockPopup {
   const render = (vi: number) => {
     const n = shown.length + crafted.length;
     title.textContent = n === 1 ? 'New blueprint unlocked' : `${n} new blueprints unlocked`;
-    viEl.textContent = `The basin reached ${formatVi(vi)}`;
+    viEl.textContent = `${isFrost() ? 'Frost Spine' : 'The basin'} reached ${formatVi(vi)}`;
     list.replaceChildren();
     let rows = 0;
     for (const r of shown) {

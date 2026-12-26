@@ -7,7 +7,14 @@ import type { ZoneId } from './zone';
 export type BasinLandmarkId =
   'vault' | 'annex' | 'lantern' | 'pumphouse' | 'bone_orchard' | 'launch_platform';
 export type FrostLandmarkId =
-  'mast_station' | 'lock_works' | 'icebreaker' | 'saltfall' | 'glacier_camp' | 'high_camp';
+  | 'mast_station'
+  | 'lock_works'
+  | 'sea_barrier'
+  | 'icebreaker'
+  | 'saltfall'
+  | 'road_bridge'
+  | 'glacier_camp'
+  | 'high_camp';
 export type LandmarkId = BasinLandmarkId | FrostLandmarkId;
 
 export interface LandmarkDef {
@@ -26,6 +33,16 @@ export interface LandmarkDef {
   fall: number;
   /** another landmark that shares this one's pad height and transform (the Annex is part of the Vault) */
   sameAs?: LandmarkId;
+  /** a fixed pad height, for models built to meet a known level (sea ice, the river, the harbour) */
+  level?: number;
+  /** model-local rectangles kept clear of building and scatter, where the whole footprint is too much */
+  keep?: { x0: number; x1: number; z0: number; z1: number }[];
+  /** how far the model reaches from (x, z), when the footprint does not say */
+  reach?: number;
+  /** a structure on the way rather than a place: no "You reached" or compass mark */
+  minor?: boolean;
+  /** world (x, z) the compass and visits use, when the model's origin is not the place itself */
+  mark?: [number, number];
 }
 
 export const LANDMARKS: LandmarkDef[] = [
@@ -91,31 +108,122 @@ export const LANDMARKS: LandmarkDef[] = [
   },
 ];
 
+/** Small keep-clear squares along a line, for a structure too long and slanted for one rectangle. */
+function along(points: [number, number][], half: number) {
+  const out: { x0: number; x1: number; z0: number; z1: number }[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const [ax, az] = points[i - 1]!;
+    const [bx, bz] = points[i]!;
+    const n = Math.ceil(Math.hypot(bx - ax, bz - az) / half);
+    for (let k = 0; k <= n; k++) {
+      const x = ax + ((bx - ax) * k) / n;
+      const z = az + ((bz - az) * k) / n;
+      out.push({ x0: x - half, x1: x + half, z0: z - half, z1: z + half });
+    }
+  }
+  return out;
+}
+
 /**
  * Frost Spine landmarks (the map plan), owned by the buildings and lore work. The ground is levelled under each
  * footprint (sim/terrain.ts), and rocks, finds and the compass treat them like the basin's.
  */
 export const FROST_LANDMARKS: LandmarkDef[] = [
-  { id: 'mast_station', glb: '', x: 19, z: -6, rot: 0, foot: { x0: -6, x1: 6, z0: -5, z1: 5 }, fall: 8 },
-  { id: 'lock_works', glb: '', x: 406, z: -34, rot: 0, foot: { x0: -34, x1: 34, z0: -34, z1: 28 }, fall: 20 },
-  { id: 'icebreaker', glb: '', x: 278, z: 136, rot: 0, foot: { x0: -80, x1: 85, z0: -18, z1: 18 }, fall: 6 },
-  { id: 'saltfall', glb: '', x: -296, z: -100, rot: 0, foot: { x0: -40, x1: 44, z0: -30, z1: 30 }, fall: 20 },
+  {
+    // the origin is the landing deck the Ark stands on; the hut is to the north-east and the mast to the north
+    id: 'mast_station',
+    glb: 'fs_mast',
+    x: 0,
+    z: 0,
+    rot: 0,
+    foot: { x0: -13, x1: 35, z0: -36, z1: 13 },
+    fall: 8,
+    mark: [19, -15],
+    keep: [
+      { x0: -11, x1: 11, z0: -11, z1: 11 },
+      { x0: 12, x1: 27, z0: -20, z1: -10 },
+      { x0: -3, x1: 6, z0: -30, z1: -22 },
+      { x0: 27, x1: 36, z0: -7, z1: 1 },
+    ],
+  },
+  {
+    id: 'lock_works',
+    glb: 'fs_works',
+    x: 405,
+    z: -35,
+    rot: 0,
+    foot: { x0: -31, x1: 16, z0: -25, z1: 19 },
+    fall: 20,
+    level: 1.8,
+  },
+  {
+    // runs 320 m south-east over the sea ice from its shore end
+    id: 'sea_barrier',
+    glb: 'fs_barrier',
+    x: 397,
+    z: -8,
+    rot: 0,
+    foot: { x0: -6, x1: 6, z0: -6, z1: 6 },
+    fall: 4,
+    level: 1.8,
+    reach: 330,
+    minor: true,
+    keep: along(
+      [
+        [0, 0],
+        [58, 134],
+        [93, 304],
+      ],
+      7,
+    ),
+  },
+  {
+    id: 'icebreaker',
+    glb: 'fs_icebreaker',
+    x: 278,
+    z: 136,
+    rot: 0,
+    foot: { x0: -30, x1: 30, z0: -18, z1: 18 },
+    fall: 6,
+    level: 0,
+  },
+  {
+    id: 'saltfall',
+    glb: 'fs_saltfall',
+    x: -296,
+    z: -100,
+    rot: 0,
+    foot: { x0: -42, x1: 36, z0: -24, z1: 20 },
+    fall: 20,
+  },
+  {
+    // origin on the river ice under mid-span; the deck meets both banks
+    id: 'road_bridge',
+    glb: 'fs_bridge',
+    x: -22,
+    z: -334.7,
+    rot: 0.2403,
+    foot: { x0: -5, x1: 5, z0: -20, z1: 20 },
+    fall: 0,
+    level: 8.72,
+    minor: true,
+  },
   {
     id: 'glacier_camp',
-    glb: '',
+    glb: 'fs_camp',
     x: -80,
     z: -620,
     rot: 0,
-    foot: { x0: -18, x1: 18, z0: -14, z1: 14 },
+    foot: { x0: -17, x1: 17, z0: -18, z1: 14 },
     fall: 16,
   },
   {
     id: 'high_camp',
-    glb: '',
+    glb: 'fs_highcamp',
     x: -325,
     z: -905,
     rot: 0,
-    foot: { x0: -14, x1: 14, z0: -12, z1: 12 },
+    foot: { x0: -15, x1: 14, z0: -12, z1: 12 },
     fall: 16,
   },
 ];
@@ -158,6 +266,16 @@ export function nearLandmark(x: number, z: number, zone: ZoneId = 'basin'): bool
   return landmarksOf(zone).some((l) => {
     const dx = x - l.x;
     const dz = z - l.z;
+    // Frost Spine's places are long or spread out: keep clear of the buildings themselves, not a circle round them
+    if (zone === 'frost') {
+      const cos = Math.cos(l.rot);
+      const sin = Math.sin(l.rot);
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      return (l.keep ?? [l.foot]).some(
+        (k) => lx > k.x0 - 2 && lx < k.x1 + 2 && lz > k.z0 - 2 && lz < k.z1 + 2,
+      );
+    }
     const r = Math.hypot(l.foot.x1 - l.foot.x0, l.foot.z1 - l.foot.z0) / 2 + 3;
     return dx * dx + dz * dz < r * r;
   });

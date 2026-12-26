@@ -8,7 +8,7 @@
  */
 import { hash2 } from './rng';
 import { CHUNK_SIZE, normalAt } from './terrain';
-import { LANDMARKS, landmarksOf } from './landmark-data';
+import { LANDMARKS, landmarksOf, nearLandmark } from './landmark-data';
 import { frostExtraNodes } from './frost-resources';
 import { FROST_AREAS, frostUnbuildable, leadAt } from './frost-terrain';
 import { activeZone } from './zone';
@@ -54,7 +54,8 @@ const field0 = () => (activeZone() === 'frost' ? FROST_FIELD : FIELD);
 function clear(x: number, z: number, seed: number): boolean {
   const zone = activeZone();
   if (zone === 'frost' && (frostUnbuildable(x, z, seed) || leadAt(x, z, seed) > 0.2)) return false;
-  for (const l of landmarksOf(zone)) {
+  if (zone === 'frost' && nearLandmark(x, z, zone)) return false;
+  for (const l of zone === 'frost' ? [] : landmarksOf(zone)) {
     const r = Math.hypot(l.foot.x1 - l.foot.x0, l.foot.z1 - l.foot.z0) / 2 + 4;
     if (Math.hypot(x - l.x, z - l.z) < r) return false;
   }

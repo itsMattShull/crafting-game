@@ -1,6 +1,16 @@
 import { RAPIER, type Physics } from './physics';
 
 const RADIUS = 0.35;
+/** cosine of the steepest ground that can be jumped from (the controller's 55 degree climb limit) */
+const WALKABLE = Math.cos((55 * Math.PI) / 180);
+/** where `onFooting` looks: under the middle and round the rim of the capsule */
+const FOOTING: [number, number][] = [
+  [0, 0],
+  [0.28, 0],
+  [-0.28, 0],
+  [0, 0.28],
+  [0, -0.28],
+];
 const HALF = 0.55; // capsule half-height of the cylindrical part => 1.8m tall
 export const EYE_HEIGHT = 1.62;
 
@@ -59,7 +69,7 @@ export class PlayerBody {
       mx /= len;
       mz /= len;
     }
-    if (this.grounded && input.jump) this.vy = 6.2;
+    if (input.jump && this.grounded && this.onFooting()) this.vy = 6.2;
     this.vy -= 18 * dt;
     if (this.grounded && this.vy < 0) this.vy = -2;
     this.ctrl.computeColliderMovement(this.collider, {
@@ -78,6 +88,26 @@ export class PlayerBody {
     this.pos.x = n.x;
     this.pos.y = n.y;
     this.pos.z = n.z;
+  }
+
+  /**
+   * Is there ground flat enough to jump from underfoot? The controller also reports "grounded" while pressed against
+   * a wall or a cliff, which let held jumps climb anything.
+   */
+  private onFooting() {
+    return FOOTING.some(([dx, dz]) => {
+      this.ray.origin = { x: this.pos.x + dx, y: this.pos.y, z: this.pos.z + dz };
+      this.ray.dir = { x: 0, y: -1, z: 0 };
+      const hit = this.phys.world.castRayAndGetNormal(
+        this.ray,
+        HALF + RADIUS + 0.35,
+        true,
+        undefined,
+        undefined,
+        this.collider,
+      );
+      return !!hit && Math.abs(hit.normal.y) >= WALKABLE;
+    });
   }
 
   /** Height of the feet (bottom of the capsule). */

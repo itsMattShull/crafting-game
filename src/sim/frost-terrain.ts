@@ -23,10 +23,10 @@ export interface FrostArea {
 /** Named places of the map plan, for spawns, chests, buildings and objectives. */
 export const FROST_AREAS = {
   landing: { x: 0, z: 0, r: 10 },
-  /** the heater crate, about 8 m from the Ark on the hut side */
-  crate: { x: 9.7, z: 0.9, r: 1.5 },
+  /** the heater crate, on the landing deck about 8 m from the Ark on the hut side */
+  crate: { x: 8.2, z: 0.9, r: 1.5 },
   hut: { x: 19, z: -6, r: 7 },
-  mast: { x: 1, z: -17, r: 2 },
+  mast: { x: 1, z: -26, r: 2 },
   /** flat ground west of the deck for the first base */
   buildGround: { x: -23, z: -10, r: 14 },
   platform: { x: -43, z: 7, r: 12 },
