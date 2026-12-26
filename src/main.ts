@@ -11,7 +11,9 @@ import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
 import { PlayerBody, type PlayerInput } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
-import { MachineRenderer, machineGlow, type MachineInstance } from './render/machines';
+import { MachineRenderer, machineGlow, machineStandIns, type MachineInstance } from './render/machines';
+import { itemStandIns } from './render/itemmodels';
+import { warmEverything } from './render/warmup';
 import { BeaconRenderer } from './render/beacons';
 import { DecorRenderer, lampPosition } from './render/decor';
 import { bedSpawn, currentBed, isBed } from './sim/bed';
@@ -2739,7 +2741,6 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('pagehide', () => {
   if (entered && !quitting) void saveGame().catch(() => {});
 });
-hideLoading();
 if (loadedSave || !debugBoot) startEl.querySelector('p')!.textContent = 'Click to enter the world';
 
 addEventListener('mousemove', (e) => {
@@ -2963,6 +2964,58 @@ function warmUp(root: THREE.Object3D, cam: THREE.Camera, target: THREE.WebGLRend
   renderer.setRenderTarget(before);
 }
 
+// ---- getting ready ----------------------------------------------------------------------------------
+/** The loading cover is still up: the world waits for the player. */
+let booting = !arriving;
+/** Nothing is drawn until every shader and texture is ready (render/warmup.ts). */
+let holdRender = true;
+
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** Everything the GPU needs, before the loading cover or the crossing lifts. */
+async function getReady(): Promise<void> {
+  // the first frames light the lamps, and shaders are built for that many lights
+  await new Promise<void>((done) => whenZoneReady(done));
+  // landmarks, the Ark and models already on their way; a slow download is not waited out behind the loading cover
+  // (the crossing loops as long as it takes, and the five-minute backstop is only for one that never ends)
+  await Promise.race([
+    Promise.allSettled([landmarksLoaded, arkScene.ark.load()]).then(assetsIdle),
+    sleep(arriving ? 300_000 : 15_000),
+  ]);
+  try {
+    await Promise.race([
+      warmEverything({
+        renderer,
+        views: [
+          { scene, camera, toScreen: false },
+          ...(viewmodel.ready ? [{ scene: viewmodel.scene, camera: viewmodel.camera, toScreen: true }] : []),
+        ],
+        passes: post.shaders(),
+        proxies: [
+          ...(await machineStandIns()),
+          ...machines.ghostStandIns(),
+          ...buildings.standIns(),
+          ...groundCover.standIns(),
+          ...hiveFx.standIns(),
+          ...habitatFx.standIns(),
+          ...coopFx.standIns(),
+          ...beaconLights.standIns(),
+          ...(frozenTags?.standIns() ?? []),
+          ...itemStandIns(),
+        ],
+        // the crossing has to stay smooth; behind the loading cover nothing moves
+        budget: arriving ? 6 : 40,
+      }),
+      sleep(60_000),
+    ]);
+  } catch (e) {
+    console.warn('warm-up failed', e); // the game still works, it just compiles as it goes
+  }
+  holdRender = false;
+  // the first real frames are drawn before anything lifts
+  for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+}
+
 let frames = 0;
 let coverFrames = 0;
 function frame(now: number) {
@@ -2970,7 +3023,7 @@ function frame(now: number) {
   if (travelling) return;
   if (++frames === 8) markZoneReady();
   // While the Esc menu is open nothing advances: dt is zero for the sim, physics, animation and shader clocks.
-  const dt = isPaused() ? 0 : (now - last) / 1000;
+  const dt = isPaused() || booting ? 0 : (now - last) / 1000;
   last = now;
   gameClock += dt;
   if (entered) playSeconds += dt;
@@ -3342,7 +3395,7 @@ function frame(now: number) {
   if (document.activeElement !== timeSlider) timeSlider.value = String(world.time);
 
   warmAcc += dt;
-  if (warmAcc >= 0.5) {
+  if (warmAcc >= 0.5 && !holdRender) {
     warmAcc = 0;
     warmUp(scene, camera, post.composer.readBuffer);
     if (viewmodel.ready) warmUp(viewmodel.scene, viewmodel.camera, null);
@@ -3352,7 +3405,7 @@ function frame(now: number) {
   renderer.info.reset(); // autoReset is off so draw/triangle counts cover every pass, not just the last
   const r0 = performance.now();
   // under the crossing only a few frames are drawn (to compile and upload): after that the GPU is the crossing's
-  if (!arkScene.covered || ++coverFrames < 24) {
+  if (!holdRender && (!arkScene.covered || ++coverFrames < 24)) {
     post.composer.render();
     if (viewmodel.ready && viewmodel.visible && !isMenuOpen()) {
       renderer.autoClear = false;
@@ -3378,16 +3431,17 @@ function frame(now: number) {
 arkScene.clearOfHull();
 if (arriving) {
   arkScene.beginArrival(crossing);
-  // The crossing loops for as long as this zone takes: until it is drawn, its landmarks and the Ark are in, and no
-  // model or texture is still on its way. (The five-minute backstop is only for a download that never ends.)
-  const drawn = new Promise<void>((done) => whenZoneReady(done));
-  void Promise.race([
-    Promise.allSettled([drawn, landmarksLoaded, arkScene.ark.load()]).then(assetsIdle),
-    new Promise((done) => setTimeout(done, 300_000)),
-  ]).then(() => arkScene.zoneReady());
   audio.unlock(); // the engines, if the browser carries the last page's permission over
 }
 requestAnimationFrame(frame);
+// The crossing loops for as long as this zone takes to get ready; otherwise the loading cover stays until then.
+void getReady()
+  .catch((e) => console.warn(e))
+  .finally(() => {
+    booting = false;
+    if (arriving) arkScene.zoneReady();
+    else hideLoading();
+  });
 
 (window as unknown as { __game: unknown }).__game = {
   audio,

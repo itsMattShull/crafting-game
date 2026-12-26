@@ -1049,6 +1049,16 @@ const cache = new Map<string, ItemPart[]>();
 /** Variants per item (different scrap piles, crystal clusters, clay lumps). */
 export const ITEM_VARIANTS = 3;
 
+/** One instanced box per item material, the way lying items are drawn, for the loading warm-up. */
+export function itemStandIns(): THREE.Object3D[] {
+  const box = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  return Object.values(materials()).map((m) => {
+    const mesh = new THREE.InstancedMesh(box, m, 1);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+  });
+}
+
 export const hasItemModel = (id: string): boolean => id in builders;
 
 /** Parts for an item, or a generic crate for unknown ids. `variant` 0..ITEM_VARIANTS-1. */

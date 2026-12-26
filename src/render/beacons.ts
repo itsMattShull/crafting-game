@@ -148,11 +148,28 @@ interface Column {
   color: number;
 }
 
+const beamMaterial = () =>
+  new THREE.MeshBasicMaterial({
+    map: beamTexture(),
+    transparent: true,
+    depthWrite: false,
+    // normal blending, not additive: an additive glow all but vanishes against the bright daytime haze
+    blending: THREE.NormalBlending,
+    fog: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+
 export class BeaconRenderer {
   readonly group = new THREE.Group();
   private columns = new Map<number, Column>();
   private geo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   private t = 0;
+
+  /** A light beam, for the loading warm-up. */
+  standIns(): THREE.Object3D[] {
+    return [new THREE.Mesh(this.geo, beamMaterial())];
+  }
 
   /** Per frame: columns match the beacons, face the camera, widen with distance; lamps take each beacon's colour. */
   update(
@@ -175,17 +192,7 @@ export class BeaconRenderer {
       const c = beaconColor(m);
       let col = this.columns.get(m.id);
       if (!col) {
-        const mat = new THREE.MeshBasicMaterial({
-          map: beamTexture(),
-          transparent: true,
-          depthWrite: false,
-          // normal blending, not additive: an additive glow all but vanishes against the bright daytime haze
-          blending: THREE.NormalBlending,
-          fog: false,
-          side: THREE.DoubleSide,
-          toneMapped: false,
-        });
-        const mesh = new THREE.Mesh(this.geo, mat);
+        const mesh = new THREE.Mesh(this.geo, beamMaterial());
         mesh.frustumCulled = false;
         mesh.renderOrder = 3;
         mesh.userData.noAO = true;

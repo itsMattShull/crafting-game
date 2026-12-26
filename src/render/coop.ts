@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {
   Creature,
   Spring,
@@ -117,6 +118,11 @@ export class CoopFx {
     private blocked: (x: number, y: number, z: number) => boolean,
   ) {
     this.group.name = 'coop-hens';
+  }
+
+  /** A hen, for the loading warm-up (skinned shaders). */
+  standIns(): THREE.Object3D[] {
+    return this.model ? [cloneSkinned(this.model.template)] : [];
   }
 
   async load() {
