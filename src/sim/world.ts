@@ -24,6 +24,7 @@ import {
   type Machine,
   type MachineType,
   machinesInside,
+  isPetNest,
 } from './machines';
 import {
   CRAFT_RECIPES,
@@ -80,6 +81,7 @@ import { hash2 } from './rng';
 import { pruneTrees, stepGroves, type GroveTree } from './grove';
 import { BEACON_COLORS, BEACON_TYPE, cleanBeaconName, isBeacon, nextBeaconColor } from './beacons';
 import { nearbyStorage, usesNearby } from './nearby';
+import { cleanPetName, nestOf, strokePet, treatPet, whistlePet, type PetState } from './pet';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 import { BED_TYPE, currentBed, isBed } from './bed';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
@@ -163,6 +165,8 @@ export interface WorldState {
   upgrades?: string[];
   /** The Bed (a machine id) the player wakes at after blacking out; missing: bay 7 in the Vault. */
   bed?: number;
+  /** Glimmer (sim/pet.ts): its name and where it is. Travels with the player; its nest belongs to a zone. */
+  pet?: PetState;
   /** Trees Sapling Nurseries planted (sim/grove.ts); grown ones outlive their Nursery. Optional: older saves lack it. */
   trees?: GroveTree[];
   /** Seconds spent in the Frost Spine since first landing (sim/frost.ts): times the Deep Cold surges. */
@@ -392,7 +396,13 @@ export type Command =
   /** Hand over refit parts from the pack and the Ark's hold; the last one fits the Ark out to leave again. */
   | { type: 'refitArk' }
   /** Hand over materials from the pack for the Frost Spine landing platform; the last one finishes it. */
-  | { type: 'deliverPlatform' };
+  | { type: 'deliverPlatform' }
+  /** E on Glimmer: take what it carries, else stroke it (again for a belly rub). */
+  | { type: 'petStroke' }
+  | { type: 'petWhistle' }
+  /** One Berry from the food in the pack. */
+  | { type: 'petTreat' }
+  | { type: 'petName'; name: string };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
 /** What planting a Grow Cell takes. */
@@ -1133,6 +1143,31 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (p.type === BED_TYPE && !currentBed(state)) state.bed = state.machines[state.machines.length - 1].id;
       return true;
     }
+    case 'petStroke': {
+      const p = state.pet;
+      if (!p || !nestOf(state)) return false;
+      if (p.carry) {
+        if (giveToPack(state, p.carry, 1) < 1) return false;
+        delete p.carry;
+        return true;
+      }
+      return strokePet(p);
+    }
+    case 'petWhistle':
+      return !!state.pet && !!nestOf(state) && whistlePet(state.pet);
+    case 'petTreat': {
+      if (!state.pet || !nestOf(state) || (state.inventory.berry ?? 0) < 1) return false;
+      state.inventory.berry--;
+      treatPet(state.pet);
+      return true;
+    }
+    case 'petName': {
+      if (!state.pet) return false;
+      const name = cleanPetName(String(cmd.name));
+      if (name) state.pet.name = name;
+      state.pet.met = true;
+      return true;
+    }
     case 'setBed': {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m || !isBed(m)) return false;
@@ -1183,6 +1218,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (!m) return false;
       const next = levelOf(m.type, cmd.delta);
       if (next === m.type) return false;
+      // a nest is its own build: nothing turns into one, or out of one
+      if (isPetNest(next) || isPetNest(m.type)) return false;
       if (!state.free) {
         // pay the new level, get the old one back
         refund(state.items, machineCost(m.type));

@@ -22,6 +22,7 @@ import {
   PLANT_POT_GROW,
   growerOf,
   bedsOf,
+  isPetNest,
   type Machine,
 } from './machines';
 import { hash2 } from './rng';
@@ -30,6 +31,7 @@ import { inEmberGround, inLichenGround, inTitaniumGround } from './frost-resourc
 import { isFrost } from './zone';
 import { NURSERY_RADIUS } from './grove';
 import { heaterRadius } from './cold';
+import { NEST_SLOTS, PET_SEARCH_RADIUS } from './pet';
 
 export const EXTRACTOR_SLOTS = [4, 8, 12];
 /** Seconds per item by level. */
@@ -212,6 +214,7 @@ export function producerSlots(m: Pick<Machine, 'type'>): number {
   if (isDestroyer(m)) return DESTROYER_SLOTS;
   if (isHive(m)) return HIVE_SLOTS;
   if (isCoop(m)) return COOP_SLOTS;
+  if (isPetNest(m.type)) return NEST_SLOTS;
   if (isAlgae(m)) return ALGAE_SLOTS;
   if (isAssembler(m)) return ASSEMBLER_SLOTS;
   return 0;
@@ -456,5 +459,6 @@ export function groundRadius(type: string): number {
   if (d.family === 'pollinator_hive') return HIVE_RADIUS;
   if (d.family === 'algae_tower') return ALGAE_RADIUS;
   if (d.family === 'animal_habitat' && (d.level || 1) === 1) return HABITAT_RADIUS;
+  if (isPetNest(type)) return PET_SEARCH_RADIUS;
   return 0;
 }

@@ -757,6 +757,81 @@ function hopperChirp(): Buf {
   }
   return D.lp(out, 6000);
 }
+/** One soft, rounded note of Glimmer's voice, sliding from `f0` to `f1`. */
+function glimmerNote(f0: number, f1: number, len: number, trill = 0): Buf {
+  const env = (t: number) => Math.pow(Math.sin(Math.PI * Math.min(1, t / len)), 1.2);
+  const out = D.buf(len);
+  D.mixInto(out, D.chirp(f0, f1, len, env, trill, 24), 0, 1);
+  D.mixInto(out, D.chirp(f0 * 2, f1 * 2, len, env, trill, 24), 0, 0.18);
+  return out;
+}
+/** Two soft rising yips: hello, or "look what I found". */
+function glimmerYip(): Buf {
+  const out = D.buf(0.5);
+  D.mixInto(out, glimmerNote(420, 690, 0.1), 0.01, 0.9);
+  D.mixInto(out, glimmerNote(520, 880, 0.13), 0.17, 1);
+  return D.lp(out, 3800);
+}
+/** Busy little sniffs with its nose to the ground. */
+function glimmerSnuffle(): Buf {
+  const rng = new Rng(733);
+  const out = D.buf(0.75);
+  for (let i = 0; i < 6; i++) {
+    const len = rng.range(0.04, 0.07);
+    const puff = D.mul(D.bp(D.white(len, rng), rng.range(900, 1700), 1.1), (t) =>
+      Math.sin(Math.PI * Math.min(1, t / len)),
+    );
+    D.mixInto(out, puff, 0.02 + i * 0.11 + rng.range(0, 0.02), i % 3 === 2 ? 1 : 0.6);
+  }
+  return D.lp(out, 4200);
+}
+/** A happy warble, up and down and up. */
+function glimmerWarble(): Buf {
+  const out = D.buf(0.75);
+  D.mixInto(out, glimmerNote(480, 720, 0.18, 0.05), 0.01, 0.8);
+  D.mixInto(out, glimmerNote(720, 560, 0.16, 0.05), 0.18, 0.75);
+  D.mixInto(out, glimmerNote(580, 940, 0.3, 0.07), 0.34, 1);
+  return D.lp(out, 3600);
+}
+/** A low, sleepy hum on two breaths. */
+function glimmerHum(): Buf {
+  const out = D.buf(1.9);
+  D.mixInto(out, glimmerNote(190, 214, 0.8, 0.012), 0.02, 0.9);
+  D.mixInto(out, glimmerNote(206, 172, 0.95, 0.012), 0.9, 0.8);
+  return D.lp(out, 1200);
+}
+/** A padded paw on the ground. */
+function glimmerStep(): Buf {
+  const rng = new Rng(747);
+  const out = D.buf(0.12);
+  D.mixInto(out, thump(170, 0.06, 0.012, 0.6), 0, 0.7);
+  D.mixInto(
+    out,
+    D.mul(D.bp(D.pink(0.1, rng), 1800, 0.9), (t) => Math.exp(-t / 0.022) * 0.3),
+    0.003,
+    1,
+  );
+  return out;
+}
+/** Your own two-note whistle for it. */
+function glimmerWhistle(): Buf {
+  const rng = new Rng(751);
+  const out = D.buf(0.75);
+  for (const [f0, f1, len, at] of [
+    [1500, 1850, 0.16, 0.02],
+    [1650, 2350, 0.34, 0.24],
+  ]) {
+    const env = (t: number) => Math.pow(Math.sin(Math.PI * Math.min(1, t / len)), 0.7);
+    D.mixInto(out, D.chirp(f0, f1, len, env, 0.008, 12), at, 1);
+    D.mixInto(
+      out,
+      D.mul(D.bp(D.white(len, rng), (f0 + f1) / 2, 6), (t) => 0.12 * env(t)),
+      at,
+      1,
+    );
+  }
+  return D.lp(out, 5000);
+}
 /** A dune hopper landing a bound: a light double paw thump on sand with a short sandy brush. */
 function hopperHop(): Buf {
   const rng = new Rng(611);
@@ -1364,6 +1439,48 @@ const interaction: SoundDef[] = [
     title: 'Hen flaps away',
     desc: 'A quick, fading run of nine feathery wingbeats with a dusty edge, about three quarters of a second: a hen startled into a flapping run when you rush at her.',
     make: () => finishShot(henFlap(), 0.45, 0.06),
+  },
+  {
+    id: 'glimmer-yip',
+    category: 'Regrowth moments',
+    title: 'Glimmer yips',
+    desc: 'Two soft, rounded rising notes, about half a second: your pet saying hello, or that it has brought something home.',
+    make: () => finishShot(D.mono(D.reverb(glimmerYip(), 0.05, 0.5, 0.45, 0.14)), 0.5, 0.06),
+  },
+  {
+    id: 'glimmer-snuffle',
+    category: 'Regrowth moments',
+    title: 'Glimmer snuffles',
+    desc: 'Six quick breathy sniffs: your pet with its nose to the ground, searching.',
+    make: () => finishShot(glimmerSnuffle(), 0.4, 0.04),
+  },
+  {
+    id: 'glimmer-warble',
+    category: 'Regrowth moments',
+    title: 'Glimmer warbles',
+    desc: 'A three-part happy warble, up, down and up: being stroked, rolling over, or spinning with joy.',
+    make: () => finishShot(D.mono(D.reverb(glimmerWarble(), 0.05, 0.5, 0.45, 0.14)), 0.5, 0.06),
+  },
+  {
+    id: 'glimmer-hum',
+    category: 'Regrowth moments',
+    title: 'Glimmer hums',
+    desc: 'A low, soft hum on two breaths: asleep in its nest, or leaning into your hand.',
+    make: () => finishShot(glimmerHum(), 0.35, 0.2),
+  },
+  {
+    id: 'glimmer-step',
+    category: 'Regrowth moments',
+    title: 'Glimmer paw step',
+    desc: 'One padded paw on the ground, quiet.',
+    make: () => finishShot(glimmerStep(), 0.35, 0.02),
+  },
+  {
+    id: 'glimmer-whistle',
+    category: 'Regrowth moments',
+    title: 'Whistle for Glimmer',
+    desc: 'Your own two-note whistle, the second note rising: press V to call your pet.',
+    make: () => finishShot(D.mono(D.reverb(glimmerWhistle(), 0.08, 0.6, 0.45, 0.2)), 0.45, 0.08),
   },
   {
     id: 'bee-buzz',
