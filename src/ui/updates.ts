@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Far fewer freezes: starting up, first opening your pack or the flight chart, sprinting over new ground and flying between zones are all much smoother. The game now gets these ready behind the loading screen, which takes a couple of seconds longer.',
   'Frost Spine has places to explore: the Mast Station, the Engine Works, a sea barrier, an icebreaker, the buried town of Saltfall and two camps, with three Warden logs and finds inside. Most start sealed in ice: restore the zone to melt your way in.',
   'Frost Spine brings the cold: it fills the hazard meter even indoors, so open the heater crate and build an Ember Stove, then work up to bigger heaters. It also has four new materials, a Core Drill, a Melt Tower, Thermal Lining and a Grapple for the ice cliffs.',
   'The Seed Ark now flies you to the Frost Spine and back, with a warm cabin, a cargo hold and a lift-off, crossing and landing to watch. Board it at the Launch Platform; after the first trip each departure needs a small refit.',

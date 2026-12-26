@@ -530,12 +530,15 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
   scene.add(ark.group);
   ark
     .load()
-    .then(() => {
+    .then(async () => {
       ark.setCabinVisible(false);
       ark.group.traverse((o) => {
         const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
         if (mat && !mat.transparent && mat.isMeshStandardMaterial) frostMaterial(mat);
       });
+      // its shaders are built in the background first: built as it was first drawn, the picture hitched
+      scene.environment ??= envFrom;
+      await renderer.compileAsync(ark.group, camera, scene).catch(() => {});
       ark.body.visible = true;
     })
     .catch((e) => console.warn('crossing: ark failed to load', e));

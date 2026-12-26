@@ -5,9 +5,25 @@
  */
 import * as THREE from 'three';
 import type { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { QUALITY, QUALITY_ORDER, type QualityName } from './quality';
 
 const RING = 240;
+
+/** Names for the GPU readout. Not `constructor.name`: the built game minifies class names, and they collide. */
+function passName(pass: Pass): string {
+  if (pass instanceof RenderPass) return 'Render';
+  if (pass instanceof GTAOPass) return 'GTAO';
+  if (pass instanceof UnrealBloomPass) return 'UnrealBloom';
+  if (pass instanceof ShaderPass) return 'Shader';
+  if (pass instanceof SMAAPass) return 'SMAA';
+  return 'Pass';
+}
 
 interface Pending {
   name: string;
@@ -60,7 +76,7 @@ export class Profiler {
     if (!this.ext) return;
     const ext = this.ext;
     for (const pass of composer.passes) {
-      const name = pass.constructor.name.replace('Pass', '') || 'Pass';
+      const name = passName(pass);
       const orig = pass.render.bind(pass);
       pass.render = (...args: Parameters<typeof pass.render>) => {
         if ((this.mode < 2 && !this.gpuAlways) || this.pending.length > 24) return orig(...args);

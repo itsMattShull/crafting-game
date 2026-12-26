@@ -262,6 +262,25 @@ export function buildChunkMesh(
   /** also describe what the ground is made of (renderer only; physics does not need it) */
   surface = false,
 ): ChunkMeshData {
+  const steps = chunkMeshSteps(cx, cz, seed, res, hf, surface);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/**
+ * `buildChunkMesh` a row of vertices at a time, so a chunk can be built over several frames (it takes 20 ms or so
+ * in one go, a visible hitch when sprinting brings a new row of chunks into range).
+ */
+export function* chunkMeshSteps(
+  cx: number,
+  cz: number,
+  seed: number,
+  res = CHUNK_RES,
+  hf: HeightFn = (x, z) => heightAt(x, z, seed),
+  surface = false,
+): Generator<void, ChunkMeshData, void> {
   const n = res + 1;
   const positions = new Float32Array(n * n * 3);
   const normals = new Float32Array(n * n * 3);
@@ -270,7 +289,7 @@ export function buildChunkMesh(
   const nrm: [number, number, number] = [0, 1, 0];
   const surf = surface && activeZone() === 'frost' ? new Uint8Array(n * n * 4) : undefined;
   const at: FrostSurface = { sea: 0, lead: 0, river: 0, glacier: 0 };
-  for (let j = 0; j < n; j++) {
+  const row = (j: number) => {
     for (let i = 0; i < n; i++) {
       const k = (j * n + i) * 3;
       const lx = i * step;
@@ -284,6 +303,10 @@ export function buildChunkMesh(
       normals[k + 2] = nrm[2];
       if (surf) writeSurf(surf, j * n + i, frostSurface(ox + lx, oz + lz, seed, at));
     }
+  };
+  for (let j = 0; j < n; j++) {
+    row(j);
+    yield;
   }
   const indices = new Uint32Array(res * res * 6);
   let p = 0;

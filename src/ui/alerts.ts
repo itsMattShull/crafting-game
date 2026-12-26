@@ -5,6 +5,8 @@
  */
 import type { Vitals } from '../sim/survival';
 
+import { showFaintly } from './prepaint';
+
 type Key = 'water' | 'air' | 'health';
 const WATCH: { key: Key; label: string; color: string }[] = [
   { key: 'health', label: 'Health', color: '#ff8a7a' },
@@ -22,6 +24,8 @@ const COLD_LEVELS = [
 ] as const;
 
 export interface VitalAlerts {
+  /** Paint the warning unseen during loading (ui/prepaint.ts). */
+  prepaint(): () => void;
   update(v: Vitals): void;
   /** Forget what has fired (after a respawn, everything is full again). */
   reset(): void;
@@ -51,6 +55,17 @@ export function createVitalAlerts(
   };
 
   return {
+    prepaint() {
+      if (el.classList.contains('on')) return () => {};
+      el.innerHTML = `<span class="dot" style="background:#a9e4ff"></span><b style="color:#a9e4ff">Air low</b><span class="pct">20%</span>`;
+      el.classList.add('on');
+      const away = showFaintly(el);
+      return () => {
+        away();
+        el.classList.remove('on');
+        el.innerHTML = '';
+      };
+    },
     update(v) {
       for (const w of WATCH) {
         const val = v[w.key];
