@@ -127,7 +127,7 @@ import { createVitalAlerts } from './ui/alerts';
 import { prepaint } from './ui/prepaint';
 import { createUnlockPopup } from './ui/unlocks';
 import { reachedLandmarks } from './sim/objectives';
-import { viPerSecond } from './sim/vitality';
+import { viPerSecond, zoneFullVi } from './sim/vitality';
 import { createBackpack } from './ui/backpack';
 import { createArkConsole, createLogReader } from './ui/lore';
 import { createTravelScreen, rowsOf } from './ui/travel';
@@ -152,7 +152,7 @@ import { ANNEX_DOOR, INTERIOR_LAMPS } from './render/landmarks';
 import './ui/ui.css';
 import { createFrozenTags } from './render/frozen';
 import { createColdFx } from './ui/coldfx';
-import { coldRate, isHeated, isHeater, isNight, surgeAt } from './sim/cold';
+import { coldRate, isHeated, isHeater, isNight, zoneSurge } from './sim/cold';
 import { Grapple, type GrappleTarget } from './render/grapple';
 import {
   FixedStepper,
@@ -3210,6 +3210,7 @@ function frame(now: number) {
     player.step(step, isMenuOpen() || grapple?.active ? noInput() : input());
     const px = player.pos.x;
     const pz = player.pos.z;
+    const surge = zoneSurge(world.coldClock ?? 0, worldVi(world), zoneFullVi());
     stepVitals(world.player, step, {
       indoors:
         !!structureAt(world.structures, px, player.pos.y, pz) ||
@@ -3223,7 +3224,7 @@ function frame(now: number) {
             warm: (warmNow =
               isHeated(world, px, player.pos.y - 1, pz) || inArkCabin(world, px, player.pos.y, pz)),
             night: isNight(world.time),
-            surge: surgeAt(world.coldClock ?? 0).phase === 'surge',
+            surge: surge.phase === 'surge',
           })
         : undefined,
     });
@@ -3239,7 +3240,7 @@ function frame(now: number) {
     dt,
     cold: world.player.vitals.hazard,
     warm: warmNow,
-    surge: surgeAt(world.coldClock ?? 0),
+    surge: zoneSurge(world.coldClock ?? 0, worldVi(world), zoneFullVi()),
   });
   if (!isPaused()) vitalAlerts.update(world.player.vitals);
   unlockPopup.update(dt, isPaused() || isMenuOpen());

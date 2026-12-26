@@ -2,7 +2,8 @@
  * Frost Spine's cold (Matt, 2026-12-25). There is no separate warmth meter: the hazard meter that shows dust in the
  * Basin shows cold here. It fills everywhere, including inside your own buildings, and only heat sources stop it:
  * the heaters you build (each warms just a radius round itself, never a whole building) and the Ark's cabin.
- * Every 29 minutes the old cold engines pulse (a Deep Cold surge). Night makes it colder too; the two do not stack.
+ * Every 29 minutes the old cold engines pulse (a Deep Cold surge) until the zone is fully
+ * restored. Night makes it colder too; the two do not stack.
  * Pure data and maths: no DOM, no three.js.
  */
 import { MACHINE_DATA } from './machine-defs';
@@ -89,6 +90,12 @@ export function surgeAt(t: number): Surge {
   const until = SURGE_EVERY - into;
   if (until <= SURGE_WARNING) return { phase: 'warning', left: until, count };
   return { phase: 'calm', left: 0, count };
+}
+
+/** The surge as the player feels it: once the zone is fully restored the engines go quiet and none come. */
+export function zoneSurge(t: number, vi: number, fullVi: number): Surge {
+  const s = surgeAt(t);
+  return vi >= fullVi ? { phase: 'calm', left: 0, count: s.count } : s;
 }
 
 /** Night for the cold is the same stretch the clock hurries through: sun well below the horizon. */
