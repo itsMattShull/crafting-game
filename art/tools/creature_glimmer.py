@@ -7,7 +7,7 @@ are those of the approved concept renders.
 Model: one skinned mesh with materials glimmer_fur (vertex colour; custom attributes _FURLEN and _FLOW drive the
 game's shell fur, render/glimmer.ts), glimmer_eye, glimmer_wet (nose, mouth, claws), glimmer_glow (flank spots),
 glimmer_lantern (the tail light) and glimmer_glint. Bones the game also turns: head, neck, jaw, lid±1, ear±1,
-eartip±1, tail1..4, lantern. Feet are two-bone IK targets, so they stay planted.
+eartip±1, tail1..4, lantern. Legs are solved from where the feet stand, so they stay planted.
 Clips: stand, sit, lie, sleep, walk, trot, run, sniff, dig, drop, bow, shake, scratch, pet, belly, bounce.
 """
 import bpy, bmesh, math, os, sys, random
@@ -751,23 +751,22 @@ mesh = join([body, tail] + [o for s in (-1, 1) for o, _ in EARS[s][0]] + [o for 
 md = mesh.modifiers.new("rig", "ARMATURE")
 md.object = rig
 mesh.parent = rig
-for s in (-1, 1):
-    for bn, target in ((f"shank{s}", f"foot{s}"), (f"farm{s}", f"paw{s}")):
-        c = rig.pose.bones[bn].constraints.new("IK")
-        c.target = rig
-        c.subtarget = target
-        c.chain_count = 2
-    for bn in (f"thigh{s}", f"shank{s}", f"uarm{s}", f"farm{s}"):
-        rig.pose.bones[bn].lock_ik_y = True
-        rig.pose.bones[bn].lock_ik_z = True
 rig.animation_data_create()
 for pb in rig.pose.bones:
     pb.rotation_mode = "QUATERNION"
 REST = {b.name: b.matrix_local.to_3x3() for b in arm.bones}
+HEADS = {b.name: b.head_local.copy() for b in arm.bones}
+PARENT = {b.name: b.parent.name if b.parent else None for b in arm.bones}
 
-# ------------------------------------------------------------------ clips
-# A pose: {bone: {"r": (pitch, roll, yaw) in armature axes, "w": offset}}. Pitch + tips the nose (or a hanging leg's
-# foot backwards) down, roll + rolls the top toward +x (its left), yaw + turns toward +x (its left).
+# ------------------------------------------------------------------ posing
+# A pose: {bone: {"r": (pitch, roll, yaw), "w": offset, "q": rotation}} in armature axes: pitch + tips the nose down,
+# roll + rolls the top toward +x (its left), yaw + turns toward +x. On top of that a pose can ask, in world terms, for
+# where its feet stand ("_feet"), which way each length of tail points ("_tail"), which way it faces ("_head") and how
+# the light hangs ("_lamp"); finish() works out the bones, so feet stay planted and joints never come apart.
+FORE, NOSE = V(0, -1, 0), T(0, -0.128, -0.012)
+CHAIN = ["tail1", "tail2", "tail3", "tail4"]
+TAIL_REST = [(TAIL[1] - TAIL[0]), (TAIL[2] - TAIL[1]), (TAIL[3] - TAIL[2]), (TAIL[5] - TAIL[3])]
+I3 = Matrix.Identity(3)
 
 
 def P():
@@ -785,42 +784,128 @@ def add(pose, bn, r=None, w=None):
 
 def qarm(r):
     pitch, roll, yaw = r
-    return (Matrix.Rotation(D(yaw), 3, "Z") @ Matrix.Rotation(D(roll), 3, "Y") @ Matrix.Rotation(D(pitch), 3, "X"))
+    return Matrix.Rotation(D(yaw), 3, "Z") @ Matrix.Rotation(D(roll), 3, "Y") @ Matrix.Rotation(D(pitch), 3, "X")
+
+
+def fk(pose, bn):
+    """The matrix taking rest points on this bone to where the pose puts them."""
+    if bn is None:
+        return Matrix.Identity(4)
+    d = pose.get(bn, {})
+    turn = qarm(d.get("r", (0, 0, 0))) @ d.get("q", I3)
+    h = HEADS[bn]
+    return fk(pose, PARENT[bn]) @ Matrix.Translation(h + Vector(d.get("w", (0, 0, 0)))) @ turn.to_4x4() @ Matrix.Translation(-h)
+
+
+def face(pose, bn, R):
+    """Turn a bone to this orientation in the world (relative to rest), whatever its parents do."""
+    pose.setdefault(bn, {})["q"] = fk(pose, PARENT[bn]).to_3x3().inverted() @ R
+    pose[bn]["r"] = (0, 0, 0)
+
+
+def point(pose, bn, rest_dir, to):
+    """Swing a bone so that its rest direction points along `to` in the world."""
+    par = fk(pose, PARENT[bn]).to_3x3()
+    d = pose.setdefault(bn, {})
+    d["q"] = Vector(rest_dir).rotation_difference(par.inverted() @ Vector(to)).to_matrix()
+
+
+LEG = {(kind, s): g_leg(kind, s) for kind in "fh" for s in (-1, 1)}
+TOE = {k: j[3] + V(0, -0.02, -0.014) for k, j in LEG.items()}  # what a foot turns about: where its toes meet the ground
+BONES = {"f": ("uarm", "farm", "paw"), "h": ("thigh", "shank", "foot")}
+OVER = [0.0]
+
+
+def basis(a, n):
+    a = a.normalized()
+    n = (n - a * n.dot(a)).normalized()
+    return Matrix((a, n, a.cross(n))).transposed()
+
+
+def leg(pose, kind, s, toe, R):
+    """Foot at `toe` turned to R (world); then the two leg bones above it, knee forward or elbow back."""
+    up, low, foot = (f"{b}{s}" for b in BONES[kind])
+    A, B_, C, _ = LEG[(kind, s)]
+    parent = PARENT[up]
+    top = fk(pose, parent)
+    hip = top @ A
+    want = toe + R @ (C - TOE[(kind, s)])
+    la, lb = (B_ - A).length, (C - B_).length
+    d = want - hip
+    far = (la + lb) * 0.997
+    if d.length > far:
+        OVER[0] = max(OVER[0], d.length - far)
+        d = d.normalized() * far
+        want = hip + d
+    if d.length < abs(la - lb) + 0.004:
+        d = d.normalized() * (abs(la - lb) + 0.004)
+        want = hip + d
+    dn = d.normalized()
+    across = top.to_3x3() @ V(1, 0, 0)  # the joint folds in the plane of the body, a little outward
+    pole = across.cross(dn).normalized() * (1 if kind == "f" else -1) + across * s * (0.06 if kind == "f" else 0.3)
+    if kind == "h":  # sitting folds the knees up beside the belly
+        fold = pose.get("_haunch", 0.0)
+        pole = pole * (1 - fold) + V(s * 0.35, -0.5, 1).normalized() * fold
+    side = (pole - dn * pole.dot(dn)).normalized()
+    x = (la * la - lb * lb + d.length_squared) / (2 * d.length)
+    knee = hip + dn * x + side * math.sqrt(max(0.0, la * la - x * x))
+    nr = (B_ - A).cross(C - B_)
+    n = (knee - hip).cross(want - knee)
+    par = top.to_3x3()
+    Ru = basis(knee - hip, n) @ basis(B_ - A, nr).inverted()
+    Rl = basis(want - knee, n) @ basis(C - B_, nr).inverted()
+    pose[up] = {"q": par.inverted() @ Ru}
+    pose[low] = {"q": Ru.inverted() @ Rl}
+    root = fk(pose, "root")
+    pose[foot] = {"q": root.to_3x3().inverted() @ R, "w": tuple(root.inverted() @ want - C)}
+
+
+def finish(pose):
+    for i, to in enumerate(pose.get("_tail", ())):
+        point(pose, CHAIN[i], TAIL_REST[i], to)
+    if "_head" in pose:
+        face(pose, "head", qarm(pose["_head"]))
+    sway = pose.get("lantern", {}).get("r", (0, 0, 0))
+    point(pose, "lantern", V(0, -0.012, -0.06), qarm(sway) @ Vector(pose.get("_lamp", (0, 0, -1))))
+    pose["lantern"]["r"] = (0, 0, 0)
+    root = fk(pose, "root")
+    for (kind, s), (toe, tilt, yaw) in pose.get("_feet", {}).items():
+        R = qarm((tilt, 0, yaw))
+        if pose.get("_rolled"):  # feet that ride with the body, off the ground
+            toe, R = root @ Vector(toe), root.to_3x3() @ R
+        leg(pose, kind, s, Vector(toe), R)
+    return pose
 
 
 def apply(pose):
     for pb in rig.pose.bones:
-        pb.rotation_quaternion = (1, 0, 0, 0)
-        pb.location = (0, 0, 0)
-    for bn, val in pose.items():
-        pb = rig.pose.bones[bn]
-        if "r" in val:
-            R = REST[bn]
-            pb.rotation_quaternion = (R.inverted() @ qarm(val["r"]) @ R).to_quaternion()
-        if "w" in val:
-            pb.location = REST[bn].inverted() @ Vector(val["w"])
+        d = pose.get(pb.name, {})
+        R = REST[pb.name]
+        turn = qarm(d.get("r", (0, 0, 0))) @ d.get("q", I3)
+        pb.rotation_quaternion = (R.inverted() @ turn @ R).to_quaternion()
+        pb.location = R.inverted() @ Vector(d.get("w", (0, 0, 0)))
 
 
-ANKLE = {k: j[2] for k, j in LEG.items()}  # where each IK target rests (wrist, hock)
+def paw(pose, kind, s, dy=0.0, dz=0.0, dx=0.0, tilt=0.0, yaw=0.0):
+    """Stand a foot this far from its rest place (dx outward), tipped (+ heel up and over the toes) and turned."""
+    pose.setdefault("_feet", {})[(kind, s)] = (TOE[(kind, s)] + V(s * dx, dy, dz), tilt, s * yaw)
 
 
-def paw(pose, kind, s, dy=0.0, dz=0.0, dx=0.0, tilt=0.0):
-    """Put a foot: offset from where it stands, and tip it (+ toes down/back)."""
-    bn = f"{'paw' if kind == 'f' else 'foot'}{s}"
-    root = Vector(pose.get("root", {}).get("w", (0, 0, 0)))
-    j = LEG[(kind, s)]
-    # tipping turns the foot about its toes' end, so the sole stays on the ground
-    toe = j[3] + V(0, -0.02, -0.014)
-    moved = toe + qarm((tilt, 0, 0)) @ (j[2] - toe)
-    d = pose.setdefault(bn, {})
-    d["w"] = tuple(moved + V(dx, dy, dz) - j[2] - root)
-    d["r"] = (tilt, 0, 0)
+# Standing it is up on its legs: rump level with the shoulders, hind feet a little back
+HIND_DY, HIND_TILT = 0.018, 7
+
+
+def tall(pose, k=1.0, drop=0.0):
+    add(pose, "root", w=(0, 0, 0.012 * k - drop))
+    add(pose, "hips", r=(4 * k, 0, 0))
+    add(pose, "chest", r=(-3 * k, 0, 0))
+    return pose
 
 
 def stand_feet(pose):
     for s in (-1, 1):
         paw(pose, "f", s)
-        paw(pose, "h", s)
+        paw(pose, "h", s, dy=HIND_DY, tilt=HIND_TILT)
 
 
 def smooth(u):
@@ -837,14 +922,50 @@ def curve(f, pts):
     return pts[-1][1]
 
 
+GROUPS = {g.index: g.name for g in mesh.vertex_groups}
+VG = [max(((g.weight, GROUPS[g.group]) for g in v.groups), default=(0, ""))[1] for v in mesh.data.vertices]
+TORSO = {"hips", "mid", "chest"}
+LOW = {}
+
+
+def lowest(pose):
+    """How low each part of the skin comes in a finished pose."""
+    rig.animation_data.action = None  # or it would pose the rig instead
+    apply(pose)
+    bpy.context.view_layer.update()
+    ev = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    low = {}
+    for v, g in zip(ev.data.vertices, VG):
+        if v.co.z < low.get(g, 9):
+            low[g] = v.co.z
+    return low
+
+
+def rest_on(build, bones, z=0.002, steps=5):
+    """How far to lower a pose for these parts to rest on the ground (the skin shifts as the legs fold, so step up to it)."""
+    drop = 0.0
+    for _ in range(steps):
+        low = lowest(finish(build(drop)))
+        drop += min(low[b] for b in bones if b in low) - z
+    return drop
+
+
 CLIPS = {}
 
 
 def make(name, N, fn, loop=True):
-    poses = [fn(f, f / N) for f in range(N)]
+    OVER[0] = 0.0
+    poses = [finish(fn(f, f / N)) for f in range(N)]
+    over = OVER[0]
     act = bpy.data.actions.new(name)
     act.use_fake_user = True
-    poses.append(poses[0] if loop else fn(N, 1.0))
+    poses.append(poses[0] if loop else finish(fn(N, 1.0)))
+    rig.animation_data.action = None
+    worst = {}
+    for pose in poses[:: max(1, N // 12)]:
+        for g, z in lowest(pose).items():
+            worst[g] = min(worst.get(g, 9), z)
+    LOW[name] = ({g: round(z * 1000) for g, z in worst.items() if z < -0.006}, round(over * 1000))
     last = {}
     for i, pose in enumerate(poses):
         rig.animation_data.action = act
@@ -871,10 +992,27 @@ def breathe(pose, t, n=2, k=1.0):
 
 
 def tail(pose, up=0.0, side=0.0, lag=0.0, curl=0.0):
-    """side + swings the tail toward its left (+x)."""
-    for i, bn in enumerate(("tail1", "tail2", "tail3", "tail4")):
+    """The tail carried high, its own shape; side + swings it toward its left (+x)."""
+    for i, bn in enumerate(CHAIN):
         k = (1.0, 0.7, 0.5, 0.35)[i]
         add(pose, bn, r=(up * (1 if i == 0 else 0) + curl * (i > 0), 0, -(side + lag * i) * k))
+
+
+def tail_down(pose, sweep=0.0, lag=0.0, k=1.0):
+    """The tail let down to lie along the ground in an easy curve, tip and light lifted. k 0 carries it high instead."""
+    hips = fk(pose, "hips")
+    z = (hips @ TAIL[0]).z
+    dirs = []
+    for i, (x, y, up) in enumerate(((0.12, 1.0, 0), (0.45, 0.9, 0), (0.75, 0.68, 0.1), (0.55, -0.1, 0.9))):
+        long = TAIL_REST[i].length
+        if i < 2:
+            up = max(-0.8, min(0.1, (0.034 - z) / long))
+        flat = V(x, y, 0).normalized() * math.sqrt(1 - up * up) if i < 3 else V(x, y, 0)
+        d = Matrix.Rotation(D(-(sweep + lag * i)), 3, "Z") @ (flat + V(0, 0, up)).normalized()
+        z += d.z * long
+        high = hips.to_3x3() @ TAIL_REST[i].normalized()
+        dirs.append((high * (1 - k) + d * k + V(1e-4, 0, 0)).normalized())
+    pose["_tail"] = dirs
 
 
 def ears(pose, back=0.0, out=0.0, tip=0.0, left=0.0, right=0.0):
@@ -899,13 +1037,28 @@ def mouth(pose, k):
     add(pose, "jaw", r=(20 * k, 0, 0))
 
 
+def reach_nose(build, z, bone="neck"):
+    """The neck pitch that brings the nose to height z in the pose `build(pitch)` makes."""
+    lo, hi = -20.0, 130.0
+    for _ in range(24):
+        m = (lo + hi) / 2
+        if (fk(finish(build(m)), "head") @ NOSE).z > z:
+            lo = m
+        else:
+            hi = m
+    return (lo + hi) / 2
+
+
+# ------------------------------------------------------------------ clips
 # stand: alert and easy, breathing, little looks about, ears turning, tail swaying, a pant now and then
 def stand(f, t):
-    pose = P()
+    pose = tall(P())
     breathe(pose, t, 3)
     yaw = curve(f, [(0, 0), (30, 0), (40, 16), (66, 16), (78, -12), (104, -12), (116, 0), (150, 0)])
     add(pose, "neck", r=(0, 0, yaw * 0.4))
     add(pose, "head", r=(curve(f, [(0, 0), (44, -5), (80, 4), (120, 0)]), yaw * 0.25, yaw * 0.6))
+    # weight shifting from one side to the other
+    add(pose, "root", w=(0.006 * math.sin(TAU * t), 0, 0))
     ears(pose, left=curve(f, [(0, 0), (50, 0), (54, -14), (62, 0)]), right=curve(f, [(0, 0), (90, 0), (94, 16), (104, 0)]))
     tail(pose, side=10 * math.sin(TAU * t * 3), lag=5 * math.sin(TAU * t * 3 - 1.1))
     pant = curve(f, [(0, 0), (110, 0), (118, 1), (140, 1), (149, 0)])
@@ -918,30 +1071,37 @@ def stand(f, t):
 make("stand", 150, stand)
 
 
-def seated(k=1.0):
-    pose = P()
-    add(pose, "root", w=(0, 0.012 * k, -0.098 * k))
-    add(pose, "hips", r=(-30 * k, 0, 0))
-    add(pose, "mid", r=(-7 * k, 0, 0))
-    add(pose, "chest", r=(-6 * k, 0, 0))
-    add(pose, "neck", r=(20 * k, 0, 0))
-    add(pose, "head", r=(18 * k, 0, 0))
+# sitting: rump on the ground, back sloping up, haunches folded either side with the hind feet flat beside them,
+# forelegs straight under the shoulders, tail lying round behind
+def sat(k=1.0, drop=0.0):
+    pose = tall(P(), 1 - k)
+    add(pose, "root", w=(0, -0.045 * k, -drop * k))
+    add(pose, "hips", r=(-54 * k, 0, 0))
+    add(pose, "mid", r=(4 * k, 0, 0))
+    add(pose, "chest", r=(6 * k, 0, 0))
+    add(pose, "neck", r=(16 * k, 0, 0))
     for s in (-1, 1):
-        paw(pose, "f", s, dy=0.012 * k)
-        paw(pose, "h", s, dy=-0.085 * k, dx=s * 0.022 * k, dz=-0.022 * k, tilt=-48 * k)
-    add(pose, "tail1", r=(-22 * k, 0, 0))
+        paw(pose, "f", s, dy=0.066 * k, dx=-0.006 * k)
+        paw(pose, "h", s, dy=-0.088 * k + HIND_DY * (1 - k), dx=0.03 * k, dz=0.016 * k, tilt=-56 * k + HIND_TILT * (1 - k), yaw=14 * k)
+    tail_down(pose, k=k)
+    pose["_haunch"] = smooth(k * 1.6)
     return pose
+
+
+SIT = rest_on(lambda d: sat(1, d), {"hips"})
+print("RESULT sit drop", round(SIT, 3))
+seated = lambda k=1.0: sat(k, SIT)
 
 
 def sit(f, t):
     pose = seated()
     breathe(pose, t, 3)
-    tilt = curve(f, [(0, 0), (30, 0), (38, 16), (70, 16), (80, 0), (150, 0)])
-    yaw = curve(f, [(0, 0), (90, 0), (100, 22), (128, 22), (140, 0)])
-    add(pose, "head", r=(0, tilt, yaw * 0.6))
+    tilt = curve(f, [(0, 0), (30, 0), (38, 14), (70, 14), (80, 0), (150, 0)])
+    yaw = curve(f, [(0, 0), (90, 0), (100, 24), (128, 24), (140, 0)])
     add(pose, "neck", r=(0, 0, yaw * 0.4))
+    pose["_head"] = (2 + 1.5 * math.sin(TAU * t * 3), tilt, yaw)
     ears(pose, left=-tilt * 0.6, right=curve(f, [(0, 0), (112, 0), (116, 18), (126, 0)]))
-    tail(pose, side=16 * math.sin(TAU * t * 2), lag=8 * math.sin(TAU * t * 2 - 1))
+    tail_down(pose, sweep=9 * math.sin(TAU * t * 2), lag=4 * math.sin(TAU * t * 2 - 1))
     blink(pose, f, 55, 118)
     return pose
 
@@ -949,24 +1109,34 @@ def sit(f, t):
 make("sit", 150, sit)
 
 
-def lying(k=1.0):
+# lying: down on its chest with the forelegs stretched out, hips rolled over onto one haunch, hind feet to the side
+def lain(drop=0.0):
     pose = P()
-    add(pose, "root", w=(0, 0, -0.176 * k))
-    add(pose, "neck", r=(-4 * k, 0, 0))
-    for s in (-1, 1):
-        paw(pose, "f", s, dy=-0.115 * k, dz=0.0, dx=s * 0.008 * k, tilt=-6 * k)
-        paw(pose, "h", s, dy=-0.07 * k, dx=s * 0.04 * k, dz=-0.008 * k, tilt=-52 * k)
-    add(pose, "tail1", r=(14 * k, 0, 0))
+    add(pose, "root", w=(0, 0.02, -drop))
+    face(pose, "hips", qarm((-12, 30, 10)))
+    face(pose, "mid", qarm((-9, 16, 4)))
+    face(pose, "chest", qarm((-4, 3, 0)))
+    add(pose, "neck", r=(6, 0, 0))
+    paw(pose, "f", 1, dy=-0.10, dx=-0.004, dz=0.008, tilt=-26)
+    paw(pose, "f", -1, dy=-0.078, dx=0.004, dz=0.008, tilt=-26, yaw=8)
+    paw(pose, "h", 1, dy=-0.10, dx=0.0, dz=0.016, tilt=-62, yaw=16)
+    paw(pose, "h", -1, dy=-0.05, dx=0.075, dz=0.018, tilt=-66, yaw=42)
+    tail_down(pose)
     return pose
 
 
+LIE = rest_on(lain, TORSO, 0.009)
+print("RESULT lie drop", round(LIE, 3))
+
+
 def lie(f, t):
-    pose = lying()
+    pose = lain(LIE)
     breathe(pose, t, 3, 0.8)
-    yaw = curve(f, [(0, 0), (40, 0), (52, 14), (86, 14), (98, -10), (130, -10), (142, 0)])
-    add(pose, "head", r=(curve(f, [(0, 0), (60, 4), (110, -3), (150, 0)]), 0, yaw))
-    tail(pose, side=10 * math.sin(TAU * t * 2), lag=6 * math.sin(TAU * t * 2 - 1))
-    ears(pose, back=4)
+    yaw = curve(f, [(0, 0), (40, 0), (52, 16), (86, 16), (98, -12), (130, -12), (142, 0)])
+    add(pose, "neck", r=(0, 0, yaw * 0.4))
+    pose["_head"] = (curve(f, [(0, 3), (60, 7), (110, 0), (150, 3)]), yaw * 0.2, yaw)
+    tail_down(pose, sweep=7 * math.sin(TAU * t * 2), lag=4 * math.sin(TAU * t * 2 - 1))
+    ears(pose, back=5)
     blink(pose, f, 30, 108)
     return pose
 
@@ -974,26 +1144,35 @@ def lie(f, t):
 make("lie", 150, lie)
 
 
-# sleep: curled round in the nest, chin on its paws, tail wrapped to its nose, slow breathing and a dreaming kick
+# sleep: curled right round on one side, nose to tail, feet tucked into the middle, slow breathing and a dreaming kick
+def curled(drop=0.0, neck=70.0, br=0.0, tw=0.0):
+    pose = P()
+    add(pose, "root", w=(-0.085, -0.06, -drop))
+    face(pose, "hips", qarm((0, -38, -12)))
+    face(pose, "mid", qarm((0, -36 + 1.5 * br, 32)))
+    face(pose, "chest", qarm((4, -26 + 1.5 * br, 76)))
+    face(pose, "neck", qarm((neck, -8, 122)))
+    pose["_head"] = (12, 6, 168)
+    o = V(-0.085, -0.06, 0)
+    feet = pose["_feet"] = {}
+    feet[("f", 1)] = (o + V(0.150, -0.030, 0.014), -20, 104)
+    feet[("f", -1)] = (o + V(0.125, -0.085, 0.012), -20, 92)
+    feet[("h", -1)] = (o + V(0.150, 0.012 - 0.012 * tw, 0.028), -60, 52)
+    feet[("h", 1)] = (o + V(0.140, 0.048 - 0.02 * tw, 0.05 + 0.006 * tw), -58, 56)
+    pose["_tail"] = [V(0.72, 0.66, -0.3), V(0.98, 0.22, -0.02), V(0.86, -0.5, 0.0), V(0.42, -0.9, 0.0)]
+    pose["_lamp"] = (0.1, -0.98, -0.12)
+    return pose
+
+
+CURL = rest_on(curled, TORSO)
+CHIN = reach_nose(lambda n: curled(CURL, n), 0.062)
+print("RESULT curl drop", round(CURL, 3), "neck", round(CHIN, 1))
+
+
 def sleep(f, t):
-    pose = lying()
-    br = math.sin(TAU * t * 2)
-    add(pose, "root", w=(0, 0, 0.0016 * br))
-    add(pose, "mid", r=(-1.2 * br, 4, 22))
-    add(pose, "chest", r=(5 - 1.4 * br, 6, 26))
-    add(pose, "neck", r=(30, 8, 34))
-    add(pose, "head", r=(8, 14, 36))
-    # tail round the other way to meet its nose
-    add(pose, "tail1", r=(-6, 0, -62))
-    add(pose, "tail2", r=(-24, 0, -54))
-    add(pose, "tail3", r=(-44, 0, -46))
-    add(pose, "tail4", r=(-30, 0, -28))
-    for s in (-1, 1):
-        d = pose[f"paw{s}"]["w"]
-        pose[f"paw{s}"]["w"] = (d[0] + 0.045, d[1] + 0.02, d[2])
     tw = curve(f, [(80, 0), (83, 1), (86, 0), (90, 0.7), (94, 0)])
-    ears(pose, back=34 + 10 * tw, out=8, tip=-6)
-    add(pose, "foot-1", w=(0, -0.016 * tw, 0.012 * tw))
+    pose = curled(CURL, CHIN, math.sin(TAU * t * 2), tw)
+    ears(pose, back=62 + 10 * tw, out=10, tip=10)
     lids(pose, 1)
     mouth(pose, 0.1 * tw)
     return pose
@@ -1002,108 +1181,159 @@ def sleep(f, t):
 make("sleep", 150, sleep)
 
 
-# ---- gaits: each paw is planted while the body passes over it, then swings forward in an arc
-def gait(N, phases, duty, reach, lift, bob, bobs, pitch, flex, neck, ear, wag, tongue):
+# ---- gaits: each paw is planted while the body passes over it, then folds and swings forward
+def step_foot(pose, kind, s, q, duty, front, back, lift, fold=52):
+    base, lean = (0.0, 0.0) if kind == "f" else (HIND_DY, HIND_TILT)
+    if q < duty:  # planted: from in front to behind, the heel rolling up over the toes at the end
+        u = q / duty
+        y, z, tilt = front + (back - front) * u, 0.0, curve(u, [(0, -8), (0.2, 0), (0.6, 4), (1, 26)])
+    else:
+        u = (q - duty) / (1 - duty)
+        y = back + (front - back) * smooth(u)
+        if kind == "h":  # the hock folds, the foot itself skims
+            lift, fold = lift * 0.35, fold * 0.5
+        z = lift * math.sin(math.pi * min(1, u * 1.05)) if u < 0.95 else 0.0
+        tilt = curve(u, [(0, 26), (0.35, fold), (0.8, 4), (1, -8)])
+    paw(pose, kind, s, dy=base + y, dz=z, tilt=lean + tilt)
+
+
+def gait(phases, duty, reach, lift, drop, bob, pitch, sway, neck, ear, wag, tongue):
     def fn(f, t):
-        pose = P()
-        add(pose, "root", w=(0, 0, bob * (math.cos(TAU * bobs * t) - 0.3)))
-        rock = math.sin(TAU * bobs * t)
-        add(pose, "hips", r=(pitch * rock + flex * math.sin(TAU * t + 0.6), 0, 2.5 * math.sin(TAU * t) * (bobs == 2)))
-        add(pose, "mid", r=(-flex * 0.9 * math.sin(TAU * t + 0.6), 0, -2.5 * math.sin(TAU * t) * (bobs == 2)))
-        add(pose, "chest", r=(-pitch * 0.6 * rock - flex * 0.8 * math.sin(TAU * t + 0.6), 0, 0))
-        add(pose, "neck", r=(neck - pitch * 0.3 * rock + flex * 0.5 * math.sin(TAU * t + 0.6), 0, 0))
-        add(pose, "head", r=(-neck * 0.6 - pitch * 0.4 * math.sin(TAU * bobs * t - 0.8), 0, 0))
+        pose = tall(P(), 1, drop)
+        beat = math.sin(TAU * 2 * t)
+        add(pose, "root", w=(0, 0, bob * math.cos(TAU * 2 * t)))
+        # hips and shoulders swing against each other, and roll toward the leg that carries
+        turn = math.sin(TAU * t)
+        add(pose, "hips", r=(pitch * beat, 1.6 * sway * math.cos(TAU * t), 1.3 * sway * turn))
+        add(pose, "mid", r=(0, -1.2 * sway * math.cos(TAU * t), -1.6 * sway * turn))
+        add(pose, "chest", r=(-pitch * beat, -1.2 * sway * math.cos(TAU * t), -1.0 * sway * turn))
+        add(pose, "neck", r=(neck, 0, sway * turn * 0.8))
+        pose["_head"] = (2 + pitch * 1.4 * math.sin(TAU * 2 * t - 0.9), 0, 0)
         for (kind, s), ph in phases.items():
-            q = (t + ph) % 1
-            if q < duty:  # stance: the paw travels back under the body
-                u = q / duty
-                y = -reach + 2 * reach * u
-                z, tilt = 0.0, 16 * step(0.7, 1.0, u)
-            else:
-                u = (q - duty) / (1 - duty)
-                y = reach - 2 * reach * smooth(u)
-                z = lift * math.sin(math.pi * u)
-                tilt = curve(u, [(0, 16), (0.3, 46), (0.75, -12), (1, 0)])
-            paw(pose, kind, s, dy=y, dz=z, tilt=tilt)
-        ears(pose, back=ear + 7 * math.sin(TAU * bobs * t - 1.0), tip=8 * math.sin(TAU * bobs * t - 2.0))
-        tail(pose, up=-6 + 4 * rock, side=wag * math.sin(TAU * t), lag=wag * 0.5 * math.sin(TAU * t - 1))
+            step_foot(pose, kind, s, (t + ph) % 1, duty, -reach, reach, lift)
+        ears(pose, back=ear + 5 * math.sin(TAU * 2 * t - 1.0), tip=7 * math.sin(TAU * 2 * t - 2.0))
+        tail(pose, up=-4 + 3 * beat, side=wag * turn, lag=wag * 0.5 * math.sin(TAU * t - 1))
         mouth(pose, tongue)
         return pose
 
     return fn
 
 
-# leg phases: walk (one at a time), trot (diagonal pairs), run (hind legs together, then front)
-make("walk", 14, gait(14, {("h", 1): 0.0, ("f", 1): 0.75, ("h", -1): 0.5, ("f", -1): 0.25}, 0.6, 0.075, 0.035,
-                      0.005, 2, 1.2, 0.0, 2, 0, 9, 0.0))
-make("trot", 10, gait(10, {("h", 1): 0.0, ("f", -1): 0.0, ("h", -1): 0.5, ("f", 1): 0.5}, 0.42, 0.11, 0.055,
-                      0.012, 2, 2.0, 0.0, -2, 8, 10, 0.5))
-make("run", 10, gait(10, {("h", 1): 0.0, ("h", -1): 0.9, ("f", 1): 0.48, ("f", -1): 0.4}, 0.3, 0.14, 0.085,
-                     0.022, 1, 6.0, 11.0, 4, 34, 6, 0.8))
+# walk (one foot at a time) and trot (diagonal pairs) cover the ground at the sim's 0.9 and 2.4 m/s, so planted feet
+# do not slide: reach = speed x planted time / 2
+make("walk", 12, gait({("h", 1): 0.0, ("f", 1): 0.75, ("h", -1): 0.5, ("f", -1): 0.25}, 0.58, 0.104, 0.036,
+                      0.016, 0.003, 0.8, 1.8, 6, 0, 8, 0.0))
+make("trot", 8, gait({("h", 1): 0.0, ("f", -1): 0.0, ("h", -1): 0.5, ("f", 1): 0.5}, 0.36, 0.115, 0.055,
+                     0.024, 0.008, 1.2, 1.0, 4, 8, 9, 0.5))
 
 
-# sniff: nose to the ground, casting left and right, tail up and busy
-def nose_down(k=1.0):
-    pose = P()
-    add(pose, "root", w=(0, 0, -0.03 * k))
-    add(pose, "chest", r=(14 * k, 0, 0))
-    add(pose, "neck", r=(42 * k, 0, 0))
-    add(pose, "head", r=(8 * k, 0, 0))
-    add(pose, "hips", r=(3 * k, 0, 0))
+# run: a gallop. The back rounds as the hind feet reach under, then the whole body opens out as the forefeet reach
+def run(f, t):
+    pose = tall(P(), 1, 0.02)
+    g = math.cos(TAU * (t - 0.93))
+    add(pose, "root", w=(0, 0, 0.012 * math.cos(TAU * 2 * (t - 0.93)) - 0.012 * g))
+    rock = 5 * math.sin(TAU * (t - 0.05))  # up in front as the hind feet drive, down onto the forefeet
+    add(pose, "hips", r=(-15 * g - rock, 0, 0))
+    add(pose, "mid", r=(13 * g, 0, 0))
+    add(pose, "chest", r=(9 * g, 0, 0))
+    add(pose, "neck", r=(20 - 8 * g + rock * 0.6, 0, 0))
+    pose["_head"] = (4 - 3 * g, 0, 0)
+    for (kind, s), ph in {("h", 1): 0.0, ("h", -1): 0.92, ("f", 1): 0.5, ("f", -1): 0.4}.items():
+        front, back = (-0.16, 0.12) if kind == "f" else (-0.18, 0.14)
+        step_foot(pose, kind, s, (t + ph) % 1, 0.26, front, back, 0.085, 70)
+    ears(pose, back=34 + 8 * math.sin(TAU * t - 1.0), tip=10 * math.sin(TAU * t - 2.0))
+    tail(pose, up=-20 + 8 * g, side=5 * math.sin(TAU * t), curl=-10)
+    mouth(pose, 0.8)
     return pose
 
 
-def sniff(f, t):
-    pose = nose_down()
-    sweep = math.sin(TAU * t)
-    add(pose, "neck", r=(3 * math.sin(TAU * t * 4), 0, 18 * sweep))
-    add(pose, "head", r=(4 * math.sin(TAU * f / 6), 0, 14 * math.sin(TAU * t - 0.5)))
-    add(pose, "chest", r=(0, 0, 6 * sweep))
-    stand_feet(pose)
+make("run", 9, run)
+
+
+# sniff: legs nearly straight, neck reaching down, nose just off the ground and casting left and right
+def nosing(neck, k=1.0, pitch=62, drop=0.014):
+    pose = tall(P(), 1, drop * k)
+    add(pose, "hips", r=(5 * k, 0, 0))
+    add(pose, "chest", r=(9 * k, 0, 0))
+    add(pose, "neck", r=(neck * k, 0, 0))
+    pose["_head"] = (pitch * k, 0, 0)
     for s in (-1, 1):
-        step_ = max(0.0, math.sin(TAU * t * 2 + (0 if s > 0 else math.pi)))
-        paw(pose, "f", s, dy=-0.02 * step_, dz=0.02 * step_)
-    ears(pose, back=-14, tip=-8)
-    tail(pose, up=-20, side=22 * math.sin(TAU * t * 4), lag=9 * math.sin(TAU * t * 4 - 1))
+        paw(pose, "f", s, dy=0.012 * k)
+        paw(pose, "h", s, dy=HIND_DY, tilt=HIND_TILT)
+    return pose
+
+
+SNIFF = reach_nose(nosing, 0.026)
+
+
+def sniff(f, t):
+    pose = nosing(SNIFF)
+    sweep = math.sin(TAU * t)
+    add(pose, "neck", r=(-3 + 3 * math.sin(TAU * t * 4), 0, 0))
+    add(pose, "chest", r=(0, 0, 12 * sweep))
+    pose["_head"] = (62 + 3 * math.sin(TAU * f / 6), 0, 30 * math.sin(TAU * t - 0.3))
+    for s in (-1, 1):
+        up = max(0.0, math.sin(TAU * t * 2 + (0 if s > 0 else math.pi)))
+        paw(pose, "f", s, dy=0.012 - 0.02 * up, dz=0.02 * up, tilt=20 * up)
+    ears(pose, back=52, out=8, tip=14)
+    tail(pose, up=4, side=20 * math.sin(TAU * t * 4), lag=8 * math.sin(TAU * t * 4 - 1))
     return pose
 
 
 make("sniff", 60, sniff)
 
 
-# dig: front end down, forepaws flicking soil back in turn, stopping once to poke its nose in
-def dig(f, t):
+# dig: chest low and rump high, forepaws raking soil back under it in turn, stopping once to push its nose in
+def digging(neck, pitch=48):
     pose = P()
-    digging = 1 - curve(f, [(0, 0), (34, 0), (40, 1), (52, 1), (60, 0)])
-    add(pose, "root", w=(0, 0, -0.052))
-    add(pose, "hips", r=(10, 0, 4 * digging * math.sin(TAU * f / 12)))
-    add(pose, "chest", r=(12, 0, 0))
-    add(pose, "neck", r=(22 + 20 * (1 - digging), 0, 0))
-    add(pose, "head", r=(6 + 6 * (1 - digging), 0, 6 * math.sin(TAU * f / 30)))
+    add(pose, "root", w=(0, 0.03, 0.006))
+    add(pose, "hips", r=(17, 0, 0))
+    add(pose, "mid", r=(4, 0, 0))
+    add(pose, "chest", r=(2, 0, 0))
+    add(pose, "neck", r=(neck, 0, 0))
+    pose["_head"] = (pitch, 0, 0)
+    stand_feet(pose)
+    return pose
+
+
+DIG, POKE = reach_nose(digging, 0.075), reach_nose(lambda n: digging(n, 60), 0.022)
+
+
+def dig(f, t):
+    go = 1 - curve(f, [(0, 0), (34, 0), (40, 1), (52, 1), (60, 0)])
+    pose = digging(DIG * go + POKE * (1 - go), 60 - 12 * go)
+    rake = math.sin(TAU * f / 10)
+    add(pose, "chest", r=(0, 4 * go * rake, 0))
+    add(pose, "hips", r=(0, -2 * go * rake, 3 * go * rake))
+    pose["_head"] = (60 - 12 * go + 2 * rake * go, 0, 7 * math.sin(TAU * f / 30))
     for s, off in ((-1, 0.0), (1, 0.5)):
         q = (f / 10 + off) % 1
-        if q < 0.55:
-            y, z, tilt = -0.07 + 0.09 * smooth(q / 0.55), 0.0, 26 * (q / 0.55)
+        if q < 0.5:
+            u = q / 0.5
+            y, z, tilt = -0.055 + 0.115 * smooth(u), 0.0, 6 + 34 * u
         else:
-            u = (q - 0.55) / 0.45
-            y, z, tilt = 0.02 - 0.09 * smooth(u), 0.05 * math.sin(math.pi * u), 34 * (1 - u)
-        paw(pose, "f", s, dy=y * digging - 0.03, dz=z * digging, tilt=tilt * digging)
-        paw(pose, "h", s, dx=s * 0.014)
-    ears(pose, back=18 * digging - 8 * (1 - digging))
-    tail(pose, up=-26, side=14 * math.sin(TAU * f / 20), lag=6 * math.sin(TAU * f / 20 - 1))
+            u = (q - 0.5) / 0.5
+            y, z, tilt = 0.06 - 0.115 * smooth(u), 0.045 * math.sin(math.pi * u), 40 - 34 * u
+        paw(pose, "f", s, dy=y * go - 0.02 * (1 - go), dz=z * go, tilt=tilt * go, dx=-0.012 * go)
+        paw(pose, "h", s, dy=HIND_DY + 0.03, dx=0.016, tilt=HIND_TILT)
+    ears(pose, back=48, tip=12)
+    tail(pose, up=6, side=14 * math.sin(TAU * f / 20), lag=6 * math.sin(TAU * f / 20 - 1))
     return pose
 
 
 make("dig", 60, dig)
 
 
-# drop: bows its head into the nest, lets go, and comes up pleased
+# drop: bows its head over the nest's rim, lets go, and comes up pleased
+DROP = reach_nose(lambda n: nosing(n, 1, 52, 0.012), 0.1)
+
+
 def drop(f, t):
     w = curve(f, [(0, 0), (14, 1), (26, 1), (42, 0)])
-    pose = nose_down(w * 0.92)
-    mouth(pose, curve(f, [(0, 0), (16, 0), (20, 1), (30, 0.2), (42, 0.5)]))
-    stand_feet(pose)
-    tail(pose, up=-10 * w, side=18 * math.sin(TAU * f / 14), lag=8 * math.sin(TAU * f / 14 - 1))
+    pose = nosing(DROP, w, 52, 0.012)
+    mouth(pose, curve(f, [(0, 0), (16, 0), (20, 0.8), (30, 0.2), (42, 0.5)]))
+    ears(pose, back=44 * w, tip=12 * w)
+    tail(pose, up=4 * w, side=18 * math.sin(TAU * f / 14), lag=8 * math.sin(TAU * f / 14 - 1))
     return pose
 
 
@@ -1112,41 +1342,41 @@ make("drop", 42, drop, loop=False)
 
 # bow: the morning stretch, elbows to the ground and rump high, with a great yawn, then up again
 def bow(f, t):
-    pose = P()
     a = curve(f, [(0, 0), (16, 1), (44, 1), (60, 0)])
-    add(pose, "root", w=(0, 0.02 * a, -0.02 * a))
-    add(pose, "hips", r=(16 * a, 0, 0))
+    pose = tall(P(), 1 - a)
+    add(pose, "root", w=(0, 0.035 * a, 0.006 * a))
+    add(pose, "hips", r=(25 * a, 0, 0))
     add(pose, "mid", r=(8 * a, 0, 0))
-    add(pose, "chest", r=(10 * a, 0, 0))
-    add(pose, "neck", r=(-22 * a, 0, 0))
-    add(pose, "head", r=(-18 * a, 0, 0))
-    for s in (-1, 1):
-        paw(pose, "f", s, dy=-0.12 * a, tilt=-4 * a)
-        paw(pose, "h", s, dy=0.01 * a)
+    add(pose, "chest", r=(-4 * a, 0, 0))
+    add(pose, "neck", r=(-14 * a, 0, 0))
     y = curve(f, [(0, 0), (18, 0), (28, 1), (38, 1), (46, 0)])
+    pose["_head"] = (-10 * a - 8 * y, 0, 0)
+    for s in (-1, 1):
+        paw(pose, "f", s, dy=-0.10 * a, tilt=-22 * a, dx=0.004 * a)
+        paw(pose, "h", s, dy=HIND_DY + 0.03 * a, tilt=HIND_TILT + 6 * a)
     mouth(pose, 1.5 * y)
     lids(pose, min(1.0, y * 1.2))
     ears(pose, back=26 * a, tip=10 * a)
-    tail(pose, up=-24 * a, side=12 * a * math.sin(TAU * f / 18), lag=6 * a * math.sin(TAU * f / 18 - 1))
+    tail(pose, up=-14 * a, side=12 * a * math.sin(TAU * f / 18), lag=6 * a * math.sin(TAU * f / 18 - 1))
     return pose
 
 
 make("bow", 60, bow, loop=False)
 
 
-# shake: a whole-body shake from the head back, ears flapping
+# shake: a whole-body shake that runs from the head back to the tail, feet braced, ears flapping
 def shake(f, t):
-    pose = P()
+    pose = tall(P(), 1, 0.008)
     k = curve(f, [(0, 0), (4, 1), (22, 0.8), (36, 0)])
 
     def q(lag):
         return math.sin(TAU * f / 6 - lag) * k
 
-    add(pose, "head", r=(6 * k, 30 * q(0), 8 * q(0.4)))
-    add(pose, "neck", r=(8 * k, 14 * q(0.5), 0))
-    add(pose, "chest", r=(0, 14 * q(1.2), 0))
-    add(pose, "mid", r=(0, 8 * q(1.8), 0))
     add(pose, "hips", r=(0, -12 * q(2.6), 6 * q(2.6)))
+    add(pose, "mid", r=(0, 8 * q(1.8), 0))
+    add(pose, "chest", r=(0, 14 * q(1.2), 0))
+    add(pose, "neck", r=(12 * k, 14 * q(0.5), 0))
+    add(pose, "head", r=(4 * k, 30 * q(0), 8 * q(0.4)))
     for s in (-1, 1):
         add(pose, f"ear{s}", r=(14 * k, 38 * q(1.6) + s * 20 * k, 0))
         add(pose, f"eartip{s}", r=(10 * k, 36 * q(2.4), 0))
@@ -1154,29 +1384,33 @@ def shake(f, t):
     if 3 <= f <= 28:
         lids(pose, 0.95)
     stand_feet(pose)
+    for s in (-1, 1):
+        paw(pose, "f", s, dx=0.012 * min(1, k * 2))
+        paw(pose, "h", s, dy=HIND_DY, tilt=HIND_TILT, dx=0.014 * min(1, k * 2))
     return pose
 
 
 make("shake", 36, shake, loop=False)
 
 
-# scratch: sits and drums a hind foot behind its ear, head tipped to meet it
+# scratch: sits leaning onto one haunch, neck bent down to meet the hind foot drumming at it
 def scratch(f, t):
     w = curve(f, [(0, 0), (10, 1), (48, 1), (60, 0)])
-    pose = seated(w) if w > 0 else P()
-    if w == 0:
-        stand_feet(pose)
+    pose = seated(w)
     drum = math.sin(TAU * f / 4.5) if 12 <= f <= 46 else 0
-    add(pose, "neck", r=(6 * w, -10 * w, -12 * w))
-    add(pose, "head", r=(8 * w + 2 * drum, -22 * w - 3 * drum, -14 * w))
-    add(pose, "hips", r=(0, 8 * w, 0))
+    add(pose, "hips", r=(0, 14 * w, 0))
+    add(pose, "mid", r=(8 * w, 0, -14 * w))
+    add(pose, "chest", r=(10 * w, -6 * w, -16 * w))
+    add(pose, "neck", r=(26 * w, -10 * w, -30 * w))
+    pose["_head"] = (14 * w + 2 * drum, -38 * w - 3 * drum, -62 * w)
     if w > 0:
-        d = pose["foot-1"]
-        d["w"] = tuple(Vector(d["w"]) + V(-0.04 * w, -0.035 * w, (0.22 + 0.022 * drum) * w))
-        d["r"] = (-62 * w - 46 * w - 12 * drum, 0, 0)
-    ears(pose, back=16 * w, out=4 * w, right=14 * w + 8 * drum)
+        itch = fk(pose, "neck") @ V(-0.075, -0.13, 0.33)
+        toe, tilt, yaw = pose["_feet"][("h", -1)]
+        lifted = itch + V(-0.004, 0.014 * drum, -0.014 * drum)
+        pose["_feet"][("h", -1)] = (toe.lerp(lifted, smooth(w)), tilt + (-30 - 10 * drum) * w, yaw)
+    ears(pose, back=16 * w, out=4 * w, right=10 * w + 8 * drum)
     if 12 <= f <= 46:
-        lids(pose, 0.85)
+        lids(pose, 1)
     mouth(pose, 0.35 * w)
     return pose
 
@@ -1184,49 +1418,71 @@ def scratch(f, t):
 make("scratch", 60, scratch, loop=False)
 
 
-# pet: leans up into your hand, eyes shut, tail thumping
+# pet: sitting, leans its head up into your hand, eyes shut, tail sweeping the ground
 def pet(f, t):
     pose = seated()
     press = math.sin(TAU * t)
-    add(pose, "neck", r=(-6 - 3 * press, 4 * press, 0))
-    add(pose, "head", r=(-8 - 5 * press, 12 * math.sin(TAU * t - 0.6), 6 * math.sin(TAU * t - 1)))
-    add(pose, "mid", r=(0, 2 * press, 0))
-    ears(pose, back=34 + 4 * press, out=10, tip=8)
+    add(pose, "mid", r=(0, 3 * press, 0))
+    add(pose, "neck", r=(-4 - 2 * press, 5 * press, 0))
+    pose["_head"] = (-12 - 4 * press, 12 * math.sin(TAU * t - 0.6), 6 * math.sin(TAU * t - 1))
+    ears(pose, back=30 + 4 * press, out=8, tip=8)
     lids(pose, 0.92)
-    mouth(pose, 0.55 + 0.1 * math.sin(TAU * t * 5))
-    tail(pose, side=34 * math.sin(TAU * t * 4), lag=14 * math.sin(TAU * t * 4 - 1))
+    mouth(pose, 0.12 + 0.05 * math.sin(TAU * t * 5))
+    tail_down(pose, sweep=26 * math.sin(TAU * t * 3), lag=8 * math.sin(TAU * t * 3 - 1))
     return pose
 
 
 make("pet", 60, pet)
 
 
-# belly: flops over onto its back for a rub, paws waving, then rolls up again
-def roll_to(pose, angle, height):
-    """Roll the whole animal about its own middle, which ends up `height` above the ground."""
+# belly: flops over onto its back for a rub, paws folded and waving, head lolling, then rolls up again
+def rolled(roll, w, wig=0.0, wave=0.0, drop=0.0):
+    pose = P()
     centre = V(0, 0.02, 0.27)
-    R = qarm((0, angle, 0))
-    add(pose, "root", r=(0, angle, 0), w=tuple(V(0, 0.02, height) - R @ centre))
+    R = qarm((0, roll, 0))
+    add(pose, "root", r=(0, roll, 0), w=tuple(V(0, 0.02, 0.27 - drop) - R @ centre))
+    pose["_rolled"] = True
+    # a loose curve through the back, hips falling to one side
+    add(pose, "hips", r=(0, 10 * w, 0))
+    add(pose, "mid", r=(5 * w, 0, 7 * w + 3 * wig))
+    add(pose, "chest", r=(2 * w, -8 * w, 7 * w))
+    for s in (-1, 1):
+        k = math.sin(wave + (0 if s > 0 else 2.0)) * w
+        pose.setdefault("_feet", {})[("f", s)] = (TOE[("f", s)] + V(s * 0.012, -0.03 + 0.01 * k, 0.115 + 0.012 * k) * w, (58 + 12 * k) * w, 0)
+        pose["_feet"][("h", s)] = (TOE[("h", s)] + V(s * 0.05, -0.03 - 0.012 * k, 0.085) * w, (30 + 10 * k) * w + HIND_TILT * (1 - w), 0)
+    return pose
+
+
+def flop(f, drop=0.0):
+    w = curve(f, [(0, 0), (12, 1), (118, 1), (135, 0)])  # folds its legs before it rolls
+    roll = curve(f, [(0, 0), (7, 0), (26, 172), (104, 172), (124, 0)])
+    back = smooth((roll - 50) / 110)
+    wig = math.sin(TAU * f / 22) * back
+    pose = rolled(roll + 5 * wig, w, wig, TAU * f / 18, drop)
+    # head thrown back onto the ground and turned to look at you
+    add(pose, "neck", r=(42 * back, 0, 12 * back))
+    add(pose, "head", r=(-4 * back + 3 * wig, -46 * back, 8 * back))
+    return pose, back, w
+
+
+# it comes down onto whatever part of it is lowest: feet, then chest and side, then back
+SKIN = set(VG) - {"ear1", "ear-1", "eartip1", "eartip-1", "tail1", "tail2", "tail3", "tail4", "lantern"}
+FALL = [(f, rest_on(lambda d: flop(f, d)[0], SKIN, 0.0 if f in (0, 135) else -0.004, 1)) for f in (*range(0, 30, 3), 102, 105, 108, 111, 114, 117, 120, 123, 126, 129, 132, 135)]
+
+
+def fall(f):
+    for (a, va), (b, vb) in zip(FALL, FALL[1:]):
+        if f <= b:
+            return va + (vb - va) * (f - a) / (b - a)
+    return 0.0
 
 
 def belly(f, t):
-    pose = P()
-    w = curve(f, [(0, 0), (18, 1), (112, 1), (135, 0)])
-    roll = curve(f, [(0, 0), (6, 8), (24, 172), (108, 172), (130, 0)])
-    height = curve(f, [(0, 0.27), (10, 0.11), (24, 0.086), (108, 0.086), (122, 0.11), (135, 0.27)])
-    wig = math.sin(TAU * f / 22) * w
-    roll_to(pose, roll + 7 * wig, height)
-    add(pose, "neck", r=(16 * w, -20 * w, 16 * w))
-    add(pose, "head", r=(10 * w + 3 * wig, -36 * w, 10 * w))
-    # feet in the air, curled and paddling (offsets ride with the rolled body)
-    for s in (-1, 1):
-        k = math.sin(TAU * f / 18 + (0 if s > 0 else 2.0)) * w
-        add(pose, f"paw{s}", r=(34 * w + 14 * k, 0, 0), w=(s * 0.012 * w, -0.012 * w + 0.014 * k, 0.085 * w + 0.014 * k))
-        add(pose, f"foot{s}", r=(-22 * w - 12 * k, 0, 0), w=(s * 0.03 * w, -0.03 * w - 0.012 * k, 0.065 * w))
-    add(pose, "tail1", r=(34 * w, 0, 0))
-    tail(pose, side=30 * math.sin(TAU * f / 12) * w, lag=10 * math.sin(TAU * f / 12 - 1) * w)
-    ears(pose, back=20 * w, out=30 * w)
-    mouth(pose, 0.9 * w)
+    pose, back, w = flop(f, fall(f))
+    low = 1 - abs(2 * back - 1)  # on its side, the ear beneath folds flat
+    tail_down(pose, 16 * math.sin(TAU * f / 12) * back, 5 * math.sin(TAU * f / 12 - 1) * back, w)
+    ears(pose, back=8 * back, out=42 * back, left=70 * low)
+    mouth(pose, 0.8 * back)
     if 40 <= f <= 100:
         lids(pose, 0.8)
     return pose
@@ -1235,26 +1491,30 @@ def belly(f, t):
 make("belly", 135, belly, loop=False)
 
 
-# bounce: so pleased to see you: front paws up and down, tail going round
+# bounce: so pleased to see you: gathers, springs up off its forefeet, lands and hops behind, tail going round
 def bounce(f, t):
-    pose = P()
-    up = max(0.0, math.sin(TAU * t))
-    hind = max(0.0, math.sin(TAU * t - math.pi))
-    add(pose, "root", w=(0, 0, 0.026 * up + 0.014 * hind))
-    add(pose, "hips", r=(-20 * up + 8 * hind, 0, 0))
-    add(pose, "chest", r=(-6 * up, 0, 0))
-    add(pose, "neck", r=(6 * up - 8, 0, 0))
-    add(pose, "head", r=(16 * up - 8, 0, 0))
+    up = max(0.0, math.sin(TAU * t)) ** 0.8
+    dip = max(0.0, math.sin(TAU * t - math.pi))
+    pose = tall(P(), 1, 0.024 * dip)
+    add(pose, "root", w=(0, 0.012 * up, -0.012 * up))
+    add(pose, "hips", r=(-25 * up + 6 * dip, 0, 5 * math.sin(TAU * t)))
+    add(pose, "mid", r=(-3 * up, 0, 0))
+    add(pose, "chest", r=(6 * up, 0, -4 * math.sin(TAU * t)))
+    add(pose, "neck", r=(8 * up, 0, 0))
+    pose["_head"] = (-6 - 5 * up + 4 * dip, 6 * math.sin(TAU * t), 0)
     for s in (-1, 1):
-        paw(pose, "f", s, dy=-0.03 * up, dz=0.13 * up, tilt=40 * up)
-        paw(pose, "h", s, dz=0.03 * hind)
-    ears(pose, back=10 - 20 * up, tip=18 * hind - 8)
-    tail(pose, up=-12, side=40 * math.sin(TAU * t * 2), lag=20 * math.sin(TAU * t * 2 - 1))
-    mouth(pose, 1.0)
+        lead = 0.018 if s > 0 else 0.0
+        paw(pose, "f", s, dy=(-0.03 - lead) * up, dz=(0.12 + lead) * up, tilt=62 * up)
+        paw(pose, "h", s, dy=HIND_DY, tilt=HIND_TILT)
+    ears(pose, back=10 - 18 * up, tip=18 * dip - 8)
+    tail(pose, up=26 * up, side=36 * math.sin(TAU * t * 2), lag=16 * math.sin(TAU * t * 2 - 1))
+    mouth(pose, 0.9)
     return pose
 
 
 make("bounce", 24, bounce)
+for name, (low, over) in LOW.items():
+    print("RESULT check", name, "below ground (mm)", low, "overreach (mm)", over)
 
 rig.animation_data.action = bpy.data.actions["stand"]
 sc.frame_set(1)

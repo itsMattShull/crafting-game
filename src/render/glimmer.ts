@@ -65,7 +65,40 @@ const LAYERED = [
   'tail3',
   'lantern',
 ];
+/**
+ * A soft patch of shade under it, so it stands and sits on the ground at every quality: Low has no sun shadows, and the
+ * others' are too coarse for something this small.
+ */
+function shadeMesh(): THREE.Mesh {
+  const N = 32;
+  const px = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const r = Math.min(1, Math.hypot(x - (N - 1) / 2, y - (N - 1) / 2) / (N / 2 - 1));
+      px[(y * N + x) * 4 + 3] = 255 * (1 - r * r) ** 2;
+    }
+  const map = new THREE.DataTexture(px, N, N);
+  map.magFilter = map.minFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      color: 0x2c1004,
+      fog: false,
+      map,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    }),
+  );
+  mesh.rotation.order = 'YXZ';
+  return mesh;
+}
 const UP = new THREE.Vector3(0, 1, 0);
+const hipsAt = new THREE.Vector3();
+const chestAt = new THREE.Vector3();
 const side = new THREE.Vector3();
 const forward = new THREE.Vector3();
 
@@ -175,10 +208,12 @@ export class GlimmerFx {
   private voice = 4;
   private stepped = 0;
   private lift = 0;
+  private shade = shadeMesh();
 
   constructor(private ground: (x: number, z: number) => number) {
     this.group.name = 'glimmer';
-    this.group.add(this.light, this.carried, this.pile);
+    this.shade.visible = false;
+    this.group.add(this.light, this.carried, this.pile, this.shade);
   }
 
   /** Glimmer, its fur and light, for the loading warm-up (skinned and instanced shaders). */
@@ -189,6 +224,7 @@ export class GlimmerFx {
     // its finds as plain meshes (the ground items' warm-up only covers instanced ones)
     return [
       root,
+      new THREE.Mesh(this.shade.geometry, this.shade.material),
       ...['scrap', 'silica', 'clay', 'alloy', 'water_crystal', 'seed'].map((id) => itemObject(id)),
     ];
   }
@@ -256,6 +292,7 @@ export class GlimmerFx {
   private drop() {
     if (!this.body) return;
     this.body.dispose();
+    this.shade.visible = false;
     this.group.remove(this.body.root);
     for (const s of this.shells) s.geometry.dispose();
     this.shells = [];
@@ -418,10 +455,8 @@ export class GlimmerFx {
     // the happy spin goes round on the spot; asleep it lies turned a little in its nest
     this.spinAngle = v.mode === 'spin' && v.speed < 0.05 ? this.spinAngle + dt * 5.2 : 0;
     const yaw = this.yaw + this.spinAngle;
-    const [pitch, roll] =
-      v.mode === 'sleep' || v.mode === 'belly'
-        ? [0, 0]
-        : groundTilt(this.ground, this.pos.x, this.pos.z, yaw, 0.4, 0.2);
+    const slope = groundTilt(this.ground, this.pos.x, this.pos.z, yaw, 0.4, 0.2);
+    const [pitch, roll] = v.mode === 'sleep' || v.mode === 'belly' ? [0, 0] : slope;
     // on a floor or in the nest the ground under them does not matter
     const onGround = Math.abs(this.ground(this.pos.x, this.pos.z) - this.pos.y) < 0.08 ? 1 : 0;
     b.root.position.copy(this.pos);
@@ -429,6 +464,8 @@ export class GlimmerFx {
     b.update(dt);
 
     if (dt > 0 && b.root.visible) this.layer(v, dt, yaw, turned, player);
+
+    this.shadeUnder(b.root, slope[0] * onGround, yaw, slope[1] * onGround);
 
     // the find in its mouth rides with its head
     this.carry(v.carry);
@@ -454,6 +491,25 @@ export class GlimmerFx {
 
     if (dt > 0) this.voices(v, dt, dist, entered, from);
     return this.sounds;
+  }
+
+  /** Lay the shade under its body, from hips to chest: darker the lower it is. */
+  private shadeUnder(root: THREE.Object3D, pitch: number, yaw: number, roll: number) {
+    const hips = root.getObjectByName('hips');
+    const chest = root.getObjectByName('chest');
+    // in the nest the woven wall does the shading
+    this.shade.visible = root.visible && !!hips && !!chest && this.body!.clip !== 'sleep';
+    if (!hips || !chest || !this.shade.visible) return;
+    root.updateMatrixWorld(true);
+    root.worldToLocal(hips.getWorldPosition(hipsAt));
+    root.worldToLocal(chest.getWorldPosition(chestAt));
+    const low = 1 - Math.min(1, Math.max(0, (Math.min(hipsAt.y, chestAt.y) - 0.06) / 0.2));
+    this.shade.scale.set(0.3 + 0.06 * low, 1, Math.abs(chestAt.z - hipsAt.z) + 0.36 + 0.16 * low);
+    hipsAt.add(chestAt).multiplyScalar(0.5).setY(0.008);
+    hipsAt.z += 0.05 * low;
+    this.shade.position.copy(root.localToWorld(hipsAt));
+    this.shade.rotation.set(pitch, yaw, roll);
+    (this.shade.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.25 * low;
   }
 
   private rest = new WeakMap<THREE.Object3D, THREE.Vector3>();
