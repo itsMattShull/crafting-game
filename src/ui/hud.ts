@@ -1,6 +1,8 @@
 /** Bottom-left survival meters in the hex-icon-plus-bar style. Hidden (via CSS) while any menu is open. */
 import type { Vitals } from '../sim/survival';
 
+import { showFaintly } from './prepaint';
+
 type Key = keyof Vitals;
 const METERS: { key: Key; label: string; icon: string; cls: string; invert?: boolean }[] = [
   {
@@ -34,6 +36,8 @@ const HEX =
   '<polygon points="12,1.2 22.4,7 22.4,19 12,24.8 1.6,19 1.6,7" fill="#0b1316" fill-opacity=".82" stroke="currentColor" stroke-width="1.4"/>';
 
 export interface Hud {
+  /** Paint the low-meter warning glow unseen during loading (ui/prepaint.ts). */
+  prepaint(): () => void;
   /**
    * `wellFed`: seconds left of Well Fed from a honey food (0 or missing: not shown). `warm`: a heat source
    * reaches the player (Frost Spine).
@@ -79,6 +83,15 @@ export function createHud(parent: HTMLElement, cold = false): Hud {
   let lastFed = '';
   const last: Partial<Record<Key, number>> = {};
   return {
+    prepaint() {
+      const rows = [...els.values()].map((e) => e.row).filter((r) => !r.classList.contains('low'));
+      for (const r of rows) r.classList.add('low');
+      const away = showFaintly(root);
+      return () => {
+        away();
+        for (const r of rows) r.classList.remove('low');
+      };
+    },
     update(v, wellFed = 0, warm = false) {
       if (warmTag.hidden === warm) warmTag.hidden = !warm;
       const s = Math.ceil(wellFed);

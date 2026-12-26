@@ -9,6 +9,8 @@ import { itemMeta } from './itemmeta';
 import { iconHtml } from './slots';
 import { esc, overlay } from './lore';
 
+import { showFaintly } from './prepaint';
+
 export interface PartRow {
   id: string;
   need: number;
@@ -34,6 +36,8 @@ export interface PlatformView {
 }
 
 export interface TravelScreen {
+  /** Paint the flight chart unseen during loading (ui/prepaint.ts). */
+  prepaint(): () => void;
   openChart(): void;
   openPlatform(): void;
   close(): void;
@@ -181,6 +185,11 @@ export function createTravelScreen(hooks: {
   return {
     get isOpen() {
       return o.isOpen;
+    },
+    prepaint() {
+      if (o.isOpen) return () => {};
+      renderChart();
+      return showFaintly(o.root);
     },
     openChart() {
       mode = 'chart';

@@ -110,6 +110,7 @@ import { createHud } from './ui/hud';
 import { warmIcons } from './render/icons';
 import { createGuide } from './ui/guide';
 import { createVitalAlerts } from './ui/alerts';
+import { prepaint } from './ui/prepaint';
 import { createUnlockPopup } from './ui/unlocks';
 import { reachedLandmarks } from './sim/objectives';
 import { viPerSecond } from './sim/vitality';
@@ -3015,6 +3016,10 @@ async function getReady(): Promise<void> {
   // the pictures the backpack shows, drawn now rather than when it first opens (after the warm-up: the first of them
   // waits on the GPU, which would have the whole queue above to get through)
   await Promise.race([warmIcons(), sleep(20_000)]).catch((e) => console.warn('icons', e));
+  // panels and warnings are painted once, too faint to see, so their first real appearance does not freeze
+  await Promise.race([prepaint([hud, vitalAlerts, backpack, travelScreen]), sleep(10_000)]).catch((e) =>
+    console.warn('prepaint', e),
+  );
   holdRender = false;
   // the first real frames are drawn before anything lifts
   for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
