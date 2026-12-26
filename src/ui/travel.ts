@@ -128,8 +128,7 @@ export function createTravelScreen(hooks: {
   const on = (act: string, fn: () => void) =>
     o.body.querySelector<HTMLButtonElement>(`[data-act="${act}"]`)?.addEventListener('click', fn);
 
-  function renderChart() {
-    const v = hooks.chart();
+  function renderChart(v = hooks.chart()) {
     const ready = v.checks.every((c) => c.ok);
     const toFrost = v.dest === 'frost';
     const checks = v.checks
@@ -188,7 +187,9 @@ export function createTravelScreen(hooks: {
     },
     prepaint() {
       if (o.isOpen) return () => {};
-      renderChart();
+      // as it looks ready to fly: ticked checks and lit buttons are what take longest to paint the first time
+      const v = hooks.chart();
+      renderChart({ ...v, arkHere: true, checks: v.checks.map((c) => ({ ...c, ok: true })) });
       return showFaintly(o.root);
     },
     openChart() {
