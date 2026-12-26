@@ -11,6 +11,8 @@ import { GEAR } from '../data/gear';
 import { formatVi } from './vitality';
 import { reachableLandmarks } from './beacons';
 import { zoneOf } from './zone';
+import { ARRIVAL_CRATE_ID } from './frost-crate';
+import { FROST_AREAS } from './frost-terrain';
 import { craftUnlock } from './items';
 import { arkState, canBuildArk, worldVi } from './world';
 import { MACHINE_DATA } from './machine-defs';
@@ -168,7 +170,26 @@ export const OBJECTIVES: Objective[] = [
 ];
 
 /** Frost Spine's to-do steps (the cold and buildings work add theirs here). The dropped-bag step is shared. */
-export const FROST_OBJECTIVES: Objective[] = [];
+export const FROST_OBJECTIVES: Objective[] = [
+  {
+    // the cold starts as soon as the ramp opens: the crate and the first stove come first
+    id: 'crate',
+    text: 'Open the heater crate by the landing deck (E)',
+    done: (w) => w.collected.includes(ARRIVAL_CRATE_ID),
+    target: () => FROST_AREAS.crate,
+  },
+  {
+    id: 'stove',
+    text: 'Build the Ember Stove (Q, Terraforming) and warm yourself by it',
+    done: (w) => hasBuilt(w, 'ember_stove') || hasBuilt(w, 'radiant_heater'),
+  },
+  {
+    id: 'frost_power',
+    text: 'Set up power and a Radiant Heater to push further out',
+    when: (w) => w.collected.includes(ARRIVAL_CRATE_ID),
+    done: (w) => hasBuilt(w, 'radiant_heater') || hasBuilt(w, 'thermal_tower') || hasBuilt(w, 'thaw_engine'),
+  },
+];
 const stepsFor = (w: WorldState): Objective[] =>
   zoneOf(w) === 'frost' ? [...OBJECTIVES.filter((o) => o.id === 'bag'), ...FROST_OBJECTIVES] : OBJECTIVES;
 

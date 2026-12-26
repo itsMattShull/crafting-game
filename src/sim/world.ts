@@ -25,7 +25,15 @@ import {
   type MachineType,
   machinesInside,
 } from './machines';
-import { CRAFT_RECIPES, GEAR_RECIPES, TOOL_RECIPES, TOOL_UPGRADES, type Items, type ToolId } from './items';
+import {
+  CRAFT_RECIPES,
+  GEAR_RECIPES,
+  TOOL_PATTERN_LOG,
+  TOOL_RECIPES,
+  TOOL_UPGRADES,
+  type Items,
+  type ToolId,
+} from './items';
 import { ASSEMBLER_RECIPES, assemblerSources, stepAssemblers } from './assembler';
 import { cacheRevealed, stepScanners } from './scanner';
 import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
@@ -74,6 +82,8 @@ import { BEACON_COLORS, BEACON_TYPE, cleanBeaconName, isBeacon, nextBeaconColor 
 import { nearbyStorage, usesNearby } from './nearby';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 import { BED_TYPE, currentBed, isBed } from './bed';
+import { ARRIVAL_CRATE_ID } from './frost-crate';
+import { stepFrost } from './frost';
 import { setActiveZone, zoneOf, type ZoneId } from './zone';
 import {
   ARK_HOLD,
@@ -86,7 +96,7 @@ import {
   missingOf,
   type TravelState,
 } from './travel';
-import { RECIPES } from './recipes';
+import { RECIPES, inThisZone, recipeUnlock } from './recipes';
 
 export const SIM_DT = 1 / 60;
 
@@ -155,6 +165,8 @@ export interface WorldState {
   bed?: number;
   /** Trees Sapling Nurseries planted (sim/grove.ts); grown ones outlive their Nursery. Optional: older saves lack it. */
   trees?: GroveTree[];
+  /** Seconds spent in the Frost Spine since first landing (sim/frost.ts): times the Deep Cold surges. */
+  coldClock?: number;
   /** The zone the per-zone fields above describe (sim/zone.ts). Missing: the Dust Basin. */
   zone?: ZoneId;
   /** The per-zone fields of the zones the player is not in (see `ZONE_KEYS`). */
@@ -186,6 +198,7 @@ export const ZONE_KEYS = [
   'scanned',
   'bed',
   'trees',
+  'coldClock',
 ] as const;
 export type ZoneState = Partial<Pick<WorldState, (typeof ZONE_KEYS)[number]>>;
 
@@ -209,7 +222,7 @@ function freshZone(): ZoneState {
 function unlockedHere(state: WorldState): string[] {
   const vi = worldVi(state) + 1e-9;
   return [
-    ...RECIPES.filter((r) => !r.hidden && r.unlock > 0 && r.unlock <= vi).map((r) => r.key),
+    ...RECIPES.filter((r) => inThisZone(r) && recipeUnlock(r) > 0 && recipeUnlock(r) <= vi).map((r) => r.key),
     ...CRAFT_RECIPES.filter((r) => (r.unlock ?? 0) > 0 && r.unlock! <= vi).map((r) => r.id),
   ];
 }
@@ -714,6 +727,9 @@ export const arkState = (state: WorldState): ArkState => (state.ark ??= { delive
 export const canBuildArk = (state: WorldState): boolean => arkUnlocked(state.logs ?? [], worldVi(state));
 export const hasKey = (state: WorldState, id: string): boolean => (state.keys ?? []).includes(id);
 
+const hasBreather = (state: WorldState): boolean =>
+  ['breather', 'breather_mk2'].some((id) => state.player.gear.includes(id) || (state.items[id] ?? 0) > 0);
+
 /** Returns false if the command was rejected. */
 export function applyCommand(state: WorldState, cmd: Command): boolean {
   setActiveZone(zoneOf(state));
@@ -804,6 +820,9 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (!site || state.collected.includes(site.id) || !cacheRevealed(state, site)) return false;
       state.collected.push(site.id);
       state.containers[`cache:${site.id}`] = { ...site.loot };
+      // the heater crate holds a Breather for a player who arrived without one
+      if (zoneOf(state) === 'frost' && site.id === ARRIVAL_CRATE_ID && !hasBreather(state))
+        state.containers[`cache:${site.id}`].breather = 1;
       if (site.log) {
         state.logs ??= [];
         if (!state.logs.includes(site.log)) state.logs.push(site.log);
@@ -935,6 +954,9 @@ function runCommand(state: WorldState, cmd: Command): boolean {
     case 'craftTool': {
       const cost = TOOL_RECIPES[cmd.tool];
       if (!cost || state.tools.includes(cmd.tool)) return false;
+      // some patterns have to be found first (the Grapple's is with Warden 4's log)
+      const pattern = TOOL_PATTERN_LOG[cmd.tool];
+      if (pattern && !state.free && !state.unlockAll && !state.logs?.includes(pattern)) return false;
       if (!state.free) {
         if (!canAfford(state.items, cost)) return false;
         spend(state.items, cost);
@@ -1050,7 +1072,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
     case 'setExtractorChoice': {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m || !isExtractor(m) || (MACHINE_DATA[m.type].level || 1) < 3) return false;
-      if (!extractChoices(m).includes(cmd.item)) return false;
+      if (!extractChoices(m, state.seed).includes(cmd.item)) return false;
       if (m.choice !== cmd.item) m.progress = 0;
       m.choice = cmd.item;
       return true;
@@ -1289,6 +1311,8 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   state.tick++;
   // the zone's energy budget decides which machines run (all or none of the energy users)
   applyPower(state.machines);
+  // the cold freezes what no heater reaches, and times the surges
+  if (zoneOf(state) === 'frost') stepFrost(state, SIM_DT);
   stepProduction(state.machines, state.containers, SIM_DT, state.growRate, state.seed);
   // Nursery trees inside a busy Pollinator Hive's radius grow faster
   const hives = busyHives(state.machines);

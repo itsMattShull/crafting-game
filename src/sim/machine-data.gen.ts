@@ -939,6 +939,110 @@ export const MACHINE_DATA: Record<string, MachineData> = {
     ],
     "emitters": []
   },
+  "ember_stove": {
+    "glb": "mach_ember_stove",
+    "family": "ember_stove",
+    "level": 0,
+    "label": "Ember Stove",
+    "category": "terraform",
+    "w": 1,
+    "d": 1.06,
+    "h": 1.475,
+    "cx": 0,
+    "cz": -0.03,
+    "tris": 15132,
+    "clips": [
+      "anim_embers"
+    ],
+    "emitters": []
+  },
+  "radiant_heater": {
+    "glb": "mach_radiant_heater",
+    "family": "radiant_heater",
+    "level": 0,
+    "label": "Radiant Heater",
+    "category": "terraform",
+    "w": 1.344,
+    "d": 0.8,
+    "h": 1.975,
+    "cx": 0,
+    "cz": 0,
+    "tris": 9758,
+    "clips": [
+      "anim_dish"
+    ],
+    "emitters": []
+  },
+  "thermal_tower": {
+    "glb": "mach_thermal_tower",
+    "family": "thermal_tower",
+    "level": 0,
+    "label": "Thermal Tower",
+    "category": "terraform",
+    "w": 1.9,
+    "d": 1.9,
+    "h": 4.445,
+    "cx": 0,
+    "cz": 0,
+    "tris": 16904,
+    "clips": [
+      "anim_crown"
+    ],
+    "emitters": []
+  },
+  "thaw_engine": {
+    "glb": "mach_thaw_engine",
+    "family": "thaw_engine",
+    "level": 0,
+    "label": "Thaw Engine",
+    "category": "terraform",
+    "w": 3.6,
+    "d": 2.8,
+    "h": 3.27,
+    "cx": 0,
+    "cz": 0,
+    "tris": 26740,
+    "clips": [
+      "anim_wheel0",
+      "anim_wheel1",
+      "anim_halo"
+    ],
+    "emitters": []
+  },
+  "core_drill": {
+    "glb": "mach_core_drill",
+    "family": "core_drill",
+    "level": 0,
+    "label": "Core Drill",
+    "category": "industry",
+    "w": 1.73,
+    "d": 2.017,
+    "h": 3.5,
+    "cx": 0,
+    "cz": 0.04,
+    "tris": 11928,
+    "clips": [
+      "anim_barrel"
+    ],
+    "emitters": []
+  },
+  "melt_tower": {
+    "glb": "mach_melt_tower",
+    "family": "melt_tower",
+    "level": 0,
+    "label": "Melt Tower",
+    "category": "water",
+    "w": 2,
+    "d": 2,
+    "h": 2.997,
+    "cx": 0,
+    "cz": 0,
+    "tris": 18340,
+    "clips": [
+      "anim_scoop"
+    ],
+    "emitters": []
+  },
   "science_bench": {
     "glb": "mach_science_bench",
     "family": "science_bench",

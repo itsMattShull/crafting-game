@@ -1740,7 +1740,213 @@ const moments: SoundDef[] = [
   },
 ];
 
+// ---------------------------------------------------------------------------------------------
+// Frost Spine: wind, heaters and the Deep Cold surge
+// ---------------------------------------------------------------------------------------------
+/** Sharp little ice ticks scattered over a bed. */
+function iceTicks(out: Buf, T: number, seed: number, n: number, level: number) {
+  const rng = new Rng(seed);
+  for (let i = 0; i < n; i++)
+    D.mixInto(
+      out,
+      D.bp(
+        D.mul(D.white(0.02, rng), (t) => Math.exp(-t / 0.003)),
+        rng.range(2600, 6200),
+        6,
+      ),
+      rng.range(0, T - 0.1),
+      level * rng.range(0.3, 1),
+    );
+}
+const frostSounds: SoundDef[] = [
+  {
+    id: 'amb-frost-day',
+    category: 'Ambience',
+    title: 'Frost Spine, day',
+    desc: 'A thin, high wind over snow with a low push under it, and now and then the sea ice creaking. Loops.',
+    loop: true,
+    make: () => {
+      const T = 14;
+      const out = wind(T, 61, { lo: 420, hi: 1500, q: 1.6, gust: 1.3, rumble: 0.35, hiss: 0.5 });
+      iceTicks(out, T, 62, 26, 0.12);
+      // the ice settling: two slow, low groans
+      for (const [at, f] of [
+        [3.2, 92],
+        [9.6, 71],
+      ])
+        D.mixInto(
+          out,
+          D.lp(
+            D.gen(1.6, (t) => Math.sin(TAU * (f - 14 * t) * t) * Math.pow(Math.sin((Math.PI * t) / 1.6), 2)),
+            300,
+          ),
+          at,
+          0.1,
+        );
+      return finishLoop(out, 0.42);
+    },
+  },
+  {
+    id: 'amb-frost-night',
+    category: 'Ambience',
+    title: 'Frost Spine, night',
+    desc: 'A lower, emptier wind with a faint moan in it. Loops.',
+    loop: true,
+    make: () => {
+      const T = 14;
+      const out = wind(T, 67, { lo: 240, hi: 900, q: 2.2, gust: 1.1, rumble: 0.55, hiss: 0.2 });
+      D.mixInto(
+        out,
+        D.gen(T, (t) => Math.sin(TAU * (330 + 24 * sinLfo(t, 0.09)) * t) * Math.pow(sinLfo(t, 0.071), 4)),
+        0,
+        0.02,
+      );
+      iceTicks(out, T, 68, 12, 0.08);
+      return finishLoop(out, 0.4);
+    },
+  },
+  {
+    id: 'heater-stove',
+    category: 'Interaction',
+    title: 'Ember Stove (loop)',
+    desc: 'A small fire behind a door: a soft low breathing roar with dry crackles and the odd pop. Loops; heard within a few metres of a stove.',
+    loop: true,
+    make: () => {
+      const T = 5;
+      const out = D.buf(T);
+      const rng = new Rng(71);
+      D.mixInto(
+        out,
+        D.mul(D.lp(D.brown(T, new Rng(72)), 420), (t) => 0.7 + 0.3 * sinLfo(t, 0.6) * sinLfo(t, 1.7)),
+        0,
+        0.5,
+      );
+      for (let i = 0; i < 70; i++)
+        D.mixInto(
+          out,
+          D.bp(
+            D.mul(D.white(0.03, rng), (t) => Math.exp(-t / rng.range(0.001, 0.006))),
+            rng.range(900, 4200),
+            2,
+          ),
+          rng.range(0, T - 0.1),
+          rng.range(0.08, i % 9 === 0 ? 0.7 : 0.3),
+        );
+      return finishLoop(out, 0.42);
+    },
+  },
+  {
+    id: 'heater-hum',
+    category: 'Interaction',
+    title: 'Electric heater hum (loop)',
+    desc: 'A warm mains hum with a gentle fan of air over hot coils. Loops; heard near a powered heater.',
+    loop: true,
+    make: () => {
+      const T = 4;
+      const out = D.buf(T);
+      D.mixInto(
+        out,
+        D.gen(
+          T,
+          (t) => Math.sin(TAU * 96 * t) + 0.5 * Math.sin(TAU * 192 * t) + 0.18 * Math.sin(TAU * 288 * t),
+        ),
+        0,
+        0.16,
+      );
+      D.mixInto(
+        out,
+        D.mul(D.bp(D.pink(T, new Rng(73)), 720, 0.7), (t) => 0.8 + 0.2 * sinLfo(t, 0.5)),
+        0,
+        0.5,
+      );
+      return finishLoop(out, 0.36);
+    },
+  },
+  {
+    id: 'surge-warning',
+    category: 'Regrowth moments',
+    title: 'Deep Cold surge warning',
+    desc: 'Three long, low horn calls from the old engines far off, each sagging at the end. Plays a minute before a surge.',
+    make: () => {
+      const out = D.buf(6);
+      for (let i = 0; i < 3; i++) {
+        const horn = D.gen(1.5, (t) => {
+          const f = 138 * (1 - 0.07 * D.smooth(0.9, 1.5, t));
+          return (
+            (Math.sin(TAU * f * t) + 0.6 * Math.sin(TAU * f * 1.5 * t) + 0.3 * Math.sin(TAU * f * 3 * t)) *
+            D.smooth(0, 0.18, t) *
+            (1 - D.smooth(1.05, 1.5, t))
+          );
+        });
+        D.mixInto(out, D.lp(horn, 900), i * 1.8, 0.4);
+      }
+      const st = D.reverb(out, 0.45, 0.88, 0.45, 2);
+      return D.normalize([D.fade(st[0], 0.01, 0.8), D.fade(st[1], 0.01, 0.8)], 0.6);
+    },
+  },
+  {
+    id: 'surge-hit',
+    category: 'Regrowth moments',
+    title: 'Deep Cold surge arrives',
+    desc: 'A heavy pulse under the ground, then a rising rush of freezing wind with ice cracking.',
+    make: () => {
+      const T = 5;
+      const out = D.buf(T);
+      D.mixInto(
+        out,
+        D.gen(2.2, (t) => Math.sin(TAU * (62 - 14 * t) * t) * Math.exp(-t / 0.7)),
+        0,
+        0.9,
+      );
+      D.mixInto(
+        out,
+        D.mul(
+          D.bp(D.pink(4.6, new Rng(74)), (t) => 300 + 420 * t, 0.9),
+          (t) => D.smooth(0, 1.6, t) * (1 - D.smooth(2.8, 4.6, t)),
+        ),
+        0.2,
+        1.2,
+      );
+      iceTicks(out, 3.5, 75, 40, 0.5);
+      const st = D.reverb(out, 0.3, 0.85, 0.4, 1.5);
+      return D.normalize([D.fade(st[0], 0.002, 0.6), D.fade(st[1], 0.002, 0.6)], 0.7);
+    },
+  },
+  {
+    id: 'shiver',
+    category: 'Interaction',
+    title: 'Teeth chatter',
+    desc: 'A short, breathy shudder with a few quick tooth clicks. Plays now and then when the cold meter is high.',
+    make: () => {
+      const out = D.buf(1.1);
+      const rng = new Rng(76);
+      D.mixInto(
+        out,
+        D.mul(
+          D.bp(D.pink(1.1, new Rng(77)), 850, 1.4),
+          (t) => Math.sin((Math.PI * t) / 1.1) * (0.6 + 0.4 * sinLfo(t, 9)),
+        ),
+        0,
+        0.5,
+      );
+      for (let i = 0; i < 11; i++)
+        D.mixInto(
+          out,
+          D.bp(
+            D.mul(D.white(0.015, rng), (t) => Math.exp(-t / 0.002)),
+            rng.range(2100, 3100),
+            5,
+          ),
+          0.18 + i * 0.062 + rng.range(-0.008, 0.008),
+          0.35,
+        );
+      return finishShot(out, 0.4, 0.08);
+    },
+  },
+];
+
 export const LIBRARY: SoundDef[] = [
+  ...frostSounds,
   ...ambience,
   ...interaction,
   ...footstepSounds,

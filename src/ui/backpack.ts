@@ -24,6 +24,8 @@ export interface BackpackHooks {
   use(id: string): void;
   /** Hand tools the player owns, and crafting one from the pack. */
   tools(): readonly string[];
+  /** 'hide' for a tool that cannot matter yet, a reason while its pattern is missing, else null. */
+  toolLock(tool: ToolId): string | null;
   craft(tool: ToolId): boolean;
   /** Craft a piece of gear (the Breather). */
   craftGear(id: string): boolean;
@@ -118,7 +120,9 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
     craftList.innerHTML = '';
     for (const [tool, cost] of Object.entries(TOOL_RECIPES) as [ToolId, Record<string, number>][]) {
       const owned = hooks.tools().includes(tool);
-      const ok = !owned && Object.entries(cost).every(([k, n]) => (items[k] ?? 0) >= n);
+      const lock = owned ? null : hooks.toolLock(tool);
+      if (lock === 'hide') continue;
+      const ok = !owned && !lock && Object.entries(cost).every(([k, n]) => (items[k] ?? 0) >= n);
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'bp-recipe' + (owned ? ' owned' : ok ? ' ok' : ' short');
@@ -129,7 +133,7 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
         )
         .join(
           '',
-        )}</div><div class="st">${owned ? 'Crafted · on your hotbar' : ok ? 'Click to craft' : 'Missing materials'}</div>`;
+        )}</div><div class="st">${owned ? 'Crafted · on your hotbar' : (lock ?? (ok ? 'Click to craft' : 'Missing materials'))}</div>`;
       card.title = TOOLS[tool].desc;
       card.addEventListener('click', () => {
         if (ok && hooks.craft(tool)) render();

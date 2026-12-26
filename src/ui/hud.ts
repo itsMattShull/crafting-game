@@ -34,19 +34,32 @@ const HEX =
   '<polygon points="12,1.2 22.4,7 22.4,19 12,24.8 1.6,19 1.6,7" fill="#0b1316" fill-opacity=".82" stroke="currentColor" stroke-width="1.4"/>';
 
 export interface Hud {
-  /** `wellFed`: seconds left of Well Fed from a honey food (0 or missing: not shown). */
-  update(v: Vitals, wellFed?: number): void;
+  /**
+   * `wellFed`: seconds left of Well Fed from a honey food (0 or missing: not shown). `warm`: a heat source
+   * reaches the player (Frost Spine).
+   */
+  update(v: Vitals, wellFed?: number, warm?: boolean): void;
 }
 
-export function createHud(parent: HTMLElement): Hud {
+/** In the Frost Spine the hazard meter is the cold. */
+const COLD_METER = {
+  label: 'Cold',
+  cls: 'cold',
+  icon: '<g stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"><path d="M12 4.5v15M5.5 8.2l13 7.6M5.5 15.8l13-7.6"/><path d="M9.8 5.2 12 7.2l2.2-2M9.8 18.8l2.2-2 2.2 2"/></g>',
+};
+
+export function createHud(parent: HTMLElement, cold = false): Hud {
+  const meters = METERS.map((m) => (cold && m.key === 'hazard' ? { ...m, ...COLD_METER } : m));
   const root = document.createElement('div');
   root.id = 'vitals';
-  root.innerHTML = METERS.map(
-    (m) => `<div class="vital ${m.cls}" data-k="${m.key}" title="${m.label}">
+  root.innerHTML = meters
+    .map(
+      (m) => `<div class="vital ${m.cls}" data-k="${m.key}" title="${m.label}">
       <svg class="hex" viewBox="0 0 24 26" width="40" height="43">${HEX}<g transform="translate(0 .5)">${m.icon}</g></svg>
       <div class="bar"><div class="fill"></div><span class="num"></span></div>
     </div>`,
-  ).join('');
+    )
+    .join('');
   parent.appendChild(root);
   const els = new Map<Key, { row: HTMLElement; fill: HTMLElement; num: HTMLElement }>();
   for (const m of METERS) {
@@ -58,10 +71,16 @@ export function createHud(parent: HTMLElement): Hud {
   fed.className = 'fed';
   fed.hidden = true;
   els.get('health')!.row.appendChild(fed);
+  const warmTag = document.createElement('span');
+  warmTag.className = 'warm';
+  warmTag.textContent = 'Warm';
+  warmTag.hidden = true;
+  if (cold) els.get('hazard')!.row.appendChild(warmTag);
   let lastFed = '';
   const last: Partial<Record<Key, number>> = {};
   return {
-    update(v, wellFed = 0) {
+    update(v, wellFed = 0, warm = false) {
+      if (warmTag.hidden === warm) warmTag.hidden = !warm;
       const s = Math.ceil(wellFed);
       const txt = s > 0 ? `Well Fed ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
       if (txt !== lastFed) {
