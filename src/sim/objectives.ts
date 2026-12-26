@@ -9,7 +9,8 @@ import { COBALT_COST, SEA_GLASS_COST } from './recipes';
 import { ARK_VI_GATE, LOG_COUNT } from './lore';
 import { GEAR } from '../data/gear';
 import { formatVi } from './vitality';
-import { REACHABLE_LANDMARKS } from './beacons';
+import { reachableLandmarks } from './beacons';
+import { zoneOf } from './zone';
 import { craftUnlock } from './items';
 import { arkState, canBuildArk, worldVi } from './world';
 import { MACHINE_DATA } from './machine-defs';
@@ -166,14 +167,19 @@ export const OBJECTIVES: Objective[] = [
   },
 ];
 
+/** Frost Spine's to-do steps (the cold and buildings work add theirs here). The dropped-bag step is shared. */
+export const FROST_OBJECTIVES: Objective[] = [];
+const stepsFor = (w: WorldState): Objective[] =>
+  zoneOf(w) === 'frost' ? [...OBJECTIVES.filter((o) => o.id === 'bag'), ...FROST_OBJECTIVES] : OBJECTIVES;
+
 export const openObjectives = (w: WorldState): Objective[] =>
-  OBJECTIVES.filter((o) => !o.done(w) && (!o.when || o.when(w)));
+  stepsFor(w).filter((o) => !o.done(w) && (!o.when || o.when(w)));
 
 /** Landmarks the player is close enough to count as reached and has not been credited with yet. */
 export function reachedLandmarks(w: WorldState, x: number, z: number): LandmarkId[] {
   // every landmark counts, not only the to-do goals: the Compass marks the places the player has been
   const out: LandmarkId[] = [];
-  for (const l of REACHABLE_LANDMARKS) {
+  for (const l of reachableLandmarks()) {
     if ((w.visited ?? []).includes(l.id)) continue;
     if (Math.hypot(x - l.x, z - l.z) < VISIT_RADIUS) out.push(l.id);
   }

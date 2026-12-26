@@ -8,6 +8,8 @@ import { LANDMARKS, LANDMARK_BY_ID } from './landmark-data';
 import { heightAt, landmarkFloor, localToWorld, normalAt } from './terrain';
 import { LAKE_TOP } from './grove';
 import { LOG_SITES, type LogId } from './lore';
+import { frostCacheSites } from './frost-caches';
+import { activeZone } from './zone';
 import type { Items } from './items';
 
 export type CacheKind =
@@ -147,6 +149,7 @@ const cache = new Map<number, CacheSite[]>();
 
 /** The starter locker, a few crates near the Vault, a scatter over the basin, and a Warden cache by each landmark. */
 export function cacheSites(seed: number): CacheSite[] {
+  if (activeZone() === 'frost') return frostCacheSites(seed);
   const hit = cache.get(seed);
   if (hit) return hit;
   const out: CacheSite[] = [];

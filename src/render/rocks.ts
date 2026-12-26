@@ -47,6 +47,9 @@ export async function loadRockKit(url = `${import.meta.env.BASE_URL}models/terr_
   }
 }
 
+/** The loaded variants (empty until `loadRockKit` resolves). */
+export const rockKit = (): readonly RockVariant[] => kit ?? [];
+
 function rockMaterial() {
   if (material) return material;
   material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });

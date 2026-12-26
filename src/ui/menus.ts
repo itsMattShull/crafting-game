@@ -267,6 +267,13 @@ export function runStartMenu(): Promise<StartChoice> {
   });
 }
 
+/** A loading cover without the start menu (arriving from another zone). `hideLoading()` removes it. */
+export function showLoading(text: string) {
+  const loading = el('div', 'rg-loading', text);
+  document.body.append(loading);
+  (window as unknown as { __rgLoading?: HTMLElement }).__rgLoading = loading;
+}
+
 export function hideLoading() {
   const w = window as unknown as { __rgLoading?: HTMLElement };
   w.__rgLoading?.remove();

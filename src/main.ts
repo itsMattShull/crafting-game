@@ -49,6 +49,8 @@ import { Benchmark, Profiler } from './render/perf';
 import { FarTerrain, TerrainRenderer, waterLevel } from './render/terrain';
 import { installHeightFog } from './render/heightfog';
 import { createWater } from './render/water';
+import { createFrostRiver, RIVER_THAW } from './render/frost-river';
+import { createSnowfall } from './render/snowfall';
 import {
   PIECES,
   aimRay,
@@ -198,8 +200,11 @@ import {
 import type { NearInfo } from './ui/nearpanel';
 import { RECIPE_BY_KEY, formatViShort, lockReason, unlockedBetween } from './sim/recipes';
 import { drawScreens } from './render/screens';
-import { collectExtras, restoreExtras, writeSave, type SaveData } from './save/store';
-import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
+import { collectExtras, loadSave, restoreExtras, writeSave, type SaveData } from './save/store';
+import { createPauseMenu, hideLoading, runStartMenu, showLoading, type StartChoice } from './ui/menus';
+import { ZONES, ZONE_IDS, setActiveZone, zoneOf, type ZoneId } from './sim/zone';
+import { frostSurface, type FrostSurface } from './sim/frost-terrain';
+import { markZoneReady, setArrival, stashTravel, takeTravel } from './zone-travel';
 import { closeMenu, escClosesMenus, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
 
 const params = new URLSearchParams(location.search);
@@ -217,9 +222,21 @@ const DEBUG_PARAMS = [
   'perf',
   'hud',
   'freeze',
+  'zone',
 ];
 const debugBoot = params.get('menu') === '0' || DEBUG_PARAMS.some((k) => params.has(k));
-const startChoice: StartChoice = debugBoot ? { mode: 'new', name: 'Debug', slot: -1 } : await runStartMenu();
+// landing after a flight between zones: open the save the flight wrote, without the start menu
+const flight = debugBoot ? null : takeTravel();
+const flightSave = flight ? await loadSave(flight.slot).catch(() => null) : null;
+if (flight && flightSave) {
+  setArrival({ from: flight.from });
+  showLoading(`Landing at the ${ZONES[zoneOf(flightSave.world)].name}…`);
+}
+const startChoice: StartChoice = debugBoot
+  ? { mode: 'new', name: 'Debug', slot: -1 }
+  : flightSave
+    ? { mode: 'load', save: flightSave }
+    : await runStartMenu();
 const loadedSave: SaveData | null = startChoice.mode === 'load' ? startChoice.save : null;
 const world = createWorld(Number(params.get('seed') ?? 1337));
 if (loadedSave) {
@@ -227,8 +244,15 @@ if (loadedSave) {
   // machines always run now (the T pause/resume key is gone); older saves may hold paused ones
   for (const m of world.machines) m.working = true;
 } else {
+  // debug: ?zone=frost starts a new world already flown to that zone
+  const to = params.get('zone') as ZoneId | null;
+  if (to && ZONE_IDS.includes(to)) applyCommand(world, { type: 'travel', zone: to });
   applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
 }
+// one zone per page load: everything below (ground, landmarks, resources) is built for this one
+const zone = zoneOf(world);
+setActiveZone(zone);
+const frost = zone === 'frost';
 // The player wakes with an empty pack (the supply locker outside holds a Reclaimer's worth). ?rich=1 for testing.
 if (!loadedSave && params.has('rich')) {
   world.items = { ...starterItems(), water_flask: 2, oxygen_canister: 1 };
@@ -275,7 +299,7 @@ await loadRockKit();
 await loadVegKit();
 const terrain = new TerrainRenderer(world.seed, 3);
 scene.add(terrain.group);
-const farTerrain = new FarTerrain(world.seed, terrain.terraform, BASIN_CENTRE);
+const farTerrain = new FarTerrain(world.seed, terrain.terraform, frost ? { x: 0, z: -250 } : BASIN_CENTRE);
 scene.add(farTerrain.mesh);
 // Machine-grown grass/flowers. Debug: ?spreaders=x,z,kind,level;... (kind g|f) until the machines exist.
 const groundCover = new GroundCover(terrain.terraform, (x, z) => heightAt(x, z, world.seed));
@@ -338,6 +362,14 @@ setGroveObstacles((x, z) => terrain.propAt(x, z));
 let groveSolids = '';
 const post = createPost(renderer, scene, camera, { ao: params.get('ao') !== '0' });
 const water = createWater(scene);
+// the basin's rising lakes: the other zones bring their own water
+const river = frost ? createFrostRiver(world.seed) : null;
+const snowfall = frost ? createSnowfall() : null;
+if (snowfall) scene.add(snowfall.group);
+if (river) {
+  water.mesh.visible = false;
+  scene.add(river.mesh);
+}
 {
   // in-the-moment alert only: no forecasts or markers (design decision), just a warning and the rise itself
   const toast = document.createElement('div');
@@ -407,10 +439,10 @@ qualitySelect.addEventListener('change', () => {
 applyQuality(quality);
 
 terrain.blocked = (x, z) =>
-  inLanternLane(x, z) ||
+  (!frost && inLanternLane(x, z)) ||
   nearStructure(world.structures, x, z, 2.5) ||
   nearMachine(world.machines, x, z, 1.2) ||
-  nearLandmark(x, z);
+  nearLandmark(x, z, zone);
 const buildings = new BuildingRenderer();
 scene.add(buildings.group);
 
@@ -438,11 +470,16 @@ landmarks.onAnnexDoor = (open) =>
   });
 landmarks.annexUnlocked = !!world.annexOpen;
 landmarks.setKeyTaken(hasKey(world, WARDEN_KEY));
-const seedArk = new SeedArk(world.seed);
-scene.add(seedArk.group);
-seedArk.setBuilt(!!world.ark?.built);
-await landmarks.load('vault');
-physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
+// the built Ark on the Launch Platform (the basin's; an arrived-at zone shows it landed, with the flight's own code)
+const seedArk = frost ? null : new SeedArk(world.seed);
+if (seedArk) {
+  scene.add(seedArk.group);
+  seedArk.setBuilt(!!world.ark?.built);
+}
+if (!frost) {
+  await landmarks.load('vault');
+  physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
+}
 void landmarks.loadRest();
 const caches = new CacheRenderer(world.seed);
 caches.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
@@ -454,8 +491,12 @@ scene.add(bags.group);
 void bags.load();
 const viewmodel = new Viewmodel();
 void viewmodel.load();
-const spawnX = SPAWN.x;
-const spawnZ = SPAWN.z;
+const spawn = frost ? ZONES[zone].spawn : SPAWN;
+const spawnX = spawn.x;
+const spawnZ = spawn.z;
+/** Feet-first height at the zone's spawn: bay 7's floor in the basin, the landing deck's ground elsewhere. */
+const spawnY = () =>
+  (frost ? heightAt(spawnX, spawnZ, world.seed) : landmarkFloor('vault', world.seed)) + 1.1;
 // ?base=x,z adds a pre-built starter base (used to test building on slopes); the real game starts with nothing
 if (params.has('base') && !loadedSave) {
   const baseAt = params.get('base')!.split(',').map(Number);
@@ -560,9 +601,9 @@ for (let i = 0; i < 30; i++) {
   terrain.update(spawnX, spawnZ, 100);
   physics.update(spawnX, spawnZ, 9);
 }
-const player = new PlayerBody(physics, spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
+const player = new PlayerBody(physics, spawnX, spawnY(), spawnZ);
 
-let yaw = SPAWN.yawRad;
+let yaw = spawn.yawRad;
 let pitch = 0;
 if (loadedSave) {
   const p = loadedSave.player;
@@ -699,8 +740,10 @@ let viSeen: number | null = null;
 function checkUnlocks() {
   const vi = worldVi(world);
   if (viSeen !== null && vi > viSeen && params.get('unlock') !== 'all' && !world.free) {
-    const fresh = unlockedBetween(viSeen, vi);
-    const crafts = craftsUnlockedBetween(viSeen, vi);
+    // blueprints brought from a zone already left are not announced again
+    const kept = world.blueprints ?? [];
+    const fresh = unlockedBetween(viSeen, vi).filter((r) => !kept.includes(r.key));
+    const crafts = craftsUnlockedBetween(viSeen, vi).filter((r) => !kept.includes(r.id));
     if (fresh.length || crafts.length) {
       unlockPopup.show(fresh, vi, crafts);
       audio.play('stage-up', { volume: 0.8 });
@@ -717,6 +760,12 @@ const LANDMARK_NAMES: Record<string, string> = {
   pumphouse: 'the Pumphouse',
   bone_orchard: 'the Bone Orchard',
   launch_platform: 'the Launch Platform',
+  mast_station: 'Mast Station',
+  lock_works: 'the Lock and Engine Works',
+  icebreaker: 'the icebreaker',
+  saltfall: 'Saltfall',
+  glacier_camp: 'Glacier Camp',
+  high_camp: 'High Camp',
 };
 const foodIds = ['berry', 'potato', 'gourd'] as const;
 const packItems = () => {
@@ -826,7 +875,7 @@ const arkConsole = createArkConsole({
     if (ok) {
       audio.play('craft-complete', { volume: 1 });
       audio.play('stage-up', { volume: 0.8 });
-      seedArk.setBuilt(true);
+      seedArk?.setBuilt(true);
       toast('The Seed Ark is built and moored on the Launch Platform', 'good');
     }
     return ok;
@@ -1118,8 +1167,9 @@ const crafterUI = createCrafterUI(document.body, {
   view: (id) => {
     const m = world.machines.find((x) => x.id === id);
     if (!m) return { hint: '', options: [] };
-    const lockedAt = (unlock = 0) =>
-      world.free || world.unlockAll || worldVi(world) >= unlock
+    // a blueprint already unlocked in a zone left behind stays unlocked (world.blueprints, by recipe id)
+    const lockedAt = (unlock = 0, id = '') =>
+      world.free || world.unlockAll || worldVi(world) >= unlock || world.blueprints?.includes(id)
         ? undefined
         : `Unlocks at ${formatViShort(unlock)}`;
     if (MACHINE_DATA[m.type].family === 'menders_bench')
@@ -1136,7 +1186,7 @@ const crafterUI = createCrafterUI(document.body, {
             worn: r.from && world.player.gear.includes(r.from) ? { [r.from]: 1 } : undefined,
             verb: 'Upgrade',
             // a fitted upgrade stays on the list, with nothing left to do
-            locked: fitted ? 'Fitted' : lockedAt(r.unlock),
+            locked: fitted ? 'Fitted' : lockedAt(r.unlock, r.id),
             blocked: tool && !world.tools.includes(tool) ? `Craft a ${TOOLS[tool].label} first` : undefined,
           };
         }),
@@ -1150,7 +1200,7 @@ const crafterUI = createCrafterUI(document.body, {
           label: itemMeta(r.id).label,
           cost: r.cost,
           verb: 'Make',
-          locked: lockedAt(r.unlock),
+          locked: lockedAt(r.unlock, r.id),
         })),
       };
     if (MACHINE_DATA[m.type].family === 'kitchen')
@@ -1162,7 +1212,7 @@ const crafterUI = createCrafterUI(document.body, {
           label: itemMeta(r.id).label,
           cost: r.cost,
           verb: 'Cook',
-          locked: lockedAt(r.unlock),
+          locked: lockedAt(r.unlock, r.id),
         })),
       };
     if (!isGrowCell(m.type))
@@ -1174,7 +1224,7 @@ const crafterUI = createCrafterUI(document.body, {
           label: itemMeta(r.id).label,
           cost: r.cost,
           verb: GEAR[r.id] ? 'Make · wear' : 'Make',
-          locked: lockedAt(r.unlock),
+          locked: lockedAt(r.unlock, r.id),
         })),
       };
     // a grower: plant the next empty bed with one of the crops, or harvest every ripe bed
@@ -1348,8 +1398,8 @@ function blackOut() {
     player.teleport(atBed.x, atBed.y + 1.1, atBed.z);
     yaw = atBed.yaw;
   } else {
-    player.teleport(spawnX, landmarkFloor('vault', world.seed) + 1.1, spawnZ);
-    yaw = SPAWN.yawRad;
+    player.teleport(spawnX, spawnY(), spawnZ);
+    yaw = spawn.yawRad;
   }
   pitch = 0;
   vitalAlerts.reset();
@@ -1360,7 +1410,7 @@ function blackOut() {
   void blackout.offsetWidth;
   blackout.style.transition = 'opacity 2.4s ease-in';
   blackout.style.opacity = '0';
-  const where = atBed ? 'in your bed' : 'in the Vault';
+  const where = atBed ? 'in your bed' : frost ? 'at the Seed Ark' : 'in the Vault';
   vitalsToast(
     dropped
       ? `You blacked out and woke up ${where}. Your bag is where you fell: follow the amber light to get your things back`
@@ -1589,6 +1639,7 @@ addEventListener('keydown', (e) => {
               worldVi(world),
               new Set(world.machines.map((x) => MACHINE_DATA[x.type].family)),
               params.get('unlock') === 'all' || !!world.free,
+              world.blueprints,
             )
           : null;
       if (why) toast(`Level ${next!.level}: ${why}`);
@@ -2249,6 +2300,51 @@ async function saveGame(): Promise<void> {
 
 let entered = false;
 let quitting = false;
+/** Set once a flight has swapped the world to another zone: nothing may run on this page any more. */
+let travelling = false;
+
+/**
+ * Fly to another zone. The world swaps to it (sim/world.ts `travel`), is saved with the player at the arrival spot,
+ * and the page reloads into that save. Call it once the screen is covered (the flight's whiteout).
+ */
+async function travelTo(dest: ZoneId): Promise<boolean> {
+  if (dest === zone || travelling) return false;
+  if (!savingEnabled) {
+    // debug boot: no save to carry the world across, so just open the other zone
+    const u = new URLSearchParams(location.search);
+    u.set('zone', dest);
+    location.search = u.toString();
+    return true;
+  }
+  travelling = true;
+  quitting = true; // no autosave from here: the player's position belongs to the zone being left
+  if (!applyCommand(world, { type: 'travel', zone: dest })) {
+    travelling = quitting = false;
+    return false;
+  }
+  applyCommand(world, { type: 'setTime', hour: 10 }); // land in daylight
+  const at = ZONES[dest].spawn;
+  try {
+    await writeSave({
+      v: 1,
+      name: saveName,
+      slot: saveSlot,
+      createdAt,
+      savedAt: Date.now(),
+      playSeconds: Math.round(playSeconds),
+      world,
+      player: { x: at.x, y: heightAt(at.x, at.z, world.seed) + 1.1, z: at.z, yaw: at.yawRad, pitch: 0 },
+      extras: collectExtras(),
+    });
+  } catch (err) {
+    applyCommand(world, { type: 'travel', zone });
+    travelling = quitting = false;
+    throw err;
+  }
+  stashTravel(saveSlot, zone);
+  location.reload();
+  return true;
+}
 const pauseMenu = createPauseMenu({
   resume: () => {
     resumeGame();
@@ -2379,23 +2475,28 @@ if (params.get('hud') === '0') document.getElementById('hud')!.style.display = '
 if (!params.has('debug')) document.getElementById('panel')!.style.display = 'none';
 
 // Landmark solids exist only near the player (big trimeshes), and the Vault airlock door blocks until it is open
-const vaultDoorBox = (() => {
-  const [x, y, z] = landmarks.vaultPoint(0, 1.3, 4.75);
-  return { cx: x, cy: y, cz: z, hx: 1.2, hy: 1.4, hz: 0.14 };
-})();
+/** A blocking box in the Vault's model space (nothing where the zone has no Vault). */
+function vaultBox(at: [number, number, number], hx: number, hy: number, hz: number) {
+  const [x, y, z] = frost ? [0, -1000, 0] : landmarks.vaultPoint(...at);
+  return { cx: x, cy: y, cz: z, hx, hy, hz };
+}
+const vaultDoorBox = vaultBox([0, 1.3, 4.75], 1.2, 1.4, 0.14);
 /** Standing on the Launch Platform deck (lm_launchpad.py: an 18.6 x 22 m deck): the Seed Ark console is here. */
 function onLaunchDeck(): boolean {
+  if (frost) return false;
   const [lx, lz] = worldToLocal(LANDMARK_BY_ID.launch_platform, player.pos.x, player.pos.z);
   return Math.abs(lx) < 9.3 && lz > -9.3 && lz < 12.8;
 }
 /** Close to the Vault Annex blast door, on the hall side. */
 function atAnnexDoor(): boolean {
+  if (frost) return false;
   const [lx, lz] = landmarks.vaultLocal(player.pos.x, player.pos.z);
   return Math.hypot(lx - ANNEX_DOOR[0], lz - ANNEX_DOOR[1]) < 2.8 && lz > ANNEX_DOOR[1];
 }
 let arkWasUnlocked: boolean | null = null;
 /** Once a second or so: unseal the Annex when the key holder walks up, and announce the Seed Ark unlocking. */
 function checkLore() {
+  if (frost) return;
   if (!world.annexOpen && hasKey(world, WARDEN_KEY) && atAnnexDoor()) {
     if (applyCommand(world, { type: 'openAnnex' })) {
       landmarks.annexUnlocked = true;
@@ -2414,26 +2515,22 @@ function checkLore() {
   arkWasUnlocked = unlocked;
 }
 // the Annex blast door: closed it fills the doorway; swung open the slab lies along the Annex's east side
-const annexDoorBox = (() => {
-  const [x, y, z] = landmarks.vaultPoint(ANNEX_DOOR[0], 1.35, ANNEX_DOOR[1]);
-  return { cx: x, cy: y, cz: z, hx: 1.2, hy: 1.35, hz: 0.18 };
-})();
-const annexOpenBox = (() => {
-  const [x, y, z] = landmarks.vaultPoint(-0.85, 1.35, -5.85);
-  return { cx: x, cy: y, cz: z, hx: 0.2, hy: 1.35, hz: 1.1 };
-})();
+const annexDoorBox = vaultBox([ANNEX_DOOR[0], 1.35, ANNEX_DOOR[1]], 1.2, 1.35, 0.18);
+const annexOpenBox = vaultBox([-0.85, 1.35, -5.85], 0.2, 1.35, 1.1);
 // the built Seed Ark is solid: one box round its gondola and crawler legs (lm_seed_ark.py), standing on the deck
 const arkBox = (() => {
-  const g = seedArk.group.position;
+  const g = seedArk?.group.position ?? { x: 0, y: -1000, z: 0 };
   return { cx: g.x, cy: g.y + 2.0, cz: g.z, hx: 3.6, hy: 2.0, hz: 1.7 };
 })();
 function syncLandmarks(dt: number, t: number) {
   landmarks.update(dt, player.pos.x, player.pos.z, t, env.night);
-  physics.setBlock('door:vault', landmarks.airlockBlocked, vaultDoorBox);
-  physics.setBlock('door:annex', landmarks.annexBlocked, annexDoorBox);
-  physics.setBlock('door:annex-open', !landmarks.annexBlocked, annexOpenBox);
-  seedArk.update(t, env.night);
-  physics.setBlock('ark', !!world.ark?.built, arkBox);
+  if (!frost) {
+    physics.setBlock('door:vault', landmarks.airlockBlocked, vaultDoorBox);
+    physics.setBlock('door:annex', landmarks.annexBlocked, annexDoorBox);
+    physics.setBlock('door:annex-open', !landmarks.annexBlocked, annexOpenBox);
+    seedArk?.update(t, env.night);
+    physics.setBlock('ark', !!world.ark?.built, arkBox);
+  }
   let built = 0;
   for (const l of landmarks.items.values()) {
     if (!l.loaded) continue;
@@ -2451,8 +2548,18 @@ const surfaceAt = (x: number, z: number): Surface => {
   if (nearStructure(world.structures, x, z, 0.2)) return 'metal';
   const h = heightAt(x, z, world.seed);
   if (h < waterLevel.value + 0.15) return 'water';
+  if (frost) return frostFooting(x, z);
   return shown > 0.3 ? 'grass' : 'dust';
 };
+/** Frost Spine underfoot: snow until it thaws, bare ice on the sea, river and glacier, then tundra. */
+const footing: FrostSurface = { sea: 0, lead: 0, river: 0, glacier: 0 };
+function frostFooting(x: number, z: number): Surface {
+  const s = frostSurface(x, z, world.seed, footing);
+  if (s.river > 0.5) return shown > RIVER_THAW ? 'water' : 'ice';
+  if (s.lead > 0.5 && shown > 0.4) return 'water';
+  if (s.sea > 0.5 || s.glacier > 0.5) return 'ice';
+  return shown > 0.55 ? 'grass' : 'snow';
+}
 const stepper = new FixedStepper(SIM_DT);
 let shown = world.terraform;
 let last = performance.now();
@@ -2499,7 +2606,8 @@ const hourText = (h: number) =>
   `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
 const lampSort: { d: number; i: number }[] = [];
 // landmark interior lamps (render/landmarks.ts), in world space; they only reach the player when they are inside
-const interiorLampPos = INTERIOR_LAMPS.map((l) => landmarks.point(l.landmark, ...l.at));
+const interiorLamps = INTERIOR_LAMPS.filter((l) => landmarks.items.has(l.landmark));
+const interiorLampPos = interiorLamps.map((l) => landmarks.point(l.landmark, ...l.at));
 /** lampSort indices from here up are lamps the player built (entries of lampAt) */
 const LAMP_BASE = 1_000_000;
 const lampAt: { p: [number, number, number]; post: boolean }[] = [];
@@ -2554,8 +2662,11 @@ function warmUp(root: THREE.Object3D, cam: THREE.Camera, target: THREE.WebGLRend
   renderer.setRenderTarget(before);
 }
 
+let frames = 0;
 function frame(now: number) {
   requestAnimationFrame(frame);
+  if (travelling) return;
+  if (++frames === 8) markZoneReady();
   // While the Esc menu is open nothing advances: dt is zero for the sim, physics, animation and shader clocks.
   const dt = isPaused() ? 0 : (now - last) / 1000;
   last = now;
@@ -2571,7 +2682,8 @@ function frame(now: number) {
     const pz = player.pos.z;
     stepVitals(world.player, step, {
       indoors:
-        !!structureAt(world.structures, px, player.pos.y, pz) || inVaultAir(...landmarks.vaultLocal(px, pz)),
+        !!structureAt(world.structures, px, player.pos.y, pz) ||
+        (!frost && inVaultAir(...landmarks.vaultLocal(px, pz))),
       oxygen: !!breatherAt(world.machines, px, pz),
       terraform: world.terraform,
     });
@@ -2734,10 +2846,21 @@ function frame(now: number) {
     terraform: shown,
     hour: world.time,
     surface: surfaceAt(player.pos.x, player.pos.z),
+    frost,
     indoors: structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
   });
   env.apply(shown, world.time, camera.position);
-  water.update(shown, camera, dt * waterWarp);
+  if (!frost) water.update(shown, camera, dt * waterWarp);
+  river?.update(shown, gameClock);
+  snowfall?.update(
+    camera,
+    player.feetY,
+    shown,
+    env.night,
+    gameClock,
+    innerHeight * renderer.getPixelRatio(),
+    structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+  );
   water.material.uniforms.uTime.value = gameClock;
   water.material.uniforms.uFogDensity.value = env.fog.density;
   water.material.uniforms.uDay.value = 1 - env.night;
@@ -2780,7 +2903,7 @@ function frame(now: number) {
     } else if (e && e.i < 0) {
       const p = interiorLampPos[-1 - e.i];
       l.position.set(p[0], p[1], p[2]);
-      l.intensity = INTERIOR_LAMPS[-1 - e.i].intensity;
+      l.intensity = interiorLamps[-1 - e.i].intensity;
     } else if (e) {
       const s = world.structures[e.i];
       l.position.set(s.x, s.y + PIECES[s.type].h - 0.5, s.z);
@@ -2900,6 +3023,8 @@ requestAnimationFrame(frame);
   gameAudio,
   world,
   landmarks,
+  travelTo,
+  zone,
   machines,
   caches,
   bags,

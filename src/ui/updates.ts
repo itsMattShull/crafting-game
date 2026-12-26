@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'A second zone is taking shape: Frost Spine, a frozen coast with sea ice, a glacier and ice cliffs under the northern lights, which thaws into rivers and tundra as you restore it. It has its own Vi, base and finds; the flight there is still being built.',
   'You can now walk into the control booth beside the Launch Platform.',
   'You can now go inside the Lantern and climb its spiral stair to the lamp room and balcony, with something to find on the way up. The Pumphouse door, which was walled up inside, now lets you in.',
   'Smoother frame rate: Medium quality now holds 60 FPS on a GTX 1660 at 3440x1440, and the game no longer freezes for a moment the first time a landmark or machine comes into view. The FPS badge also shows the slowest recent frame ("low"), so hitches show up.',
