@@ -213,6 +213,22 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
   const pmrem = new THREE.PMREMGenerator(renderer);
   const iblScene = new THREE.Scene();
   iblScene.add(new THREE.Mesh(sky.geometry, skyMat));
+  // The first bake waits for the sky's shader to compile in the background: asking for it at once held up the GPU
+  // (and the flight's crossing with it) for as long as the compile took.
+  let skyReady = false;
+  {
+    const half = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }); // as PMREM draws: no tone mapping
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(half);
+    void renderer
+      .compileAsync(iblScene, new THREE.PerspectiveCamera())
+      .catch(() => {})
+      .then(() => {
+        skyReady = true;
+        half.dispose();
+      });
+    renderer.setRenderTarget(before);
+  }
   let iblTarget: THREE.WebGLRenderTarget | null = null;
   let iblKey = '';
   let iblAt = -1;
@@ -350,7 +366,7 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       // re-bake reflections when the sky has changed enough (throttled)
       const key = `${t.toFixed(2)}|${hour.toFixed(1)}`;
       const nowMs = performance.now();
-      if (key !== iblKey && nowMs - iblAt > iblInterval) {
+      if (skyReady && key !== iblKey && nowMs - iblAt > iblInterval) {
         iblKey = key;
         iblAt = nowMs;
         const next = pmrem.fromScene(iblScene, 0.02, 0.1, 100, { size: iblSize });

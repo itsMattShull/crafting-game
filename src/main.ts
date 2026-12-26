@@ -107,7 +107,7 @@ import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
 import { stepVitals } from './sim/survival';
 import { createHud } from './ui/hud';
-import { preloadFoodIcons } from './render/icons';
+import { warmIcons } from './render/icons';
 import { createGuide } from './ui/guide';
 import { createVitalAlerts } from './ui/alerts';
 import { createUnlockPopup } from './ui/unlocks';
@@ -832,7 +832,6 @@ const frozenTags = frost ? createFrozenTags() : null;
 if (frozenTags) scene.add(frozenTags.group);
 const hud = createHud(document.getElementById('hud')!, frost);
 // food and honey are pictured from their 3D models: load those in the background before the pack is first opened
-void preloadFoodIcons();
 // top left: Vitality Index and the opening to-do list; centre: low water/air/health warnings
 const guide = createGuide(document.getElementById('hud')!);
 const compass = createCompass(document.getElementById('hud')!);
@@ -2982,6 +2981,8 @@ async function getReady(): Promise<void> {
     Promise.allSettled([landmarksLoaded, arkScene.ark.load()]).then(assetsIdle),
     sleep(arriving ? 300_000 : 15_000),
   ]);
+  // the sky's reflections are baked a few frames in; every lit shader is built around them
+  while (!scene.environment) await new Promise(requestAnimationFrame);
   try {
     await Promise.race([
       warmEverything({
@@ -3011,6 +3012,9 @@ async function getReady(): Promise<void> {
   } catch (e) {
     console.warn('warm-up failed', e); // the game still works, it just compiles as it goes
   }
+  // the pictures the backpack shows, drawn now rather than when it first opens (after the warm-up: the first of them
+  // waits on the GPU, which would have the whole queue above to get through)
+  await Promise.race([warmIcons(), sleep(20_000)]).catch((e) => console.warn('icons', e));
   holdRender = false;
   // the first real frames are drawn before anything lifts
   for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);

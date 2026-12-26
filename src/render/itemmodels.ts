@@ -1060,6 +1060,7 @@ export function itemStandIns(): THREE.Object3D[] {
 }
 
 export const hasItemModel = (id: string): boolean => id in builders;
+export const itemModelIds = (): string[] => Object.keys(builders);
 
 /** Parts for an item, or a generic crate for unknown ids. `variant` 0..ITEM_VARIANTS-1. */
 export function itemParts(id: string, variant = 0): ItemPart[] {
