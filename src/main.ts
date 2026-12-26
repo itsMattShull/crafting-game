@@ -6,6 +6,18 @@ import { GroveRenderer } from './render/grove';
 import { HiveFx, type HiveView } from './render/hive';
 import { HabitatFx, type HabitatView } from './render/habitat';
 import { CoopFx, type CoopView } from './render/coop';
+import { GlimmerFx, type GlimmerView } from './render/glimmer';
+import {
+  NEST_SLOTS,
+  PET_SEARCH_SECONDS,
+  isPetDark,
+  isPetNight,
+  nestFull,
+  nestOf,
+  petName,
+  stepPet,
+} from './sim/pet';
+import { setPetObstacles } from './sim/petnav';
 import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
@@ -20,6 +32,7 @@ import { bedSpawn, currentBed, isBed } from './sim/bed';
 import { beaconColor, beaconName, compassMarkers, isBeacon } from './sim/beacons';
 import { createCompass } from './ui/compass';
 import { createBeaconPanel } from './ui/beacon';
+import { createPetNamePanel } from './ui/petname';
 import { CropVisuals } from './render/crops';
 import { Mist } from './render/mist';
 import {
@@ -36,6 +49,7 @@ import {
   type Crop,
   type GrowerDef,
   findMachinePlacement,
+  isPetNest,
   levelOf,
   machineBox,
   nearMachine,
@@ -414,6 +428,12 @@ const coopFx = new CoopFx(
 );
 scene.add(coopFx.group);
 void coopFx.load();
+// Glimmer, the pet of the level 3 Habitat (sim/pet.ts walks it; this draws it)
+const glimmerFx = new GlimmerFx((x, z) => heightAt(x, z, world.seed));
+scene.add(glimmerFx.group);
+void glimmerFx.load();
+// it keeps out of rocks and dead trees as the player does, and does not go paddling in the lake
+setPetObstacles((x, z) => terrain.propAt(x, z, 0.15) || heightAt(x, z, world.seed) < waterLevel.value + 0.05);
 // Sapling Nursery trees: the only living trees (sim/grove.ts); they keep out of rocks and the dead trees
 const grove = new GroveRenderer(terrain.terraform);
 scene.add(grove.group);
@@ -981,6 +1001,81 @@ const beaconPanel = createBeaconPanel({
   },
 });
 const scannerPanel = createScannerPanel({ ...overlayHooks, world: () => world });
+const petPanel = createPetNamePanel({
+  ...overlayHooks,
+  done: (name) => applyCommand(world, { type: 'petName', name }),
+});
+
+/** Is the crosshair on Glimmer, close enough to touch and with nothing solid in between? */
+function aimingAtPet(): boolean {
+  const p = world.pet;
+  if (!p || !nestOf(world)) return false;
+  const asleep = p.mode === 'sleep';
+  fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const to = petTo.set(p.x, p.y + (asleep ? 0.18 : 0.32), p.z).sub(camera.position);
+  const along = to.dot(fwd);
+  if (along < 0.2 || along > 3.2) return false;
+  // a nest rim and pile can still be picked out around a sleeping one
+  if (to.addScaledVector(fwd, -along).length() > (asleep ? 0.2 : 0.32)) return false;
+  const hit = aimRay(world, [camera.position.x, camera.position.y, camera.position.z], [fwd.x, fwd.y, fwd.z]);
+  if (!hit) return true;
+  const h = hit.point;
+  return (
+    Math.hypot(h[0] - camera.position.x, h[1] - camera.position.y, h[2] - camera.position.z) > along - 0.35
+  );
+}
+const petTo = new THREE.Vector3();
+/** E on Glimmer. */
+function touchPet() {
+  const p = world.pet!;
+  const carried = p.carry;
+  if (!applyCommand(world, { type: 'petStroke' })) {
+    if (carried) toast(`Your backpack is full, so ${petName(world)} holds on to it`);
+    return;
+  }
+  if (carried) {
+    audio.play('pickup-small', { volume: 0.5 });
+    toast(`${petName(world)} drops ${itemMeta(carried).label} into your hand`, 'good');
+  }
+  if (!p.met) petPanel.open('');
+}
+function whistle() {
+  const p = world.pet;
+  if (!p || !nestOf(world)) return;
+  audio.play('glimmer-whistle', { volume: 0.6 });
+  if (Math.hypot(p.x - player.pos.x, p.z - player.pos.z) > 70)
+    toast(`${petName(world)} is too far away to hear you`);
+  else applyCommand(world, { type: 'petWhistle' });
+}
+/** The crosshair line for Glimmer. */
+function petText(): string {
+  const p = world.pet!;
+  const name = petName(world);
+  if (p.carry) return `${name} · E take what it found · V whistle`;
+  if (p.mode === 'sleep') return `${name} is fast asleep · E stroke gently`;
+  if (p.mode === 'petted') return `${name} · E again for a belly rub`;
+  return `${name} · E stroke · V whistle`;
+}
+/** What the nest says, on its screen and at the crosshair. */
+function nestStatus(m: Machine): string {
+  const p = world.pet;
+  const name = petName(world);
+  if (!p || p.home !== m.id) return `A nest for ${name}: it is on its way`;
+  const n = slotsUsed(world.containers[`machine:${m.id}`] ?? {});
+  const doing = nestFull(world, m)
+    ? 'the nest is full: take something out and it will search again'
+    : p.mode === 'sleep'
+      ? `${name} is asleep`
+      : p.mode === 'search' || p.mode === 'sniff' || p.mode === 'dig'
+        ? `${name} is out searching`
+        : p.mode === 'carry' || p.mode === 'drop'
+          ? `${name} is bringing something home`
+          : isPetNight(world.time)
+            ? `${name} is on the way to bed`
+            : `${name} searches again in ${Math.max(1, Math.ceil((PET_SEARCH_SECONDS - p.search) / (p.boost > 0 ? 2 : 1)))}s`;
+  const treat = p.boost > 0 ? ` · treat lasts ${Math.ceil(p.boost / 60)} min` : '';
+  return `${n} of ${NEST_SLOTS} finds · ${doing}${treat}`;
+}
 const travelScreen = createTravelScreen({
   ...overlayHooks,
   chart: () => {
@@ -1118,6 +1213,7 @@ const containerUI = createContainerUI(document.body, {
     if (containerAccepts(world, k, id)) return null;
     if (k.startsWith('bag:')) return 'Nothing goes back in: take your things out of the bag';
     const m = machineOfKey(k);
+    if (m && isPetNest(m.type)) return `${petName(world)} fills its nest: take things out`;
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
     if (m && isHive(m)) return 'The bees fill the Hive with Seeds and Honey: take them out';
@@ -1139,6 +1235,18 @@ const containerUI = createContainerUI(document.body, {
       };
     }
     const m = machineOfKey(k);
+    if (m && isPetNest(m.type))
+      return {
+        status: nestStatus(m),
+        actions: [
+          {
+            id: 'treat',
+            label: 'Give a berry treat',
+            disabled: !world.pet || world.pet.boost > 0 || (world.inventory.berry ?? 0) < 1,
+          },
+          { id: 'rename', label: 'Rename' },
+        ],
+      };
     if (
       !m ||
       (!isExtractor(m) &&
@@ -1220,6 +1328,12 @@ const containerUI = createContainerUI(document.body, {
   act: (k, id) => {
     const m = machineOfKey(k);
     if (m && id === 'destroy') applyCommand(world, { type: 'destroyItems', id: m.id });
+    if (m && id === 'treat' && applyCommand(world, { type: 'petTreat' }))
+      audio.play('glimmer-warble', { pos: [m.x, m.y + 0.4, m.z], volume: 0.6 });
+    if (m && id === 'rename') {
+      containerUI.close();
+      petPanel.open(petName(world));
+    }
   },
   toggle: (k, id, on) => {
     const m = machineOfKey(k);
@@ -1264,7 +1378,8 @@ const opensSlots = (m: Machine) =>
   isCompost(m) ||
   isCondenser(m) ||
   isDestroyer(m) ||
-  isAssembler(m);
+  isAssembler(m) ||
+  isPetNest(m.type);
 /** Items each Destroyer had destroyed when last looked at: a rise means it just shredded something. */
 const destroyedSeen = new Map<number, number>();
 function listenForDestroyers() {
@@ -1847,6 +1962,8 @@ addEventListener('keydown', (e) => {
   const aim = currentAim();
   const m = aim.machine;
   const door = doorAtRay(world.doors, aimOrigin, aimDir);
+  if (e.code === 'KeyV') return whistle();
+  if (e.code === 'KeyE' && !buildMode && aimingAtPet()) return touchPet();
   if (e.code === 'KeyF') {
     // taking things apart is a building action: only while in build mode. Otherwise, with the Reclaimer in hand,
     // F switches its flashlight on or off.
@@ -1920,7 +2037,8 @@ addEventListener('keydown', (e) => {
               world.blueprints,
             )
           : null;
-      if (why) toast(`Level ${next!.level}: ${why}`);
+      if (next && isPetNest(next.type)) toast('The Glimmer Nest is built new, from the construction menu');
+      else if (why) toast(`Level ${next!.level}: ${why}`);
       else if (
         next &&
         next.type !== m.type &&
@@ -1970,7 +2088,12 @@ function updateDoors() {
   const pz = player.pos.z;
   for (const d of world.doors) {
     if (isWindow(d)) continue;
-    const dist = Math.hypot(d.x - px, d.z - pz);
+    // Glimmer is let through as you are
+    const pet = world.pet && nestOf(world) ? world.pet : null;
+    const dist = Math.min(
+      Math.hypot(d.x - px, d.z - pz),
+      pet && (pet.speed > 0 || pet.path) ? Math.hypot(d.x - pet.x, d.z - pet.z) + 0.8 : Infinity,
+    );
     const want = dist < DOOR_OPEN_R ? true : dist > DOOR_CLOSE_R ? false : d.open;
     if (want === d.open) continue;
     applyCommand(world, { type: 'toggleDoor', id: d.id });
@@ -2214,6 +2337,8 @@ addEventListener('mouseup', (e) => {
 addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== canvas) return;
   if (!buildMode) {
+    // a click on Glimmer strokes it, as E does (and does not open the nest it may be lying in)
+    if (e.button === 0 && viewmodel.held !== 'grapple' && aimingAtPet()) return touchPet();
     if (e.button === 0) {
       // left click a Workbench: its crafting screen; an Extractor, Compost Bin, Water Condenser or locker: its slots
       const m = currentAim().machine;
@@ -2423,6 +2548,38 @@ function updateHabitats(dt: number) {
   updateCoops(dt, speed);
 }
 
+const GLIMMER_VOLUME = {
+  'glimmer-yip': 0.5,
+  'glimmer-snuffle': 0.35,
+  'glimmer-warble': 0.5,
+  'glimmer-hum': 0.3,
+  'glimmer-step': 0.22,
+};
+function glimmerView(): GlimmerView | null {
+  const p = world.pet;
+  const nest = nestOf(world);
+  if (!p || !nest) return null;
+  const finds: string[] = [];
+  for (const [id, n] of Object.entries(world.containers[`machine:${nest.id}`] ?? {}))
+    for (let i = 0; i < n && finds.length < NEST_SLOTS; i++) finds.push(id);
+  return { ...p, nest: { x: nest.x, y: nest.y, z: nest.z, finds } };
+}
+function updateGlimmer(dt: number) {
+  const sounds = glimmerFx.update(
+    glimmerView(),
+    isPaused() ? 0 : dt,
+    isPetDark(world.time),
+    new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z),
+    camera.position,
+  );
+  for (const snd of sounds)
+    audio.play(snd.id, {
+      pos: snd.pos,
+      volume: GLIMMER_VOLUME[snd.id] * Math.max(0.15, 1 - snd.dist / 24),
+      jitter: 0.07,
+    });
+}
+
 /** What an Animal Habitat is doing, for the crosshair. */
 function habitatStatus(m: Machine): string {
   const n = hoppersOf(m);
@@ -2555,6 +2712,7 @@ function machineText(m: Machine | null): string {
   if (isHive(m)) parts.push(hiveStatus(m));
   if (isAlgae(m)) parts.push(algaeStatus(m));
   if (isHabitat(m)) parts.push(habitatStatus(m));
+  if (isPetNest(m.type)) parts.push(nestStatus(m));
   if (isCoop(m)) parts.push(coopStatus(m));
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage' || d.family === 'extractor')
     parts.push('U upgrade · J downgrade');
@@ -3004,6 +3162,7 @@ async function getReady(): Promise<void> {
           ...hiveFx.standIns(),
           ...habitatFx.standIns(),
           ...coopFx.standIns(),
+          ...glimmerFx.standIns(),
           ...beaconLights.standIns(),
           ...(frozenTags?.standIns() ?? []),
           ...itemStandIns(),
@@ -3021,7 +3180,7 @@ async function getReady(): Promise<void> {
   await Promise.race([warmIcons(), sleep(20_000)]).catch((e) => console.warn('icons', e));
   // panels and warnings are painted once, too faint to see, so their first real appearance does not freeze
   await Promise.race([
-    prepaint([hud, vitalAlerts, backpack, travelScreen, ...(coldFx ? [coldFx] : [])]),
+    prepaint([hud, vitalAlerts, backpack, travelScreen, petPanel, ...(coldFx ? [coldFx] : [])]),
     sleep(10_000),
   ]).catch((e) => console.warn('prepaint', e));
   holdRender = false;
@@ -3045,6 +3204,7 @@ function frame(now: number) {
 
   const alpha = stepper.advance(dt, (step) => {
     stepWorld(world, !freezeTime);
+    stepPet(world, { player: player.pos, time: world.time }, step);
     listenForDestroyers();
     if (isPaused() || arkScene.busy) return;
     player.step(step, isMenuOpen() || grapple?.active ? noInput() : input());
@@ -3138,6 +3298,7 @@ function frame(now: number) {
   updateHives(dt);
   updateAlgae(dt);
   updateHabitats(dt);
+  updateGlimmer(dt);
   updateColdSounds(dt);
   frozenTags?.update(world.machines, camera.position);
   if (grove.solidsKey !== groveSolids) {
@@ -3378,15 +3539,18 @@ function frame(now: number) {
     const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
     // "F take apart" only while building; doors open by themselves
     const aimPiece = aim && !aim.machine && !aimDoor && buildMode ? aim.hit?.structure : null;
-    const prompt = aimDoor
-      ? buildMode
-        ? `${isWindow(aimDoor) ? 'Window' : 'Door'} · F take apart`
-        : ''
-      : aim?.machine
-        ? machineText(aim.machine)
-        : aimPiece && Math.hypot(aim!.aimX - camera.position.x, aim!.aimZ - camera.position.z) < 9
-          ? `${PIECES[aimPiece.type].label} · F take apart`
-          : '';
+    const prompt =
+      aim && !buildMode && aimingAtPet()
+        ? petText()
+        : aimDoor
+          ? buildMode
+            ? `${isWindow(aimDoor) ? 'Window' : 'Door'} · F take apart`
+            : ''
+          : aim?.machine
+            ? machineText(aim.machine)
+            : aimPiece && Math.hypot(aim!.aimX - camera.position.x, aim!.aimZ - camera.position.z) < 9
+              ? `${PIECES[aimPiece.type].label} · F take apart`
+              : '';
     const k = text + '|' + prompt;
     if (k !== hudKey) {
       hudKey = k;
@@ -3487,6 +3651,7 @@ void getReady()
   containerUI,
   crafterUI,
   beaconPanel,
+  petPanel,
   scannerPanel,
   backpack,
   buildMenu,
@@ -3497,6 +3662,7 @@ void getReady()
   hiveFx,
   habitatFx,
   coopFx,
+  glimmerFx,
   algaeFx,
   isMenuOpen,
   /** false while the game is still getting ready behind the cover or the crossing */

@@ -244,7 +244,10 @@ export const INDOOR_FAMILIES: ReadonlySet<string> = new Set([
 ]);
 /** Screens are thin and go flat against an inside wall; everything else keeps clear of the corner posts. */
 const WALL_HUGGERS: ReadonlySet<string> = new Set(['vi_screen', 'energy_screen']);
-export const canGoIndoors = (t: MachineType) => INDOOR_FAMILIES.has(MACHINE_DATA[t]?.family);
+export const canGoIndoors = (t: MachineType) => INDOOR_FAMILIES.has(MACHINE_DATA[t]?.family) || isPetNest(t);
+/** The level 3 Animal Habitat: Glimmer's nest, which may also stand indoors; there is only ever one Glimmer. */
+export const isPetNest = (t: MachineType) =>
+  MACHINE_DATA[t]?.family === 'animal_habitat' && MACHINE_DATA[t].level === 3;
 /** Building types with a clear floor for machines (the greenhouse is full of planters, the airlock is a passage). */
 const INDOOR_PIECES: ReadonlySet<StructureType> = new Set(['dome', 'room', 'corridor', 'junction']);
 /** Keep this far in from the outer edge: wall thickness plus the corner posts. */
@@ -385,6 +388,16 @@ export function findMachinePlacement(
 ): MachinePlacement {
   const rot = (((rotIn % 4) + 4) % 4) as Machine['rot'];
   const d = MACHINE_DATA[type];
+  if (isPetNest(type) && state.machines.some((m) => isPetNest(m.type)))
+    return {
+      type,
+      x: ax,
+      y: terrainHeight(state)(ax, az),
+      z: az,
+      rot,
+      valid: false,
+      reason: 'You already have a Glimmer and its nest',
+    };
   if (d.wallMount) {
     const s = buildingAt(state, ax, az);
     if (s) return wallMountPlacement(state, type, s, ax, az);
@@ -411,11 +424,13 @@ export function findMachinePlacement(
       lo = Math.min(lo, h);
       hi = Math.max(hi, h);
     }
-  // sit on the lowest corner so nothing floats; the uphill side is buried a little
-  const p: MachinePlacement = { type, x, y: lo, z, rot, valid: false };
+  // sit on the lowest corner so nothing floats; the uphill side is buried a little. Glimmer's nest is shallow and
+  // woven to the ground, so it settles halfway up instead and wants gentler ground
+  const nest = isPetNest(type);
+  const p: MachinePlacement = { type, x, y: nest ? (lo + hi) / 2 : lo, z, rot, valid: false };
   if (
     state.machines.length >= MAX_MACHINES ||
-    hi - lo > (FLAT_DEV[MACHINE_DATA[type].family] ?? MACHINE_MAX_DEV)
+    hi - lo > (nest ? 0.2 : (FLAT_DEV[MACHINE_DATA[type].family] ?? MACHINE_MAX_DEV))
   )
     return p;
   // beds, rugs and things hung on walls belong inside a building

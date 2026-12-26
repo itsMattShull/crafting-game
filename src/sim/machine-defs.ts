@@ -106,6 +106,24 @@ for (const [id, d] of Object.entries(GEN)) {
     out.extractor_3 = scaled(d, 3, 1.28);
   } else out[id] = d;
 }
+// The level 3 Animal Habitat (Matt, 2026-12-26): Glimmer's woven nest, indoors or out, walked over. Its model is
+// art/tools/creature_glimmer.py; the pet itself is sim/pet.ts and render/glimmer.ts.
+out.animal_habitat_3 = {
+  glb: 'mach_animal_habitat_3',
+  family: 'animal_habitat',
+  level: 3,
+  label: 'Glimmer Nest',
+  category: 'life',
+  w: 0.8,
+  d: 0.8,
+  h: 0.22,
+  cx: 0,
+  cz: 0,
+  tris: 2500,
+  clips: [],
+  emitters: [],
+  solid: false,
+};
 out.vi_screen = screen('vi_screen', 'Vitality Screen');
 out.energy_screen = screen('energy_screen', 'Energy Screen');
 // a slim post with a coloured lamp, built in code (render/beacons.ts); outdoor only, needs no power
