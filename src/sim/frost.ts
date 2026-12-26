@@ -23,7 +23,8 @@ export function stepFrost(state: FrostState, dt: number): void {
   state.coldClock = now;
   if (Math.floor(now / REGROW_SECONDS) > Math.floor(before / REGROW_SECONDS))
     state.gathered = state.gathered.filter((k) => !k.startsWith('h'));
-  // a surge leaves fresh Emberstone behind it
+  // a surge leaves fresh Emberstone behind it. The cycle keeps doing this in a restored zone, where no surge is felt,
+  // so Emberstone never runs out
   if (surgeAt(before).phase === 'surge' && surgeAt(now).phase !== 'surge')
     state.gathered = state.gathered.filter((k) => !k.startsWith('e') && !k.startsWith('h'));
 }

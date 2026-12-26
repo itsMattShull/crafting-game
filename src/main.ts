@@ -152,7 +152,7 @@ import { ANNEX_DOOR, INTERIOR_LAMPS } from './render/landmarks';
 import './ui/ui.css';
 import { createFrozenTags } from './render/frozen';
 import { createColdFx } from './ui/coldfx';
-import { coldRate, isHeated, isHeater, isNight, surgeAt } from './sim/cold';
+import { coldRate, isHeated, isHeater, isNight, zoneSurge } from './sim/cold';
 import { Grapple, type GrappleTarget } from './render/grapple';
 import {
   FixedStepper,
@@ -3223,7 +3223,7 @@ function frame(now: number) {
             warm: (warmNow =
               isHeated(world, px, player.pos.y - 1, pz) || inArkCabin(world, px, player.pos.y, pz)),
             night: isNight(world.time),
-            surge: surgeAt(world.coldClock ?? 0).phase === 'surge',
+            surge: zoneSurge(world).phase === 'surge',
           })
         : undefined,
     });
@@ -3239,7 +3239,7 @@ function frame(now: number) {
     dt,
     cold: world.player.vitals.hazard,
     warm: warmNow,
-    surge: surgeAt(world.coldClock ?? 0),
+    surge: zoneSurge(world),
   });
   if (!isPaused()) vitalAlerts.update(world.player.vitals);
   unlockPopup.update(dt, isPaused() || isMenuOpen());
