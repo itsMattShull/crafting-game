@@ -317,6 +317,8 @@ export class FarTerrain {
       frost ? makeFrostMaterial(terraform, this.nearRect) : makeTerrainMaterial(terraform, this.nearRect),
     );
     this.mesh.name = 'far-terrain';
+    // after everything nearer (and before the sky): hills, buildings and near ground then hide it before it is shaded
+    this.mesh.renderOrder = 0.5;
     this.mesh.userData.noAO = true;
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = false;
