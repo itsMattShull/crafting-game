@@ -574,6 +574,7 @@ if (params.has('base') && !loadedSave) {
   addStarterBase(world, baseAt[0], baseAt[1]);
 }
 terrain.onProps = (key, solids) => physics.setProps(key, solids);
+physics.builtChunk = (cx, cz) => terrain.dataOf(cx, cz);
 
 // Debug: ?machines=type,x,z,rot;... places machines (type is a key of MACHINE_DATA, e.g. grass_2 or grow_cell)
 (params.get('machines') ?? '')
@@ -2774,8 +2775,8 @@ if (camOverride) {
   yaw = THREE.MathUtils.degToRad(camOverride[3] ?? 0);
   pitch = THREE.MathUtils.degToRad(camOverride[4] ?? 0);
   const [x, y, z] = camOverride;
-  physics.update(x, z, 9);
   terrain.update(x, z, 100);
+  physics.update(x, z, 9);
   player.teleport(x, y, z);
 }
 if (params.get('hud') === '0') document.getElementById('hud')!.style.display = 'none';
@@ -3017,14 +3018,17 @@ async function getReady(): Promise<void> {
   // waits on the GPU, which would have the whole queue above to get through)
   await Promise.race([warmIcons(), sleep(20_000)]).catch((e) => console.warn('icons', e));
   // panels and warnings are painted once, too faint to see, so their first real appearance does not freeze
-  await Promise.race([prepaint([hud, vitalAlerts, backpack, travelScreen]), sleep(10_000)]).catch((e) =>
-    console.warn('prepaint', e),
-  );
+  await Promise.race([
+    prepaint([hud, vitalAlerts, backpack, travelScreen, ...(coldFx ? [coldFx] : [])]),
+    sleep(10_000),
+  ]).catch((e) => console.warn('prepaint', e));
   holdRender = false;
   // the first real frames are drawn before anything lifts
   for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
 }
 
+/** ms a frame for building the next ground chunk (render/terrain.ts). */
+const CHUNK_SLICE_MS = 2.5;
 let frames = 0;
 let coverFrames = 0;
 function frame(now: number) {
@@ -3064,8 +3068,9 @@ function frame(now: number) {
     if (world.player.dead) blackOut();
   });
   updateGrapple(dt);
+  // terrain first: the colliders use the meshes it has built
+  terrain.update(player.pos.x, player.pos.z, 1, CHUNK_SLICE_MS);
   physics.update(player.pos.x, player.pos.z, 1);
-  terrain.update(player.pos.x, player.pos.z, 1);
   farTerrain.update(...terrain.completeSquare(player.pos.x, player.pos.z));
   hud.update(world.player.vitals, world.player.wellFed, warmNow);
   coldFx?.update({
@@ -3492,6 +3497,8 @@ void getReady()
   coopFx,
   algaeFx,
   isMenuOpen,
+  /** false while the game is still getting ready behind the cover or the crossing */
+  isReady: () => !booting && !holdRender,
   isPaused,
   state: () => ({
     buildMode,
