@@ -3,6 +3,7 @@
  * shape can later move to a cloud store (see the "main menu and saving" design doc).
  */
 import type { WorldState } from '../sim/world';
+import { zoneOf, type ZoneId } from '../sim/zone';
 
 export const SLOT_COUNT = 5;
 const DB = 'regrowth';
@@ -28,7 +29,20 @@ export interface SaveSummary {
   name: string;
   savedAt: number;
   playSeconds: number;
-  restoration: number;
+  /** the zone the player is in */
+  zone: ZoneId;
+  /** how restored each zone is (0..1); a zone never visited is left out */
+  zones: Partial<Record<ZoneId, number>>;
+}
+
+/** How restored each zone of a saved world is: the zone the player is in, plus the ones left behind. */
+export function zoneProgress(
+  w: Partial<Pick<WorldState, 'zone' | 'terraform' | 'away'>> | undefined,
+): Partial<Record<ZoneId, number>> {
+  if (!w) return {};
+  const out: Partial<Record<ZoneId, number>> = { [zoneOf(w)]: w.terraform ?? 0 };
+  for (const [id, z] of Object.entries(w.away ?? {})) out[id as ZoneId] = z.terraform ?? 0;
+  return out;
 }
 
 function open(): Promise<IDBDatabase> {
@@ -85,7 +99,8 @@ export async function listSaves(): Promise<(SaveSummary | null)[]> {
           name: d.name,
           savedAt: d.savedAt,
           playSeconds: d.playSeconds,
-          restoration: d.world?.terraform ?? 0,
+          zone: zoneOf(d.world ?? {}),
+          zones: zoneProgress(d.world),
         };
   } catch {
     /* storage unavailable: show empty slots */
