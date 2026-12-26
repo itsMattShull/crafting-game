@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLD_CLEAR, SURGE_EVERY, coldRate, surgeAt } from '../src/sim/cold';
+import { COLD_CLEAR, SURGE_EVERY, coldRate, surgeAt, zoneSurge } from '../src/sim/cold';
 import { REGROW_SECONDS } from '../src/sim/frost';
 import { cacheSites } from '../src/sim/caches';
 import { RECIPE_BY_KEY, lockReason } from '../src/sim/recipes';
@@ -33,6 +33,14 @@ describe('Frost Spine cold', () => {
     expect(surgeAt(SURGE_EVERY - 30).phase).toBe('warning');
     expect(surgeAt(SURGE_EVERY + 10).phase).toBe('surge');
     expect(surgeAt(SURGE_EVERY + 100).phase).toBe('calm');
+  });
+
+  it('stops surging once the zone is fully restored', () => {
+    const full = 25_000_000;
+    for (const t of [SURGE_EVERY - 30, SURGE_EVERY + 10]) {
+      expect(zoneSurge(t, full - 1, full)).toEqual(surgeAt(t));
+      expect(zoneSurge(t, full, full).phase).toBe('calm');
+    }
   });
 
   it('gives exactly one stove from the heater crate, which builds it', () => {

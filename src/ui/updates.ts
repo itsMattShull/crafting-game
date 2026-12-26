@@ -5,6 +5,7 @@
  */
 export const UPDATES: string[] = [
   'Puffram, woolly little grazers with horns and feelers, live at the level 4 Animal Habitat, the Shearing Shed. Walk up slowly: rush them and they puff up. Tap E to stroke one, G to feed it Plant Fiber, and hold E on a full coat to shear it for Wool, which makes warmer Thermal Lining and a fleece rug.',
+  'Fully restore the Frost Spine and its Deep Cold surges stop for good.',
   'The planet on the main menu now spins with every zone on it, and each one shows its own progress from your save as you restore it.',
   'Glimmer, a dog-sized companion, moves in with the level 3 Animal Habitat: a woven nest for indoors or out. It follows you, hunts for small finds and brings them home. E to stroke it, V to whistle.',
   'Far fewer freezes: starting up, first opening your pack or the flight chart, sprinting over new ground and flying between zones are all much smoother. The game now gets these ready behind the loading screen, which takes a couple of seconds longer.',
