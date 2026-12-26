@@ -1128,6 +1128,147 @@ const interaction: SoundDef[] = [
       return finishShot(out, 0.75, 0.08);
     },
   },
+  // ---- the Seed Ark's flight --------------------------------------------------------------------
+  {
+    id: 'ark-hum',
+    category: 'Vehicles',
+    title: 'Seed Ark engines',
+    desc: 'Four ducted fans and the drive under them: a warm, even hum with a slow beat.',
+    loop: true,
+    make: () => {
+      const n = 5;
+      const drone = D.gen(n, (t) => {
+        const beat = 1 + 0.12 * sinLfo(t, 0.8) + 0.07 * sinLfo(t, 2.4, 1);
+        return (
+          beat *
+          (Math.sin(TAU * 48 * t) * 0.6 + Math.sin(TAU * 96.4 * t) * 0.3 + Math.sin(TAU * 144.2 * t) * 0.12)
+        );
+      });
+      D.mixInto(drone, D.lp(D.pink(n, new Rng(71)), 420), 0, 0.55);
+      D.mixInto(drone, D.bp(D.white(n, new Rng(72)), 1100, 1.4), 0, 0.05);
+      return finishLoop(drone, 0.5);
+    },
+  },
+  {
+    id: 'ark-wind',
+    category: 'Vehicles',
+    title: 'Wind past the hull',
+    desc: 'High, cold wind buffeting the Ark above the clouds; it rises over the crossing.',
+    loop: true,
+    make: () =>
+      finishLoop(wind(8, 73, { lo: 260, hi: 1500, q: 0.9, gust: 0.9, rumble: 0.5, hiss: 0.6 }), 0.5),
+  },
+  {
+    id: 'ark-liftoff',
+    category: 'Vehicles',
+    title: 'Seed Ark lifting off',
+    desc: 'The fans spool up under load into a deep rush of air.',
+    make: () => {
+      const n = 5.5;
+      const env = (t: number) => Math.min(1, t / 2.2) * Math.min(1, (n - t) / 2);
+      const out = D.gen(n, (t) => {
+        const f = 40 + 46 * Math.min(1, t / 3.5);
+        return env(t) * (Math.sin(TAU * f * t) * 0.5 + Math.sin(TAU * f * 2.01 * t) * 0.25);
+      });
+      const rush = D.bp(D.pink(n, new Rng(74)), (t) => 200 + 900 * Math.min(1, t / 3), 0.8);
+      D.mul(rush, env);
+      D.mixInto(out, rush, 0, 1.4);
+      D.mixInto(out, D.mul(D.lp(D.brown(n, new Rng(75)), 120), env), 0, 0.8);
+      return finishShot(out, 0.75, 0.6);
+    },
+  },
+  {
+    id: 'ark-land',
+    category: 'Vehicles',
+    title: 'Seed Ark touching down',
+    desc: 'A heavy thud on the deck, legs taking the weight, and a sigh of hydraulics.',
+    make: () => {
+      const out = D.buf(2.2);
+      D.mixInto(out, thump(46, 0.6, 0.2), 0, 1);
+      D.mixInto(out, thump(38, 0.5, 0.18), 0.11, 0.7);
+      D.mixInto(out, D.bell(92, 1.2, 0.7, [1, 2.3, 3.9], [1, 0.45, 0.2]), 0.02, 0.35);
+      const hiss = D.bp(D.white(1.4, new Rng(76)), 2600, 0.6);
+      D.mul(hiss, (t) => Math.min(1, t / 0.08) * Math.exp(-t * 2.6));
+      D.mixInto(out, hiss, 0.28, 0.35);
+      D.mixInto(
+        out,
+        D.mul(D.lp(D.brown(1.5, new Rng(77)), 260), (t) => Math.exp(-t * 3)),
+        0,
+        0.9,
+      );
+      return finishShot(out, 0.85, 0.3);
+    },
+  },
+  {
+    id: 'ark-ramp',
+    category: 'Vehicles',
+    title: 'Seed Ark ramp',
+    desc: 'Hydraulic ramp: a smooth servo whine, then a solid seat.',
+    make: () => {
+      const out = D.buf(2);
+      const servo = D.gen(1.5, (t) => {
+        const e = Math.min(1, t / 0.15) * Math.min(1, (1.5 - t) / 0.2);
+        const f = 150 + 30 * Math.sin((Math.PI * t) / 1.5);
+        return e * (Math.sin(TAU * f * t) + 0.35 * Math.sin(TAU * f * 3.02 * t));
+      });
+      D.mixInto(out, D.lp(servo, 1100), 0, 0.25);
+      const air = D.bp(D.white(1.5, new Rng(78)), 3400, 0.8);
+      D.mul(air, (t) => Math.min(1, t / 0.1) * Math.min(1, (1.5 - t) / 0.5) * 0.6);
+      D.mixInto(out, air, 0, 0.14);
+      D.mixInto(out, thump(64, 0.3, 0.1), 1.52, 1);
+      D.mixInto(out, D.bell(170, 0.4, 0.4, [1, 2.6], [1, 0.35]), 1.52, 0.3);
+      return finishShot(out, 0.7, 0.05);
+    },
+  },
+  {
+    id: 'ark-creak',
+    category: 'Vehicles',
+    title: 'Ice on the hull',
+    desc: 'The frame creaking and rime ticking as the cold takes hold.',
+    make: () => {
+      const out = D.buf(2.4);
+      const rng = new Rng(79);
+      const groan = D.gen(1.1, (t) => {
+        const e = Math.pow(Math.sin((Math.PI * t) / 1.1), 2);
+        const grain = 0.5 + 0.5 * Math.sign(Math.sin(TAU * (23 + 9 * t) * t));
+        return e * grain * Math.sin(TAU * (170 - 40 * t) * t);
+      });
+      D.mixInto(out, D.bp(groan, 420, 1.6), 0.1, 0.8);
+      for (let i = 0; i < 14; i++)
+        D.mixInto(
+          out,
+          D.bell(rng.range(2200, 5200), 0.09, 0.05, [1, 1.7], [1, 0.3]),
+          rng.range(0.2, 2.2),
+          0.14,
+        );
+      return finishShot(out, 0.5, 0.2);
+    },
+  },
+  {
+    id: 'radio-call',
+    category: 'UI & feedback',
+    title: 'Radio recording',
+    desc: 'A squelch click and a breath of static: an old recording starting to play.',
+    make: () => {
+      const out = D.buf(1.1);
+      const st = D.bp(D.white(1, new Rng(80)), 1800, 0.9);
+      D.mul(st, (t) => (t < 0.06 ? 1 : 0.18) * Math.min(1, (1 - t) / 0.2) * (0.7 + 0.3 * sinLfo(t, 13)));
+      D.mixInto(out, st, 0, 0.6);
+      D.mixInto(
+        out,
+        D.chirp(900, 900, 0.09, (t) => Math.sin((Math.PI * t) / 0.09)),
+        0.08,
+        0.3,
+      );
+      D.mixInto(
+        out,
+        D.chirp(1350, 1350, 0.09, (t) => Math.sin((Math.PI * t) / 0.09)),
+        0.2,
+        0.25,
+      );
+      return finishShot(out, 0.45, 0.1);
+    },
+  },
   {
     id: 'hatch',
     category: 'Interaction',

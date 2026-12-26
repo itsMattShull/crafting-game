@@ -108,10 +108,25 @@ import { createUnlockPopup } from './ui/unlocks';
 import { reachedLandmarks } from './sim/objectives';
 import { viPerSecond } from './sim/vitality';
 import { createBackpack } from './ui/backpack';
-import { createArkConsole, createComingSoon, createLogReader } from './ui/lore';
+import { createArkConsole, createLogReader } from './ui/lore';
+import { createTravelScreen, rowsOf } from './ui/travel';
+import { ArkScene, type ArkTarget } from './flight/ark-scene';
+import { createVeil, startCrossing } from './flight/crossing';
+import {
+  ARK_HOLD,
+  ARK_HOLD_SLOTS,
+  PLATFORM_COST,
+  REFIT_COST,
+  arkHere,
+  arkSpot,
+  canLaunch,
+  freshTravel,
+  inArkCabin,
+  launchChecks,
+  travelOf,
+} from './sim/travel';
 import { ARK_COST, LOG_COUNT, WARDEN_KEY, type LogId } from './sim/lore';
 import { ANNEX_DOOR, INTERIOR_LAMPS } from './render/landmarks';
-import { SeedArk } from './render/ark';
 import './ui/ui.css';
 import {
   FixedStepper,
@@ -201,10 +216,10 @@ import type { NearInfo } from './ui/nearpanel';
 import { RECIPE_BY_KEY, formatViShort, lockReason, unlockedBetween } from './sim/recipes';
 import { drawScreens } from './render/screens';
 import { collectExtras, loadSave, restoreExtras, writeSave, type SaveData } from './save/store';
-import { createPauseMenu, hideLoading, runStartMenu, showLoading, type StartChoice } from './ui/menus';
+import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
 import { ZONES, ZONE_IDS, setActiveZone, zoneOf, type ZoneId } from './sim/zone';
 import { frostSurface, type FrostSurface } from './sim/frost-terrain';
-import { markZoneReady, setArrival, stashTravel, takeTravel } from './zone-travel';
+import { markZoneReady, setArrival, stashTravel, takeTravel, whenZoneReady } from './zone-travel';
 import { closeMenu, escClosesMenus, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
 
 const params = new URLSearchParams(location.search);
@@ -223,15 +238,14 @@ const DEBUG_PARAMS = [
   'hud',
   'freeze',
   'zone',
+  'ark',
+  'arrive',
 ];
 const debugBoot = params.get('menu') === '0' || DEBUG_PARAMS.some((k) => params.has(k));
 // landing after a flight between zones: open the save the flight wrote, without the start menu
 const flight = debugBoot ? null : takeTravel();
 const flightSave = flight ? await loadSave(flight.slot).catch(() => null) : null;
-if (flight && flightSave) {
-  setArrival({ from: flight.from });
-  showLoading(`Landing at the ${ZONES[zoneOf(flightSave.world)].name}…`);
-}
+if (flight && flightSave) setArrival({ from: flight.from });
 const startChoice: StartChoice = debugBoot
   ? { mode: 'new', name: 'Debug', slot: -1 }
   : flightSave
@@ -248,11 +262,44 @@ if (loadedSave) {
   const to = params.get('zone') as ZoneId | null;
   if (to && ZONE_IDS.includes(to)) applyCommand(world, { type: 'travel', zone: to });
   applyCommand(world, { type: 'setTerraform', value: Number(params.get('t') ?? 0) });
+  // debug: ?ark=built stands a finished Ark here; &arrive=1 plays the end of a flight into this zone
+  if (params.get('ark') === 'built' || params.has('arrive')) {
+    world.ark = { delivered: { ...ARK_COST }, built: true };
+    world.travel = { ...freshTravel(), ark: zoneOf(world) };
+    if (params.has('arrive'))
+      Object.assign(world.travel, {
+        flights: Number(params.get('arrive')) || 1,
+        spent: true,
+        pending: zoneOf(world) === 'frost' ? 'basin' : 'frost',
+      });
+  }
 }
 // one zone per page load: everything below (ground, landmarks, resources) is built for this one
 const zone = zoneOf(world);
 setActiveZone(zone);
 const frost = zone === 'frost';
+// every three.js loader reports here: the end of a flight waits for this to go quiet
+let assetsLoading = false;
+THREE.DefaultLoadingManager.onStart = () => (assetsLoading = true);
+THREE.DefaultLoadingManager.onLoad = () => (assetsLoading = false);
+/** Resolves once nothing has been loading for a second. */
+function assetsIdle(): Promise<void> {
+  return new Promise((done) => {
+    let quiet = 0;
+    const poll = setInterval(() => {
+      quiet = assetsLoading ? 0 : quiet + 1;
+      if (quiet < 4) return;
+      clearInterval(poll);
+      done();
+    }, 250);
+  });
+}
+// Ending a flight (or reopening a game closed during one): the crossing covers the screen while this zone builds.
+const veil = createVeil();
+const arriving = !!world.travel?.pending;
+if (arriving) veil.set(1, 'white');
+const crossing = arriving ? startCrossing(world.travel!.pending!, zone, veil) : null;
+document.documentElement.classList.remove('arriving');
 // The player wakes with an empty pack (the supply locker outside holds a Reclaimer's worth). ?rich=1 for testing.
 if (!loadedSave && params.has('rich')) {
   world.items = { ...starterItems(), water_flask: 2, oxygen_canister: 1 };
@@ -470,17 +517,11 @@ landmarks.onAnnexDoor = (open) =>
   });
 landmarks.annexUnlocked = !!world.annexOpen;
 landmarks.setKeyTaken(hasKey(world, WARDEN_KEY));
-// the built Ark on the Launch Platform (the basin's; an arrived-at zone shows it landed, with the flight's own code)
-const seedArk = frost ? null : new SeedArk(world.seed);
-if (seedArk) {
-  scene.add(seedArk.group);
-  seedArk.setBuilt(!!world.ark?.built);
-}
 if (!frost) {
   await landmarks.load('vault');
   physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
 }
-void landmarks.loadRest();
+const landmarksLoaded = landmarks.loadRest();
 const caches = new CacheRenderer(world.seed);
 caches.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
 scene.add(caches.group);
@@ -614,6 +655,37 @@ if (loadedSave) {
   player.teleport(p.x, p.y, p.z);
   restoreExtras(loadedSave.extras);
 }
+// the Seed Ark: standing on its deck (either zone), its cabin, and the flights (src/flight/)
+const arkScene = new ArkScene(
+  {
+    scene,
+    physics,
+    world,
+    ground: (x, z) => heightAt(x, z, world.seed),
+    player: () => ({ x: player.pos.x, y: player.pos.y, z: player.pos.z }),
+    place: (x, y, z, to) => {
+      terrain.update(x, z, 100);
+      physics.update(x, z, 9);
+      player.teleport(x, y, z);
+      yaw = to;
+      pitch = 0;
+    },
+    play: (id, volume = 1, rate = 1) => audio.play(id, { volume, rate }),
+    sustain: (id, volume, rate = 1) => audio.sustain(id, volume > 0.01, { volume, rate }),
+    cinematic: setCinematic,
+    depart: (to) => void depart(to),
+    arrived: () => {
+      applyCommand(world, { type: 'arriveArk' });
+      // no title card again: just a small note that a click gives the view back
+      startEl.classList.add('resume');
+      startEl.innerHTML = '<div class="resume-pill">Click to look around · E opens the ramp</div>';
+      void saveGame().catch(() => {});
+    },
+  },
+  import.meta.env.BASE_URL,
+  veil,
+);
+let arkTarget: ArkTarget | null = null;
 const keys = new Set<string>();
 const noInput = (): PlayerInput => ({ moveX: 0, moveZ: 0, jump: false, sprint: false, yaw: 0 });
 const input = (): PlayerInput =>
@@ -849,7 +921,81 @@ const beaconPanel = createBeaconPanel({
   },
 });
 const scannerPanel = createScannerPanel({ ...overlayHooks, world: () => world });
-const comingSoon = createComingSoon(overlayHooks);
+const travelScreen = createTravelScreen({
+  ...overlayHooks,
+  chart: () => {
+    const t = travelOf(world);
+    const hold = world.containers[ARK_HOLD] ?? {};
+    const dest: ZoneId = frost ? 'basin' : 'frost';
+    return {
+      here: zone,
+      dest,
+      checks: launchChecks(world, dest, inventorySlots(world.player)),
+      refit:
+        t.flights > 0 && t.spent
+          ? rowsOf(REFIT_COST, t.refit, (id) => (world.items[id] ?? 0) + (hold[id] ?? 0))
+          : null,
+      holdUsed: slotsUsed(hold),
+      holdSlots: ARK_HOLD_SLOTS,
+      arkHere: arkHere(world),
+    };
+  },
+  platform: () => ({
+    rows: rowsOf(PLATFORM_COST, travelOf(world).platform.delivered, (id) => world.items[id] ?? 0),
+  }),
+  refit: () => {
+    const ok = applyCommand(world, { type: 'refitArk' });
+    if (ok) {
+      audio.play('place-item', { volume: 0.7 });
+      if (!travelOf(world).spent) toast('The Seed Ark is refitted and ready to fly', 'good');
+    }
+    return ok;
+  },
+  deliverPlatform: () => {
+    const from = arkSpot(world);
+    if (!applyCommand(world, { type: 'deliverPlatform' })) return;
+    audio.play('place-item', { volume: 0.7 });
+    if (!travelOf(world).platform.built) return;
+    travelScreen.close();
+    audio.play('craft-complete', { volume: 1 });
+    toast('The landing platform is built: the Seed Ark moves across to it', 'good');
+    arkScene.hop(from);
+    void saveGame().catch(() => {});
+  },
+  openHold: () => containerUI.open(ARK_HOLD, 'Seed Ark hold'),
+  launch: (to) => {
+    if (canLaunch(world, to, inventorySlots(world.player))) arkScene.launch(to);
+  },
+});
+/** A flight's cinematic takes over the screen: no menus, no HUD, no control. */
+function setCinematic(on: boolean) {
+  document.body.classList.toggle('cinematic', on);
+  if (!on) return closeMenu('flight');
+  keys.clear();
+  containerUI.close();
+  crafterUI.close();
+  if (backpack.isOpen) backpack.close();
+  buildMenu.close();
+  if (buildMode) {
+    buildMode = false;
+    renderHotbar();
+  }
+  openMenu('flight');
+}
+/** The launch has gone white: take off for real (the game saves, and reloads into the other zone). */
+async function depart(to: ZoneId) {
+  const before = structuredClone(world.travel);
+  let ok = false;
+  try {
+    ok = applyCommand(world, { type: 'launchArk', to }) && (await travelTo(to));
+  } catch (err) {
+    console.warn('flight failed', err);
+  }
+  if (ok) return;
+  world.travel = before;
+  arkScene.abort();
+  toast('The flight could not be saved, so the Ark stayed put', 'warn');
+}
 const arkConsole = createArkConsole({
   ...overlayHooks,
   view: () => {
@@ -875,12 +1021,12 @@ const arkConsole = createArkConsole({
     if (ok) {
       audio.play('craft-complete', { volume: 1 });
       audio.play('stage-up', { volume: 0.8 });
-      seedArk?.setBuilt(true);
+      arkScene.clearOfHull();
       toast('The Seed Ark is built and moored on the Launch Platform', 'good');
     }
     return ok;
   },
-  board: () => comingSoon.show(),
+  board: () => travelScreen.openChart(),
 });
 const containerUI = createContainerUI(document.body, {
   pack: packItems,
@@ -1397,7 +1543,8 @@ function blackOut() {
   if (atBed) {
     player.teleport(atBed.x, atBed.y + 1.1, atBed.z);
     yaw = atBed.yaw;
-  } else {
+  } else if (!(frost && arkScene.wakeAboard())) {
+    // (in the Frost Spine you wake in the Ark's warm cabin)
     player.teleport(spawnX, spawnY(), spawnZ);
     yaw = spawn.yawRad;
   }
@@ -1410,7 +1557,7 @@ function blackOut() {
   void blackout.offsetWidth;
   blackout.style.transition = 'opacity 2.4s ease-in';
   blackout.style.opacity = '0';
-  const where = atBed ? 'in your bed' : frost ? 'at the Seed Ark' : 'in the Vault';
+  const where = atBed ? 'in your bed' : frost ? 'aboard the Seed Ark' : 'in the Vault';
   vitalsToast(
     dropped
       ? `You blacked out and woke up ${where}. Your bag is where you fell: follow the amber light to get your things back`
@@ -1570,6 +1717,12 @@ addEventListener('keydown', (e) => {
     else if (placement?.snapped) variant++;
     else freeRot++;
   }
+  // the ramp opens even before the mouse is taken back after landing (a key press may take it)
+  if (e.code === 'KeyE' && !e.repeat && arkTarget === 'ramp') {
+    capture();
+    arkScene.openRamp();
+    return;
+  }
   if (document.pointerLockElement !== canvas || e.repeat) return;
   const aim = currentAim();
   const m = aim.machine;
@@ -1588,7 +1741,12 @@ addEventListener('keydown', (e) => {
       audio.play('pickup-small', { volume: 0.45 });
       containerUI.open(`bag:${bag.id}`, 'Your dropped bag');
     } else if (cache) openCache(cache);
-    else if (m && isBeacon(m)) beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
+    else if (arkTarget === 'hold') containerUI.open(ARK_HOLD, 'Seed Ark hold');
+    else if (arkTarget === 'chart') travelScreen.openChart();
+    else if (arkTarget === 'platform') {
+      if (travelOf(world).platform.built) travelScreen.openChart();
+      else travelScreen.openPlatform();
+    } else if (m && isBeacon(m)) beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
     else if (m && isScanner(m)) scannerPanel.open(m.id);
     else if (m && isBed(m)) {
       if (currentBed(world)?.id === m.id) toast('You already wake up at this bed', 'good');
@@ -1621,7 +1779,7 @@ addEventListener('keydown', (e) => {
       const g = groundAim();
       if (g && g.kind === 'drop') tryGather(g);
       else if (onLaunchDeck()) {
-        if (arkState(world).built) comingSoon.show();
+        if (arkHere(world)) travelScreen.openChart();
         else arkConsole.open();
       }
     }
@@ -2313,6 +2471,7 @@ async function travelTo(dest: ZoneId): Promise<boolean> {
     // debug boot: no save to carry the world across, so just open the other zone
     const u = new URLSearchParams(location.search);
     u.set('zone', dest);
+    if (world.travel?.pending) u.set('arrive', String(world.travel.flights));
     location.search = u.toString();
     return true;
   }
@@ -2517,20 +2676,14 @@ function checkLore() {
 // the Annex blast door: closed it fills the doorway; swung open the slab lies along the Annex's east side
 const annexDoorBox = vaultBox([ANNEX_DOOR[0], 1.35, ANNEX_DOOR[1]], 1.2, 1.35, 0.18);
 const annexOpenBox = vaultBox([-0.85, 1.35, -5.85], 0.2, 1.35, 1.1);
-// the built Seed Ark is solid: one box round its gondola and crawler legs (lm_seed_ark.py), standing on the deck
-const arkBox = (() => {
-  const g = seedArk?.group.position ?? { x: 0, y: -1000, z: 0 };
-  return { cx: g.x, cy: g.y + 2.0, cz: g.z, hx: 3.6, hy: 2.0, hz: 1.7 };
-})();
 function syncLandmarks(dt: number, t: number) {
   landmarks.update(dt, player.pos.x, player.pos.z, t, env.night);
   if (!frost) {
     physics.setBlock('door:vault', landmarks.airlockBlocked, vaultDoorBox);
     physics.setBlock('door:annex', landmarks.annexBlocked, annexDoorBox);
     physics.setBlock('door:annex-open', !landmarks.annexBlocked, annexOpenBox);
-    seedArk?.update(t, env.night);
-    physics.setBlock('ark', !!world.ark?.built, arkBox);
   }
+  arkScene.update(dt, t, env.night, camera.position);
   let built = 0;
   for (const l of landmarks.items.values()) {
     if (!l.loaded) continue;
@@ -2610,7 +2763,7 @@ const interiorLamps = INTERIOR_LAMPS.filter((l) => landmarks.items.has(l.landmar
 const interiorLampPos = interiorLamps.map((l) => landmarks.point(l.landmark, ...l.at));
 /** lampSort indices from here up are lamps the player built (entries of lampAt) */
 const LAMP_BASE = 1_000_000;
-const lampAt: { p: [number, number, number]; post: boolean }[] = [];
+const lampAt: { p: [number, number, number]; post: boolean; intensity?: number }[] = [];
 
 // ---- shader and texture warm-up ---------------------------------------------------------------------
 // The first time a material is drawn, the browser compiles its shaders and uploads its textures right then, which
@@ -2663,6 +2816,7 @@ function warmUp(root: THREE.Object3D, cam: THREE.Camera, target: THREE.WebGLRend
 }
 
 let frames = 0;
+let coverFrames = 0;
 function frame(now: number) {
   requestAnimationFrame(frame);
   if (travelling) return;
@@ -2676,13 +2830,14 @@ function frame(now: number) {
   const alpha = stepper.advance(dt, (step) => {
     stepWorld(world, !freezeTime);
     listenForDestroyers();
-    if (isPaused()) return;
+    if (isPaused() || arkScene.busy) return;
     player.step(step, isMenuOpen() ? noInput() : input());
     const px = player.pos.x;
     const pz = player.pos.z;
     stepVitals(world.player, step, {
       indoors:
         !!structureAt(world.structures, px, player.pos.y, pz) ||
+        inArkCabin(world, px, player.pos.y, pz) ||
         (!frost && inVaultAir(...landmarks.vaultLocal(px, pz))),
       oxygen: !!breatherAt(world.machines, px, pz),
       terraform: world.terraform,
@@ -2764,8 +2919,10 @@ function frame(now: number) {
     const bag = isMenuOpen() || buildMode ? null : bags.aim(camera.position, fwd);
     const c = bag || isMenuOpen() || buildMode ? null : caches.aim(camera.position, fwd);
     const g = bag || c || isMenuOpen() || buildMode ? null : groundAim();
+    arkTarget = bag || c || g || buildMode || isMenuOpen() ? null : arkScene.aim(camera.position, fwd);
     let text = '';
-    if (bag) text = 'E  Open your dropped bag';
+    if (arkTarget) text = arkScene.prompt(arkTarget);
+    else if (bag) text = 'E  Open your dropped bag';
     else if (c) {
       const opened = world.collected.includes(c.id);
       text = opened
@@ -2782,8 +2939,8 @@ function frame(now: number) {
             ? `${label} · press ${toolKey('reclaimer')} for the Reclaimer`
             : `${label} · craft a Reclaimer (Tab) to collect it`;
       if (g.kind === 'drop') text += ' · E pick up';
-    } else if (!isMenuOpen() && !buildMode && onLaunchDeck()) {
-      text = arkState(world).built ? 'E  Board the Seed Ark' : 'E  Seed Ark console';
+    } else if (!isMenuOpen() && !buildMode && onLaunchDeck() && !arkScene.inCabin()) {
+      text = arkHere(world) ? 'E  Board the Seed Ark' : 'E  Seed Ark console';
     } else if (!isMenuOpen() && !buildMode && !world.annexOpen && atAnnexDoor()) {
       text = 'Sealed blast door · the key slot beside it is empty';
     }
@@ -2831,6 +2988,8 @@ function frame(now: number) {
   camera.position.set(eye[0], eye[1], eye[2]);
   euler.set(pitch, yaw, 0);
   camera.quaternion.setFromEuler(euler);
+  arkScene.view(camera, now / 1000);
+  arkScene.drawEffects(dt, innerHeight * renderer.getPixelRatio(), camera);
 
   fwdTmp.set(0, 0, -1).applyQuaternion(camera.quaternion);
   gameAudio.update({
@@ -2845,9 +3004,10 @@ function frame(now: number) {
     fwd: fwdTmp,
     terraform: shown,
     hour: world.time,
-    surface: surfaceAt(player.pos.x, player.pos.z),
+    surface: arkScene.inCabin() ? 'metal' : surfaceAt(player.pos.x, player.pos.z),
     frost,
-    indoors: structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+    indoors:
+      arkScene.inCabin() || structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
   });
   env.apply(shown, world.time, camera.position);
   if (!frost) water.update(shown, camera, dt * waterWarp);
@@ -2859,7 +3019,8 @@ function frame(now: number) {
     env.night,
     gameClock,
     innerHeight * renderer.getPixelRatio(),
-    structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+    (!arkScene.busy && arkScene.inCabin()) ||
+      structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
   );
   water.material.uniforms.uTime.value = gameClock;
   water.material.uniforms.uFogDensity.value = env.fog.density;
@@ -2892,6 +3053,13 @@ function frame(now: number) {
       i: LAMP_BASE + lampAt.length - 1,
     });
   }
+  for (const { p, intensity } of arkScene.lamps(env.night, camera.position)) {
+    lampAt.push({ p, post: false, intensity });
+    lampSort.push({
+      d: Math.hypot(p[0] - camera.position.x, p[2] - camera.position.z) - 1.5,
+      i: LAMP_BASE + lampAt.length - 1,
+    });
+  }
   lampSort.sort((a, b) => a.d - b.d);
   lamps.forEach((l, k) => {
     const e = k < activeLamps ? lampSort[k] : undefined;
@@ -2899,7 +3067,7 @@ function frame(now: number) {
     if (e && e.i >= LAMP_BASE) {
       const a = lampAt[e.i - LAMP_BASE];
       l.position.set(a.p[0], a.p[1], a.p[2]);
-      l.intensity = a.post ? 3 + env.night * 13 : 1.5 + env.night * 7;
+      l.intensity = a.intensity ?? (a.post ? 3 + env.night * 13 : 1.5 + env.night * 7);
     } else if (e && e.i < 0) {
       const p = interiorLampPos[-1 - e.i];
       l.position.set(p[0], p[1], p[2]);
@@ -2995,12 +3163,15 @@ function frame(now: number) {
   for (let i = 0; i < 2 && textureQueue.length; i++) renderer.initTexture(textureQueue.shift()!);
   renderer.info.reset(); // autoReset is off so draw/triangle counts cover every pass, not just the last
   const r0 = performance.now();
-  post.composer.render();
-  if (viewmodel.ready && viewmodel.visible && !isMenuOpen()) {
-    renderer.autoClear = false;
-    renderer.clearDepth();
-    renderer.render(viewmodel.scene, viewmodel.camera);
-    renderer.autoClear = true;
+  // under the crossing only a few frames are drawn (to compile and upload): after that the GPU is the crossing's
+  if (!arkScene.covered || ++coverFrames < 24) {
+    post.composer.render();
+    if (viewmodel.ready && viewmodel.visible && !isMenuOpen()) {
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      renderer.render(viewmodel.scene, viewmodel.camera);
+      renderer.autoClear = true;
+    }
   }
   profiler.cpuRenderMs += (performance.now() - r0 - profiler.cpuRenderMs) * 0.1;
   profiler.tick(now);
@@ -3016,6 +3187,18 @@ function frame(now: number) {
     );
   }
 }
+arkScene.clearOfHull();
+if (arriving) {
+  arkScene.beginArrival(crossing);
+  // The crossing loops for as long as this zone takes: until it is drawn, its landmarks and the Ark are in, and no
+  // model or texture is still on its way. (The five-minute backstop is only for a download that never ends.)
+  const drawn = new Promise<void>((done) => whenZoneReady(done));
+  void Promise.race([
+    Promise.allSettled([drawn, landmarksLoaded, arkScene.ark.load()]).then(assetsIdle),
+    new Promise((done) => setTimeout(done, 300_000)),
+  ]).then(() => arkScene.zoneReady());
+  audio.unlock(); // the engines, if the browser carries the last page's permission over
+}
 requestAnimationFrame(frame);
 
 (window as unknown as { __game: unknown }).__game = {
@@ -3025,6 +3208,8 @@ requestAnimationFrame(frame);
   landmarks,
   travelTo,
   zone,
+  arkScene,
+  travelScreen,
   machines,
   caches,
   bags,

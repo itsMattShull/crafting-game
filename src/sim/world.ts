@@ -75,6 +75,17 @@ import { nearbyStorage, usesNearby } from './nearby';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 import { BED_TYPE, currentBed, isBed } from './bed';
 import { setActiveZone, zoneOf, type ZoneId } from './zone';
+import {
+  ARK_HOLD,
+  ARK_HOLD_SLOTS,
+  PLATFORM_COST,
+  REFIT_COST,
+  arkHere,
+  canLaunch,
+  freshTravel,
+  missingOf,
+  type TravelState,
+} from './travel';
 import { RECIPES } from './recipes';
 
 export const SIM_DT = 1 / 60;
@@ -150,6 +161,8 @@ export interface WorldState {
   away?: Partial<Record<ZoneId, ZoneState>>;
   /** Blueprints unlocked in a zone already left (recipe keys and craft ids): they stay unlocked everywhere. */
   blueprints?: string[];
+  /** Flights of the Seed Ark: where it stands, its refit and the Frost Spine platform (sim/travel.ts). */
+  travel?: TravelState;
 }
 
 /**
@@ -358,7 +371,15 @@ export type Command =
   /** Take as much out of a dropped bag as fits in the pack. */
   | { type: 'takeBag'; id: number }
   /** Move to another zone: this one's base and finds stay behind (`ZONE_KEYS`), the pack and gear come along. */
-  | { type: 'travel'; zone: ZoneId };
+  | { type: 'travel'; zone: ZoneId }
+  /** The Seed Ark leaves for another zone (before `travel`): needs it here, refitted and, for the frost, 8 slots free. */
+  | { type: 'launchArk'; to: ZoneId }
+  /** The flight that was under way has landed. */
+  | { type: 'arriveArk' }
+  /** Hand over refit parts from the pack and the Ark's hold; the last one fits the Ark out to leave again. */
+  | { type: 'refitArk' }
+  /** Hand over materials from the pack for the Frost Spine landing platform; the last one finishes it. */
+  | { type: 'deliverPlatform' };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
 /** What planting a Grow Cell takes. */
@@ -398,6 +419,7 @@ export function containerSlots(state: WorldState, key: string): number {
     if (!(state.bags ?? []).some((b) => b.id === Number(key.slice(4)))) return 0;
     return Math.max(1, slotsUsed(state.containers[key] ?? {}));
   }
+  if (key === ARK_HOLD) return arkHere(state) ? ARK_HOLD_SLOTS : 0;
   if (key.startsWith('cache:')) return state.collected.includes(Number(key.slice(6))) ? CACHE_SLOTS : 0;
   if (key.startsWith('machine:')) {
     const m = state.machines.find((x) => x.id === Number(key.slice(8)));
@@ -683,6 +705,9 @@ export function createWorld(seed = 1337): WorldState {
   };
 }
 
+/** Seed Ark flights, created on first use (older saves lack it). */
+export const travelState = (state: WorldState): TravelState => (state.travel ??= freshTravel());
+
 /** Seed Ark progress, created on first use (older saves lack it). */
 export const arkState = (state: WorldState): ArkState => (state.ark ??= { delivered: {}, built: false });
 /** May the Seed Ark be built yet: all three logs found and the Vi gate reached. */
@@ -791,6 +816,52 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (state.annexOpen || !hasKey(state, WARDEN_KEY)) return false;
       state.annexOpen = true;
       return true;
+    }
+    case 'launchArk': {
+      if (!canLaunch(state, cmd.to, inventorySlots(state.player))) return false;
+      const t = travelState(state);
+      t.pending = zoneOf(state);
+      t.ark = cmd.to;
+      t.flights++;
+      t.spent = true;
+      t.refit = {};
+      return true;
+    }
+    case 'arriveArk': {
+      if (!state.travel?.pending) return false;
+      delete state.travel.pending;
+      return true;
+    }
+    case 'refitArk': {
+      const t = travelState(state);
+      if (!arkHere(state) || !t.spent) return false;
+      let given = 0;
+      const hold = state.containers[ARK_HOLD];
+      for (const [k, n] of Object.entries(missingOf(REFIT_COST, t.refit))) {
+        // the pack first, then what is stowed aboard
+        let got = takeFromPack(state, k, n);
+        if (got < n && hold) got += takeFrom(hold, k, n - got);
+        if (got > 0) t.refit[k] = (t.refit[k] ?? 0) + got;
+        given += got;
+      }
+      if (!Object.keys(missingOf(REFIT_COST, t.refit)).length) {
+        t.spent = false;
+        t.refit = {};
+        return true;
+      }
+      return given > 0;
+    }
+    case 'deliverPlatform': {
+      const t = travelState(state);
+      if (zoneOf(state) !== 'frost' || t.platform.built) return false;
+      let given = 0;
+      for (const [k, n] of Object.entries(missingOf(PLATFORM_COST, t.platform.delivered))) {
+        const got = takeFromPack(state, k, n);
+        if (got > 0) t.platform.delivered[k] = (t.platform.delivered[k] ?? 0) + got;
+        given += got;
+      }
+      if (!Object.keys(missingOf(PLATFORM_COST, t.platform.delivered)).length) t.platform.built = true;
+      return given > 0;
     }
     case 'deliverArk': {
       const ark = arkState(state);
