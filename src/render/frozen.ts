@@ -33,6 +33,8 @@ export function createFrozenTags() {
   const pool: THREE.Sprite[] = [];
   return {
     group,
+    /** For the loading warm-up. */
+    standIns: (): THREE.Object3D[] => [new THREE.Sprite(material)],
     update(machines: readonly Machine[], eye: THREE.Vector3) {
       let n = 0;
       for (const m of machines) {

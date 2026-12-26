@@ -4,7 +4,7 @@ import { buildDoor, buildPiece, buildWindow } from './buildings';
 import { loadMachineTemplate } from './machines';
 import { MACHINE_DATA } from '../sim/machine-defs';
 import type { StructureType } from '../sim/build';
-import { hasItemModel, itemObject } from './itemmodels';
+import { hasItemModel, itemModelIds, itemObject } from './itemmodels';
 import { loadCropModel } from './crops';
 
 /**
@@ -126,9 +126,38 @@ function loadFoodIcon(id: string): Promise<void> {
   }
   return p;
 }
-/** Start loading every food picture; resolves once they are all ready (screens open later pick them up). */
-export function preloadFoodIcons(): Promise<void> {
-  return Promise.all(Object.keys(FOOD_GLB).map(loadFoodIcon)).then(() => {});
+/**
+ * Draws every item and food picture while the game is loading, one a frame. The first picture builds this little
+ * renderer's shaders, which used to freeze the game when the backpack first opened; here they are compiled in the
+ * background first. Resolves once they are all ready.
+ */
+export async function warmIcons(): Promise<void> {
+  setup();
+  const nextFrame = () => new Promise(requestAnimationFrame);
+  const food = Object.entries(FOOD_GLB).map(async ([id, file]) => {
+    const model = await loadCropModel(file).catch(() => null);
+    if (!model) return;
+    const obj = model.clone(true);
+    await compile(obj);
+    await loadFoodIcon(id);
+    await nextFrame();
+  });
+  for (const id of itemModelIds()) {
+    await compile(itemObject(id, 1));
+    itemIcon(id);
+    await nextFrame();
+  }
+  await Promise.all(food);
+}
+
+/** Builds the shaders `obj` needs without holding anything up. */
+async function compile(obj: THREE.Object3D): Promise<void> {
+  const holder = new THREE.Group();
+  holder.add(obj);
+  scene.add(holder);
+  const done = gl!.compileAsync(scene, cam).catch(() => {});
+  scene.remove(holder); // compile() has read it already; only the driver is still at work
+  await done;
 }
 
 /**

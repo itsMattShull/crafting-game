@@ -1,5 +1,14 @@
 import * as THREE from 'three';
-import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, writeSurf, type HeightFn } from '../sim/terrain';
+import {
+  CHUNK_SIZE,
+  buildChunkMesh,
+  chunkMeshSteps,
+  chunkOrigin,
+  heightAt,
+  writeSurf,
+  type ChunkMeshData,
+  type HeightFn,
+} from '../sim/terrain';
 import { DUST_BASIN_LAYERS, makeDetailTexture, loadTerrainTextures } from './textures';
 import { makeFrostMaterial } from './frost-ground';
 import { activeZone } from '../sim/zone';
@@ -308,6 +317,8 @@ export class FarTerrain {
       frost ? makeFrostMaterial(terraform, this.nearRect) : makeTerrainMaterial(terraform, this.nearRect),
     );
     this.mesh.name = 'far-terrain';
+    // after everything nearer (and before the sky): hills, buildings and near ground then hide it before it is shaded
+    this.mesh.renderOrder = 0.5;
     this.mesh.userData.noAO = true;
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = false;
@@ -331,6 +342,15 @@ export class FarTerrain {
 interface Chunk {
   mesh: THREE.Mesh;
   veg: Vegetation | FrostProps | null;
+  /** what the mesh was built from, shared with the physics collider */
+  data: ChunkMeshData;
+}
+
+/** A chunk being built a few rows at a time. */
+interface Job {
+  cx: number;
+  cz: number;
+  steps: Generator<void, ChunkMeshData, void>;
 }
 
 export class TerrainRenderer {
@@ -348,8 +368,9 @@ export class TerrainRenderer {
     this.field = (x, z) => heightAt(x, z, seed);
   }
 
-  private fill(g: THREE.BufferGeometry, cx: number, cz: number) {
-    const data = buildChunkMesh(cx, cz, this.seed, undefined, this.field, true);
+  private job: Job | null = null;
+
+  private fill(g: THREE.BufferGeometry, data: ChunkMeshData) {
     if (data.surf) g.setAttribute('aSurf', new THREE.BufferAttribute(data.surf, 4, true));
     g.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
@@ -358,6 +379,7 @@ export class TerrainRenderer {
 
   /** Re-level loaded chunks overlapping the rectangle after the building pads changed. */
   reshapeRect(x0: number, z0: number, x1: number, z1: number) {
+    this.job = null; // half built on the old ground: start it again
     for (const [k, c] of this.chunks) {
       const [cx, cz] = k.split(',').map(Number);
       const ox = cx * CHUNK_SIZE;
@@ -365,7 +387,8 @@ export class TerrainRenderer {
       if (x1 > ox && x0 < ox + CHUNK_SIZE && z1 > oz && z0 < oz + CHUNK_SIZE) {
         c.mesh.geometry.dispose();
         c.mesh.geometry = new THREE.BufferGeometry();
-        this.fill(c.mesh.geometry, cx, cz);
+        c.data = this.build(cx, cz);
+        this.fill(c.mesh.geometry, c.data);
         c.mesh.geometry.computeBoundingSphere();
         this.dropVeg(c);
       }
@@ -423,9 +446,13 @@ export class TerrainRenderer {
     c.veg = null;
   }
 
-  private load(cx: number, cz: number) {
+  private build(cx: number, cz: number) {
+    return buildChunkMesh(cx, cz, this.seed, undefined, this.field, true);
+  }
+
+  private load(cx: number, cz: number, data = this.build(cx, cz)) {
     const g = new THREE.BufferGeometry();
-    this.fill(g, cx, cz);
+    this.fill(g, data);
     g.computeBoundingSphere(); // from the mesh: the Spine's high ground is far above y = 0
     const mesh = new THREE.Mesh(g, this.material);
     const [ox, oz] = chunkOrigin(cx, cz);
@@ -433,11 +460,19 @@ export class TerrainRenderer {
     mesh.receiveShadow = true;
     mesh.userData.drawLast = true; // see the opaque sort in main.ts
     this.group.add(mesh);
-    this.chunks.set(this.key(cx, cz), { mesh, veg: null });
+    this.chunks.set(this.key(cx, cz), { mesh, veg: null, data });
   }
 
-  /** Streams chunks around the focus point. `budget` limits new chunks per call to avoid hitches. */
-  update(x: number, z: number, budget = 2) {
+  /** The loaded chunk's mesh data, for the physics collider to use instead of building its own. */
+  dataOf(cx: number, cz: number): ChunkMeshData | undefined {
+    return this.chunks.get(this.key(cx, cz))?.data;
+  }
+
+  /**
+   * Streams chunks around the focus point. `budget` limits new chunks per call to avoid hitches. With `sliceMs`, a
+   * chunk that is not next to the player is instead built a few rows per call, spending about that long.
+   */
+  update(x: number, z: number, budget = 2, sliceMs?: number) {
     const pcx = Math.floor(x / CHUNK_SIZE);
     const pcz = Math.floor(z / CHUNK_SIZE);
     const R = this.radius;
@@ -475,7 +510,28 @@ export class TerrainRenderer {
         if (!this.chunks.has(this.key(pcx + dx, pcz + dz)))
           wanted.push([dx * dx + dz * dz, pcx + dx, pcz + dz]);
     wanted.sort((a, b) => a[0] - b[0]);
-    for (let i = 0; i < Math.min(budget, wanted.length); i++) this.load(wanted[i][1], wanted[i][2]);
+    // next to the player (after a jump to somewhere new) there is no time to lose: one whole chunk a call
+    if (sliceMs === undefined || (wanted.length && wanted[0][0] <= 2)) {
+      for (let i = 0; i < Math.min(budget, wanted.length); i++) this.load(wanted[i][1], wanted[i][2]);
+      return;
+    }
+    let job = this.job;
+    if (job && !wanted.some(([, cx, cz]) => cx === job!.cx && cz === job!.cz)) job = null;
+    if (!job) {
+      if (!wanted.length) return void (this.job = null);
+      const [, cx, cz] = wanted[0];
+      job = { cx, cz, steps: chunkMeshSteps(cx, cz, this.seed, undefined, this.field, true) };
+    }
+    this.job = job;
+    // a whole new area takes bigger bites, so it is not left bare for long
+    const until = performance.now() + (wanted.length > 10 ? sliceMs * 4 : sliceMs);
+    do {
+      const step = job.steps.next();
+      if (!step.done) continue;
+      this.load(job.cx, job.cz, step.value);
+      this.job = null;
+      return;
+    } while (performance.now() < until);
   }
 
   /** The player's chunk and how many chunks each way around it are all loaded (-1: not even its own). */

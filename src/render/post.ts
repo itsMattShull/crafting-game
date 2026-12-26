@@ -137,6 +137,7 @@ export function createPost(
   const composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
   let gtao: GTAOPass | null = null;
+  const aoShaders: THREE.Material[] = []; // those not reachable through a pass
   if (opts.ao) {
     const normalRT = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
@@ -173,6 +174,7 @@ export function createPost(
     const depthMat = depthQuad.material as THREE.ShaderMaterial;
     const normalQuad = new FullScreenQuad(normalFromDepthMaterial());
     const normalMat = normalQuad.material as THREE.ShaderMaterial;
+    aoShaders.push(depthMat, normalMat);
     gtao = new GTAOPass(scene, camera, size.x, size.y, {
       depthTexture: depthRT.texture as unknown as THREE.DepthTexture,
       normalTexture: normalRT.texture,
@@ -259,6 +261,19 @@ export function createPost(
     grade,
     smaa,
     gtao,
+    /** The materials of the full-screen passes, so their shaders can be compiled before the first frame. */
+    shaders(): { material: THREE.Material; toScreen: boolean }[] {
+      const found = new Set<THREE.Material>(aoShaders);
+      for (const pass of composer.passes)
+        for (const v of Object.values(pass as unknown as Record<string, unknown>))
+          for (const m of Array.isArray(v) ? v : [(v as { material?: unknown })?.material ?? v])
+            if ((m as THREE.Material)?.isMaterial) found.add(m as THREE.Material);
+      // whichever pass comes last draws to the screen, which changes its shader: compile both ways
+      return [...found].flatMap((material) => [
+        { material, toScreen: false },
+        { material, toScreen: true },
+      ]);
+    },
     resize(w: number, h: number) {
       composer.setSize(w, h);
     },

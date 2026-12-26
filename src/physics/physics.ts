@@ -1,5 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { CHUNK_SIZE, buildChunkMesh, chunkOrigin, heightAt, type HeightFn } from '../sim/terrain';
+import {
+  CHUNK_SIZE,
+  buildChunkMesh,
+  chunkOrigin,
+  heightAt,
+  type ChunkMeshData,
+  type HeightFn,
+} from '../sim/terrain';
 import { cutsKey, doorLeafBox, worldBoxes, type Door, type Structure } from '../sim/build';
 import { MACHINE_DATA, machineBox, type Machine } from '../sim/machines';
 
@@ -18,6 +25,9 @@ export class Physics {
 
   /** Terrain height including levelled building pads; set by the game when structures change. */
   field: HeightFn;
+
+  /** The mesh the renderer already built for a chunk (set by the game), so it is not built twice. */
+  builtChunk: (cx: number, cz: number) => ChunkMeshData | undefined = () => undefined;
 
   private constructor(
     private seed: number,
@@ -59,7 +69,8 @@ export class Physics {
   }
 
   private buildCollider(cx: number, cz: number) {
-    const data = buildChunkMesh(cx, cz, this.seed, undefined, this.field);
+    // ground is never missing: if the renderer has not got this far, it is built here and now
+    const data = this.builtChunk(cx, cz) ?? buildChunkMesh(cx, cz, this.seed, undefined, this.field);
     const [ox, oz] = chunkOrigin(cx, cz);
     const desc = RAPIER.ColliderDesc.trimesh(data.positions, data.indices).setTranslation(ox, 0, oz);
     this.colliders.set(this.key(cx, cz), this.world.createCollider(desc));

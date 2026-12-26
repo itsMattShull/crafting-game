@@ -5,6 +5,7 @@
  */
 import type { Surge } from '../sim/cold';
 import { makeRng } from '../sim/rng';
+import { showFaintly } from './prepaint';
 
 export interface ColdState {
   dt: number;
@@ -16,6 +17,8 @@ export interface ColdState {
 }
 
 export interface ColdFx {
+  /** Paint the frost, the breath fog and the surge banner unseen during loading (ui/prepaint.ts). */
+  prepaint(): () => void;
   update(s: ColdState): void;
   /** Camera tremble for this frame (radians): zero until the player is properly cold. */
   readonly shiver: { x: number; y: number };
@@ -91,6 +94,20 @@ export function createColdFx(parent: HTMLElement, surgeSound: (phase: 'warning' 
   const shiver = { x: 0, y: 0 };
   return {
     shiver,
+    prepaint() {
+      const display = frost.style.display;
+      const label = banner.textContent;
+      frost.style.display = 'block';
+      puff.classList.add('puff');
+      banner.textContent = 'Deep Cold surge: stay by heat · 0:00';
+      const away = [showFaintly(frost), showFaintly(breath), showFaintly(banner)];
+      return () => {
+        for (const a of away) a();
+        frost.style.display = display;
+        puff.classList.remove('puff');
+        banner.textContent = label;
+      };
+    },
     update(s) {
       t += s.dt;
       // frost: none below 25, full by 100; it melts back as the meter empties

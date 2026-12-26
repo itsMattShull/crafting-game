@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { HABITAT_RADIUS } from '../sim/production';
 import {
   Creature,
@@ -153,6 +154,11 @@ export class HabitatFx {
     private blocked: (x: number, y: number, z: number) => boolean,
   ) {
     this.group.name = 'habitat-hoppers';
+  }
+
+  /** A hopper, for the loading warm-up (skinned shaders). */
+  standIns(): THREE.Object3D[] {
+    return this.model ? [cloneSkinned(this.model.template)] : [];
   }
 
   async load() {

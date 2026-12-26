@@ -237,6 +237,8 @@ export class ArkScene {
     // (the veil is main.ts's: white until the crossing's own picture is up)
     this.ready = false;
     this.skipOffered = false;
+    // aboard from the start: the ground round the cabin is then built under the crossing, not all at once after it
+    this.boardPlayer();
     this.placeCamera();
     this.puffs.setColor(this.look.dust);
     this.enter('crossing');

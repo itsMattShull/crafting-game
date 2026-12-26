@@ -108,6 +108,38 @@ export function loadMachineTemplate(glb: string): Promise<MachineTemplate> {
   return p;
 }
 
+/** A small box carrying the attributes of a merged model, so it draws with exactly the same shaders. */
+function mergedStandIn(colorSize: 3 | 4, material: THREE.Material): THREE.Mesh {
+  const g = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  const n = g.getAttribute('position').count;
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * colorSize), colorSize));
+  g.setAttribute('aPbr', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute('aEmit', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  const mesh = new THREE.Mesh(g, material);
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * Stand-ins for every kind of material a machine can bring, for the loading warm-up: the built-in-code models
+ * themselves, and boxes dressed like the GLB ones (their model files are still only fetched when one is placed).
+ */
+export async function machineStandIns(): Promise<THREE.Object3D[]> {
+  const ao = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  ao.needsUpdate = true;
+  const blend = mergedStandIn(4, blendMaterial());
+  blend.castShadow = blend.receiveShadow = false;
+  const out: THREE.Object3D[] = [
+    mergedStandIn(3, patchedMaterial(ao)),
+    mergedStandIn(3, patchedMaterial(null)),
+    blend,
+  ];
+  const coded = new Set(Object.values(MACHINE_DATA).map((d) => d.glb));
+  for (const glb of coded)
+    if (glb.startsWith('proc_')) out.push((await loadMachineTemplate(glb)).root.clone(true));
+  return out;
+}
+
 export interface MachineInstance {
   id: number;
   type: MachineType;
@@ -171,6 +203,11 @@ export class MachineRenderer {
 
   get all(): ReadonlyMap<number, MachineInstance> {
     return this.instances;
+  }
+
+  /** The placement ghost's two materials, for the loading warm-up. */
+  ghostStandIns(): THREE.Object3D[] {
+    return [mergedStandIn(3, this.ok), mergedStandIn(3, this.bad)];
   }
 
   /** Total triangles of machines currently drawn (for the perf readout). */

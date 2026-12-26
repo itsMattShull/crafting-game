@@ -10,6 +10,8 @@ import { closeMenu, openMenu } from './uistate';
 import { FROST_LOGS, LOG_COUNT, WARDEN_LOGS, foundIn, type LogId } from '../sim/lore';
 import { activeZone } from '../sim/zone';
 
+import { showFaintly } from './prepaint';
+
 export const STACK = MAX_STACK;
 
 export interface BackpackHooks {
@@ -57,6 +59,8 @@ const WARDEN = `<svg class="warden" viewBox="0 0 220 360" aria-hidden="true">
 </svg>`;
 
 export interface Backpack {
+  /** Paint it unseen during loading (ui/prepaint.ts). */
+  prepaint(): () => void;
   open(): void;
   close(): void;
   toggle(): void;
@@ -264,6 +268,11 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
   const api: Backpack = {
     get isOpen() {
       return isOpen;
+    },
+    prepaint() {
+      if (isOpen) return () => {};
+      render();
+      return showFaintly(root);
     },
     open() {
       if (isOpen) return;

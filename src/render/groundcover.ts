@@ -87,6 +87,19 @@ export class GroundCover {
     this.kit = groundCoverKit(terraform);
   }
 
+  /** One blade of each kind, coloured per instance like a planted patch, for the loading warm-up. */
+  standIns(): THREE.Object3D[] {
+    return [this.kit.grass, this.kit.stem, this.kit.flower].map((geo) => {
+      const g = geo.clone();
+      g.setAttribute('aThr', new THREE.InstancedBufferAttribute(new Float32Array(1).fill(2), 1));
+      g.setAttribute('aSwap', new THREE.InstancedBufferAttribute(new Float32Array(1), 1));
+      const mesh = new THREE.InstancedMesh(g, this.kit.material, 1);
+      mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+      mesh.receiveShadow = true;
+      return mesh;
+    });
+  }
+
   static radius(kind: CoverKind, level: SpreaderLevel): number {
     return SPREADER_RADIUS[kind][level - 1];
   }

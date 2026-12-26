@@ -2045,3 +2045,25 @@ body.ui-modal #cold-surge {
   border-color: #ff9a8a;
   animation: vital-pulse 1.2s ease-in-out infinite;
 }
+
+/* ---- panels painted once during loading (ui/prepaint.ts): on top of everything, but too faint to see ----
+   the ids in :not() only raise the weight above the rules that hide the HUD during menus and flights */
+body .rg-prepaint:not(#_):not(#_):not(#_):not(#_):not(#_),
+body .rg-prepaint:not(#_):not(#_):not(#_):not(#_):not(#_) * {
+  visibility: visible !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+body .rg-prepaint:not(#_):not(#_):not(#_):not(#_):not(#_) {
+  opacity: 0.004 !important;
+  z-index: 200 !important;
+}
+/* the breath fog, started where it is thickest (running, so it is drawn as it will be) */
+.rg-prepaint i.puff {
+  animation-delay: -0.45s !important;
+}
+/* the warning pulse, held at its brightest */
+.rg-prepaint .vital.low .bar {
+  animation-delay: -0.45s !important;
+  animation-play-state: paused !important;
+}

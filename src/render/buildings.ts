@@ -479,6 +479,16 @@ export class BuildingRenderer {
   private ok = ghostMat(0x59ff9a);
   private bad = ghostMat(0xff5959);
 
+  /** One of every building piece, door, window and ghost, for the loading warm-up. */
+  standIns(): THREE.Object3D[] {
+    const out: THREE.Object3D[] = (Object.keys(PIECES) as PieceType[])
+      .filter((t) => t !== 'door' && t !== 'window')
+      .map((t) => this.template(t, {}, '').clone());
+    out.push(buildWindow(), buildDoor().group);
+    for (const material of [this.ok, this.bad]) out.push(new THREE.Mesh(boxGeo, material));
+    return out;
+  }
+
   private template(type: StructureType, cuts: Cuts, key: string) {
     const k = `${type}|${key}`;
     let t = this.templates.get(k);

@@ -113,6 +113,13 @@ export class HiveFx {
     this.group.name = 'hives';
   }
 
+  /** The bees' point sprites, for the loading warm-up (their flowers share the ground cover's shaders). */
+  standIns(): THREE.Object3D[] {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+    return [new THREE.Points(g, this.beeMat)];
+  }
+
   /** How many bees are out right now (tests and the buzz). */
   beesOut(id: number): number {
     return this.hives.get(id)?.bees.filter((b) => !b.home).length ?? 0;
