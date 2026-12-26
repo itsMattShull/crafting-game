@@ -218,8 +218,9 @@ export function makeFrostMaterial(
           face *= 0.6 + 0.85 * gully;
           face = mix(face, vec3(0.62, 0.69, 0.78), smoothstep(0.56, 0.66, gully + (mid - 0.5) * 0.3) * (1.0 - t * 0.7));
           #endif
-          // snow caught on ledges
-          float ledge = smoothstep(0.56, 0.68, texture2D(tDetail, vec2((vWPos.x + vWPos.z) * 0.018, vWPos.y * 0.21) + 0.4).r + (fine - 0.5) * 0.2);
+          // snow caught on ledges: short broken shelves, tilted and warped so they never rule lines across a face
+          vec2 shelf = vec2((vWPos.x + vWPos.z) * 0.052, vWPos.y * 0.13 + (vWPos.x - vWPos.z) * 0.016 + mid * 1.1);
+          float ledge = smoothstep(0.57, 0.7, texture2D(tDetail, shelf + 0.4).r + (fine - 0.5) * 0.3);
           ledge *= smoothstep(0.02, 0.16, hold + 0.2) * (1.0 - smoothstep(0.55, 0.75, slope));
           face = mix(face, vec3(0.66, 0.72, 0.8), ledge);
           alb += wFace * face;

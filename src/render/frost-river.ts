@@ -11,6 +11,8 @@ import { makeDetailTexture } from './textures';
 export const RIVER_THAW = 0.38;
 const HALF = 11;
 const DEPTH = 0.75;
+/** Where the water comes from: a point inside the glacier's foot, past the head of the sim's river line. */
+const SOURCE = [44, -353] as const;
 
 export function createFrostRiver(seed: number) {
   // centre points every few metres, the water level taken from the bed and never rising downstream
@@ -29,6 +31,15 @@ export function createFrostRiver(seed: number) {
       pts.push({ x, z, dx: (bx - ax) / len, dz: (bz - az) / len, s: run + (len * k) / n, y: level });
     }
     run += len;
+  }
+  // carry it level on into the glacier, so the rising ice covers its end and no square edge shows
+  const head = pts[0];
+  const reach = Math.hypot(SOURCE[0] - head.x, SOURCE[1] - head.z);
+  for (let k = 1; k <= 4; k++) {
+    const t = k / 4;
+    const x = head.x + (SOURCE[0] - head.x) * t;
+    const z = head.z + (SOURCE[1] - head.z) * t;
+    pts.unshift({ ...head, x, z, s: -reach * t });
   }
   const pos = new Float32Array(pts.length * 2 * 3);
   const uv = new Float32Array(pts.length * 2 * 2);
@@ -91,7 +102,9 @@ export function createFrostRiver(seed: number) {
         float bank = smoothstep(5.5, 9.5, abs(vRiv.y));
         float churn = rivH(vRiv * 2.3);
         // white water along the banks and in riffles, broken floes drifting down
-        float foam = smoothstep(0.55, 0.7, churn) * (bank * 0.9 + 0.12);
+        // and boiling where it comes out from under the glacier
+        float head = 1.0 - smoothstep(-12.0, 24.0, vRiv.x);
+        float foam = smoothstep(0.55, 0.7, churn) * (bank * 0.9 + 0.12) + head * 0.45 * smoothstep(0.42, 0.66, churn);
         float floe = smoothstep(0.68, 0.7, texture2D(tDetail, vRiv * vec2(0.021, 0.06) - vec2(uTime * 0.026, 0.0) + 0.4).r) * (1.0 - bank);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.65, 0.74, 0.8), clamp(foam + floe, 0.0, 1.0));
         diffuseColor.a = mix(diffuseColor.a, 1.0, clamp(foam + floe, 0.0, 1.0));`,
