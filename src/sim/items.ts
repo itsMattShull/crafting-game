@@ -293,7 +293,13 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   { id: 'lichen_broth', cost: { frost_lichen: 2, water_flask: 1 }, station: 'kitchen', frostOnly: true },
   // the Drowned City (Matt approved the plan, 2026-12-26): swimming and diving gear, and the tonic that rinses you out.
   // Tiers count the zone's own Vi: about 1 hour, 4 hours and 8 hours in
-  { id: 'swim_fins', cost: { latex: 2, polymer: 1 }, station: 'workbench', unlock: 10_000, drownedOnly: true },
+  {
+    id: 'swim_fins',
+    cost: { latex: 2, polymer: 1 },
+    station: 'workbench',
+    unlock: 10_000,
+    drownedOnly: true,
+  },
   {
     id: 'drysuit_mk1',
     cost: { latex: 3, fiber: 2, alloy: 1 },

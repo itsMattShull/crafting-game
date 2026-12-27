@@ -585,8 +585,8 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     : fam?.exact
       ? { ...fam.cost }
       : fam?.levelCost
-      ? shrink(fam.levelCost[level - 1] ?? fam.cost)
-      : scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
+        ? shrink(fam.levelCost[level - 1] ?? fam.cost)
+        : scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
   // Sea Glass and Cobalt are Dust Basin materials: nothing made for a later zone asks for them
   const local = fam?.frostOnly || fam?.drownedOnly || high;
   const glass = local ? 0 : seaGlassFor(d.family, unlock);

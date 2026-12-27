@@ -89,7 +89,8 @@ const SPREADS: Spread[] = [
     salt: 91,
     tries: 14,
     most: 3,
-    ok: (x, z, h, seed) => inCableGround(x, z) && h < -2 && drownedOpenGround(x, z, h) && !insideShell(x, z, seed),
+    ok: (x, z, h, seed) =>
+      inCableGround(x, z) && h < -2 && drownedOpenGround(x, z, h) && !insideShell(x, z, seed),
   },
   {
     prefix: 'x',
@@ -122,7 +123,15 @@ function roofFoam(cx: number, cz: number, seed: number): ResourceNode[] {
     for (let i = 0; i < n; i++) {
       const [x, z] = onRoof(s, hash2(s.id, 5 + i, seed), hash2(s.id, 9 + i, seed));
       const t = hash2(s.id, 13 + i, seed);
-      out.push({ key: `j${cx}_${cz}_${s.id * 4 + i}`, item: 'float_foam', x, z, y: s.roofY, rot: t * 40, v: t });
+      out.push({
+        key: `j${cx}_${cz}_${s.id * 4 + i}`,
+        item: 'float_foam',
+        x,
+        z,
+        y: s.roofY,
+        rot: t * 40,
+        v: t,
+      });
     }
   }
   return out;
@@ -137,7 +146,15 @@ function cores(cx: number, cz: number, seed: number): ResourceNode[] {
       const z = s.z + (hash2(i, k, seed + 112) - 0.5) * s.hz * 1.2;
       if (Math.floor(x / CHUNK_SIZE) !== cx || Math.floor(z / CHUNK_SIZE) !== cz) continue;
       const t = hash2(i, k + 5, seed + 113);
-      out.push({ key: `y${cx}_${cz}_${k * 16 + i}`, item: 'memory_core', x, z, y: s.floor, rot: t * 40, v: t });
+      out.push({
+        key: `y${cx}_${cz}_${k * 16 + i}`,
+        item: 'memory_core',
+        x,
+        z,
+        y: s.floor,
+        rot: t * 40,
+        v: t,
+      });
     }
   });
   return out;

@@ -210,7 +210,8 @@ class AudioEngine {
   setSubmerged(on: boolean) {
     if (on === this.submerged) return;
     this.submerged = on;
-    if (this.ctx) this.muffle.frequency.setTargetAtTime(on ? MUFFLED_HZ : OPEN_HZ, this.ctx.currentTime, 0.08);
+    if (this.ctx)
+      this.muffle.frequency.setTargetAtTime(on ? MUFFLED_HZ : OPEN_HZ, this.ctx.currentTime, 0.08);
   }
 
   /** Peak output level 0..1 right now (for tests and debugging). */

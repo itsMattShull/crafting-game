@@ -144,7 +144,12 @@ export const waterSounds: SoundDef[] = [
       );
       D.scale(out, 0.16);
       const churn = D.lp(D.pink(T, new Rng(351)), 650);
-      D.mixInto(out, D.mul(churn, (t) => 0.7 + 0.3 * Math.sin(TAU * 7 * t)), 0, 0.9);
+      D.mixInto(
+        out,
+        D.mul(churn, (t) => 0.7 + 0.3 * Math.sin(TAU * 7 * t)),
+        0,
+        0.9,
+      );
       D.mixInto(out, D.bp(D.white(T, new Rng(352)), 2400, 0.8), 0, 0.03);
       return loop(out, 0.4);
     },

@@ -147,11 +147,11 @@ export class GameAudio {
       f.under
         ? [{ id: 'amb-underwater', level: 1.2 }]
         : f.indoors
-        ? [
-            { id: bed, level: 0.25 },
-            { id: 'amb-habitat', level: 0.9 },
-          ]
-        : [{ id: bed, level }],
+          ? [
+              { id: bed, level: 0.25 },
+              { id: 'amb-habitat', level: 0.9 },
+            ]
+          : [{ id: bed, level }],
     );
   }
 }
