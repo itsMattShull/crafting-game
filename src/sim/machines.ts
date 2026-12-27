@@ -21,6 +21,7 @@ import {
 } from './build';
 import { glacierEdge } from './frost-terrain';
 import { waterLevelOf } from './drowned-water';
+import { isHaulOut, isRoost } from './companions';
 import { deckAt, floatPlacement, isFloatingType, onDecks } from './floating';
 import { viTotal, zoneFullVi } from './vitality';
 import { isDrowned, isFrost } from './zone';
@@ -105,7 +106,12 @@ export const MACHINE_MAX_DEV = 1.0;
  * Low, wide machines sit at the lowest ground under them, so on a slope the high side would bury them: their raised
  * beds need flatter ground (a Farm Plot's beds are only 0.42 m tall, the Shearing Shed's floor 0.15 m).
  */
-const FLAT_DEV: Record<string, number> = { farm_plot: 0.3, grow_cell_mk2: 0.45, animal_habitat_4: 0.3 };
+const FLAT_DEV: Record<string, number> = {
+  farm_plot: 0.3,
+  grow_cell_mk2: 0.45,
+  animal_habitat_4: 0.3,
+  animal_habitat_5: 0.35,
+};
 /** Seconds a crop spends in each of its three growth stages. */
 export const CROP_STAGE_SECONDS = 40;
 
@@ -413,16 +419,15 @@ export function findMachinePlacement(
     const level = waterLevelOf(state, state.factors ? viTotal(state.factors) : 0, zoneFullVi());
     return { type, ...floatPlacement(whole, type, ax, az, rot, level) };
   }
-  if (isPetNest(type) && state.machines.some((m) => isPetNest(m.type)))
-    return {
-      type,
-      x: ax,
-      y: terrainHeight(state)(ax, az),
-      z: az,
-      rot,
-      valid: false,
-      reason: 'You already have a Glimmer and its nest',
-    };
+  const only = isPetNest(type)
+    ? ([isPetNest, 'You already have a Glimmer and its nest'] as const)
+    : isHaulOut(type)
+      ? ([isHaulOut, 'You already have a Skerry and its haul-out'] as const)
+      : isRoost(type)
+        ? ([isRoost, 'You already have a Skimsail and its roost'] as const)
+        : null;
+  if (only && state.machines.some((m) => only[0](m.type)))
+    return { type, x: ax, y: terrainHeight(state)(ax, az), z: az, rot, valid: false, reason: only[1] };
   if (d.wallMount) {
     const s = buildingAt(state, ax, az);
     if (s) return wallMountPlacement(state, type, s, ax, az);

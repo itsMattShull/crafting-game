@@ -153,6 +153,51 @@ out.animal_habitat_4 = {
     [1.02, 0.86, 0.76, 0.26, 0.25],
   ],
 };
+// the Skerry's haul-out: a low deck of salvaged timber with its floats, mooring post and salvage crate, walked onto
+out.animal_habitat_5 = {
+  glb: 'mach_animal_habitat_5',
+  family: 'animal_habitat',
+  level: 5,
+  label: 'Skerry Haul-out',
+  category: 'life',
+  w: 2.32,
+  d: 1.8,
+  h: 0.67,
+  cx: -0.02,
+  cz: 0.01,
+  tris: 12400,
+  clips: [],
+  emitters: [],
+  zoneOnly: 'drowned',
+  walls: [
+    [0, 0, 2.14, 1.7, 0.1],
+    [-0.98, -0.72, 0.3, 0.3, 0.36],
+    [0.98, -0.72, 0.3, 0.3, 0.36],
+    [-0.96, 0.66, 0.14, 0.14, 0.6],
+    [0.78, 0.46, 0.48, 0.42, 0.28],
+  ],
+};
+// the Skimsail's roost: a mast with a perch on top, a nest box under it and the drop basket at its foot
+out.animal_habitat_6 = {
+  glb: 'mach_animal_habitat_6',
+  family: 'animal_habitat',
+  level: 6,
+  label: 'Skimsail Roost',
+  category: 'life',
+  w: 1.06,
+  d: 1.02,
+  h: 1.9,
+  cx: 0.12,
+  cz: 0,
+  tris: 7600,
+  clips: [],
+  emitters: [],
+  zoneOnly: 'drowned',
+  walls: [
+    [0, -0.06, 0.16, 0.16, 1.2],
+    [0.44, 0.3, 0.38, 0.38, 0.22],
+  ],
+};
 out.vi_screen = screen('vi_screen', 'Vitality Screen');
 out.energy_screen = screen('energy_screen', 'Energy Screen');
 // a slim post with a coloured lamp, built in code (render/beacons.ts); outdoor only, needs no power

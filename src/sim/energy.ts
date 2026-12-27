@@ -46,7 +46,7 @@ const FAMILY_KW: Record<string, number[]> = {
   fungal_bed: [4],
   sapling_nursery: [6],
   pollinator_hive: [5],
-  animal_habitat: [5, 5, 0, 5],
+  animal_habitat: [5, 5, 0, 5, 0, 0],
   breather: [4],
   mineral_spreader: [7],
   cloud_seeder: [14],
