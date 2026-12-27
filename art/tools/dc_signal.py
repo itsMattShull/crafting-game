@@ -116,8 +116,8 @@ def sector(a0, a1, r0, r1, z0, z1, mat):
 # the ground floor inside the door
 S.cyl("int", rin(BASE) + 0.1, 0.3, (0, 0, BASE - 0.28), "concrete", SEG)
 first = disc(F1, rin(F1) + 0.06)
-# open where the spiral stair comes up (it needs headroom for its last two metres)
-a_from = A0 + SWEEP * ((F1 - 2.6 - BASE) / (F1 - BASE))
+# open where the spiral stair comes up (it needs headroom for its last three metres)
+a_from = A0 + SWEEP * ((F1 - 3.4 - BASE) / (F1 - BASE))
 S.cut(first, sector(a_from, A0 + SWEEP, R_STAIR - W_STAIR / 2 - 0.15, rin(F1) + 0.3, F1 - 1.0, F1 + 0.6, "wood"))
 S.rail([pol(R_STAIR - W_STAIR / 2 - 0.2, a_from + (A0 + SWEEP - a_from) * i / 6, F1) for i in range(7)], group="int", mat="brass_bright")
 
@@ -208,7 +208,32 @@ for i in range(16):
     S.ico("props", rng.uniform(0.035, 0.06), (0.45 + rng.uniform(-0.08, 0.08), 4.2 + rng.uniform(-0.08, 0.08), TOP + 1.11), "moss", sub=2, rough=0.4, seed=i)
 S.table(-2.6, -0.4, TOP, 1.9, 1.2, rot=1.2)
 S.box("props", (1.1, 1.6, 0.008), (-2.6, -0.4, TOP + 0.766), "paper", rot=(0, 0, 1.2))
-S.tube("props", [(-2.2, -0.9, TOP + 0.776), (-2.55, -0.45, TOP + 0.776), (-2.75, -0.3, TOP + 0.776), (-3.05, 0.05, TOP + 0.776)], 0.014, "car_blue", 5)
+def chart(u, v, lift=0.006):
+    """a point on the chart: u across the sheet (-0.55..0.55), v up it (-0.8..0.8), north towards +v"""
+    c, s = math.cos(1.2), math.sin(1.2)
+    return (-2.6 + u * c - v * s, -0.4 + u * s + v * c, TOP + 0.766 + lift)
+
+
+def ink(pts, mat, r=0.006):
+    S.tube("props", [chart(u, v) for u, v in pts], r, mat, 5)
+
+
+# the chart: the grid, the old coast, the city's blocks, the river, and the way Three went, north-west to the flats
+for u in (-0.36, -0.12, 0.12, 0.36):
+    ink([(u, -0.74), (u, 0.74)], "steel_light", 0.0025)
+for v in (-0.5, -0.25, 0.0, 0.25, 0.5):
+    ink([(-0.5, v), (0.5, v)], "steel_light", 0.0025)
+ink([(-0.3, -0.74), (-0.26, -0.45), (-0.36, -0.2), (-0.28, 0.08), (-0.4, 0.3), (-0.3, 0.5), (-0.44, 0.72)], "wood_dark", 0.008)
+ink([(0.5, -0.66), (0.3, -0.5), (0.22, -0.24), (0.02, -0.14), (-0.1, 0.06), (-0.3, 0.09)], "car_blue", 0.012)
+for u, v, w, h in ((0.08, -0.42, 0.1, 0.08), (-0.12, -0.3, 0.08, 0.1), (0.02, 0.16, 0.12, 0.09), (0.18, 0.3, 0.09, 0.12), (-0.08, 0.36, 0.1, 0.08)):
+    ink([(u, v), (u + w, v), (u + w, v + h), (u, v + h), (u, v)], "wood_dark", 0.004)
+for i in range(5):
+    t, t2 = i / 5, i / 5 + 0.12
+    ink([(0.04 - 0.4 * t, 0.2 + 0.5 * t), (0.04 - 0.4 * t2, 0.2 + 0.5 * t2)], "cloth_red", 0.007)
+ink([(0.36, 0.5), (0.36, 0.68), (0.31, 0.6)], "wood_dark", 0.007)
+ink([(0.36, 0.68), (0.41, 0.6)], "wood_dark", 0.007)
+for u, v, r in ((-0.36, 0.7, 0.06), (0.04, 0.2, 0.035)):
+    ink([(u + r * math.cos(k / 14 * math.tau), v + r * math.sin(k / 14 * math.tau)) for k in range(15)], "cloth_red", 0.007)
 S.lathe("props", [(0, 0), (0.07, 0), (0.06, 0.012), (0, 0.016)], "cloth_red", (-3.1, 0.12, TOP + 0.774), 12)
 S.cyl("props", 0.035, 0.03, (-2.2, -0.2, TOP + 0.77), "brass_bright", 10)
 S.chair(-1.55, -0.5, TOP, rot=-math.pi / 2 - 0.2, seat="cloth_red")

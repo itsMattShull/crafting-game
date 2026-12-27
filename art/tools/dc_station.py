@@ -172,12 +172,12 @@ def carriage(cx, cy, side, stripe="cream", length=18.0):
         for dx in (-1.1, 1.1):
             for dy in (-0.75, 0.75):
                 S.lathe("props", [(0, -0.07), (0.34, -0.07), (0.34, 0.03), (0.4, 0.05), (0.4, 0.09), (0, 0.09)], "steel", (bx_ + dx, cy + dy, 0.62), 16, rot=(math.pi / 2, 0, 0))
-    far = 0.82 if side == "S" else -0.82
+    far = 0.9 if side == "S" else -0.9  # the aisle between stays wider than a person
     for u in (5.3, 7.2, 9.0, 10.8, 12.7):
         for dy in (far, -far):
-            S.box("props", (0.6, 0.95, 0.14), (x0 + u, cy + dy, P + 0.5), "cloth_red", r=0.05)
-            S.box("props", (0.14, 0.95, 0.75), (x0 + u + 0.33, cy + dy, P + 0.9), "cloth_red", r=0.05)
-            S.box("props", (0.4, 0.8, 0.4), (x0 + u, cy + dy, P + 0.24), "steel_dark")
+            S.box("props", (0.6, 0.8, 0.14), (x0 + u, cy + dy, P + 0.5), "cloth_red", r=0.05)
+            S.box("props", (0.14, 0.8, 0.75), (x0 + u + 0.33, cy + dy, P + 0.9), "cloth_red", r=0.05)
+            S.box("props", (0.4, 0.7, 0.4), (x0 + u, cy + dy, P + 0.24), "steel_dark")
     S.tube("props", [(x0 + 0.4, cy, P + 2.35), (x1 - 0.4, cy, P + 2.35)], 0.02, "brass_bright", 6)
     for u in (4.5, 9.0, 13.5):
         S.ico("lights", 0.09, (x0 + u, cy, P + 2.4), "amber", scale=(1.6, 1, 0.6), sub=2)

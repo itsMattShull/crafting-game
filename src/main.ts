@@ -3984,6 +3984,11 @@ void getReady()
   syncStructures,
   player,
   camera,
+  /** tests: face a yaw and pitch in degrees, as ?cam does */
+  look: (yawDeg: number, pitchDeg: number) => {
+    yaw = THREE.MathUtils.degToRad(yawDeg);
+    pitch = THREE.MathUtils.degToRad(pitchDeg);
+  },
   renderer,
   structureAt,
   post,

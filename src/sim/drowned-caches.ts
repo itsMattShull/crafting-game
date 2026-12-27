@@ -64,7 +64,7 @@ const INSIDE: [DrownedLandmarkId, number, number, number, number, CacheKind, Ite
   // the towers: the west one's top flat, and the two flats only the Grapple reaches
   ['twin_towers', -9.3, 2.2, 13.0, W, 'salvage_crate_b', { copper_cable: 2, circuit: 1 }],
   ['twin_towers', 12.0, -2.0, 9.5, E, 'field_locker', { cell: 2, alloy: 2 }],
-  ['twin_towers', 12.0, -2.2, 17.0, E, 'field_locker', { memory_core: 2, circuit: 2, oxygen_canister: 1 }],
+  ['twin_towers', 12.6, -4.2, 17.0, E, 'field_locker', { memory_core: 2, circuit: 2, oxygen_canister: 1 }],
   // the Gatehouse's pump hall
   ['gatehouse', -14.2, -3.6, 9.5, E, 'salvage_crate_a', { alloy: 2, copper_cable: 2, cell: 1 }],
   // the landings of the Signal Tower

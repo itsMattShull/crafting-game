@@ -39,7 +39,7 @@ def furnish_upper(cx, cy, blanket, k):
     S.paper(cx - 0.05, cy - 1.1, F1 + 0.76, rot=0.5)
     S.stove_cold(cx + 1.4, cy + 0.9, F1, ROOF - 0.5)
     S.box("props", (2.2, 1.5, 0.012), (cx - 0.2, cy + 0.9, F1 + 0.012), blanket, r=0.005)
-    S.shelf(cx - 0.8, cy - 4.0, F1, w=1.8, rot=math.pi, levels=3, h=1.4)
+    S.shelf(cx + 1.7, cy - 4.0, F1, w=1.8, rot=math.pi, levels=3, h=1.4)  # clear of the balcony door
     S.hanging_lamp(cx - 0.2, cy, ROOF - 0.26, drop=0.3)
     S.lamp(cx - 0.2, cy, ROOF - 0.9, 20)
 
@@ -54,7 +54,8 @@ def house(cx, cy, brick, door, trim, k, shop="teal", gaps=(), rusted=None):
     bk = y1 if door == "S" else y0
     body = S.shell(cx, cy, W, D, ROOF - 0.25, brick, "plaster", floor_z=FZ, t=T, r=0.45, floor_mat="wood_dark")
     # the stair well up through the roof, against the east wall
-    S.cut(body, S.box(None, (1.3, 4.1, 1.0), (x1 - T - 0.62, cy + 0.42, ROOF - 0.2), "plaster", r=0.08))
+    # (both wells open early: the step-up needs headroom above the player's 1.8 m)
+    S.cut(body, S.box(None, (1.3, 4.67, 1.0), (x1 - T - 0.62, cy + 0.135, ROOF - 0.2), "plaster", r=0.08))
     # ground floor: a door and a shop window on the square, a window behind
     S.doorway(body, door, (cx - 1.7, front), w=1.35, h=2.35, floor_z=FZ, frame=trim, depth=T)
     S.window(body, door, (cx + 1.5, front), 2.2, 1.5, 0.85, depth=T, frame=trim, mullions=2)
@@ -72,13 +73,13 @@ def house(cx, cy, brick, door, trim, k, shop="teal", gaps=(), rusted=None):
     S.finish_shell(body, ["plaster"])
     # floors and stairs: up the west wall from the shop, up the east wall to the roof
     S.slab((x0 + T - 0.02, x1 - T + 0.02, y0 + T - 0.02, y1 - T + 0.02), F1, "wood",
-           holes=[(x0 + T - 0.1, x0 + T + 1.25, cy - 1.5, cy + 2.45)] + ([rusted] if rusted else []))
+           holes=[(x0 + T - 0.1, x0 + T + 1.25, cy - 2.05, cy + 2.45)] + ([rusted] if rusted else []))
     S.stairs((x0 + T + 0.6, cy - 2.6, FZ), (x0 + T + 0.6, cy + 2.45, F1), 1.1, mat="wood_dark", group="int", rails=(False, True))
     S.stairs((x1 - T - 0.62, cy - 2.6, F1), (x1 - T - 0.62, cy + 2.45, ROOF), 1.1, mat="wood_dark", group="int", rails=(True, False))
     for i in range(1, int((W - 0.8) / 0.55)):
         S.box("int", (0.014, D - 0.75, 0.008), (x0 + 0.4 + i * 0.55, cy, FZ + 0.012), "black")
     for y in (cy - 2.4, cy + 2.4):
-        S.box("int", (W - 0.7, 0.18, 0.2), (cx, y, F1 - 0.35), "wood_dark", r=0.03)
+        S.box("int", (W - 1.9, 0.18, 0.2), (cx + 0.6, y, F1 - 0.35), "wood_dark", r=0.03)  # stops short of the stair
     # painted bands, a cornice and the roof wall
     S.cornice((x0, x1, y0, y1), F1 - 0.1, out=0.14, h=0.24)
     S.cornice((x0, x1, y0, y1), ROOF - 0.12, out=0.22, h=0.3)
@@ -105,12 +106,12 @@ def house(cx, cy, brick, door, trim, k, shop="teal", gaps=(), rusted=None):
 
 # (x, y): three on the north side of the square, two on the south
 H1, H2, H3, H4, H5 = (-23.0, 14.0), (-5.0, 16.0), (16.0, 14.0), (-21.0, -16.0), (22.0, -14.0)
-house(*H1, "brick_red", "S", "cream", 0, shop="teal", gaps=[("E", 2.0, 4.4)])
+house(*H1, "brick_red", "S", "cream", 0, shop="teal", gaps=[("E", 0.35, 2.6)])
 house(*H2, "brick_ochre", "S", "brick_teal", 1, shop="red",
-      gaps=[("W", 3.0, 5.4), ("E", 1.6, 4.0), ("N", 4.6, 7.0), ("S", 4.6, 7.0)])
+      gaps=[("W", 3.0, 5.4), ("E", 0.35, 2.6), ("N", 4.6, 7.0), ("S", 4.6, 7.0)])
 house(*H3, "brick_rose", "S", "cream", 2, shop="blue", gaps=[("W", 3.6, 6.0)],
       rusted=(H3[0] - 0.6, H3[0] + 1.6, H3[1] - 2.9, H3[1] - 0.9))
-house(*H4, "brick_blue", "N", "cream", 3, shop="ochre", gaps=[("E", 4.0, 6.4)])
+house(*H4, "brick_blue", "N", "cream", 3, shop="ochre", gaps=[("E", 0.35, 2.6)])
 house(*H5, "brick_cream", "N", "brick_teal", 4, shop="teal", gaps=[("W", 4.0, 6.4)])
 
 # ------------------------------------------------------------------ the covered market
@@ -129,6 +130,18 @@ S.column(mx1 - 0.45, MY, 0.0, MH - 0.35, r=0.24, mat="red_steel")
 # flat roof with a raised glazed lantern in the middle
 S.slab((mx0, mx1, my0, my1), MH, "tile_green", holes=[(MX - 3.0, MX + 3.0, MY - 1.6, MY + 1.6)], thick=0.3, group="ext")
 S.cornice((mx0, mx1, my0, my1), MH - 0.16, out=0.25, h=0.42, mat="brick_cream")
+# standing seams, sheets patched in over the years and two vents, so the roof does not read as one flat slab
+x = mx0 + 0.9
+while x < mx1 - 0.5:
+    spans = [(my0 + 0.2, MY - 1.85), (MY + 1.85, my1 - 0.2)] if abs(x - MX) < 3.2 else [(my0 + 0.2, my1 - 0.2)]
+    for a, b in spans:
+        S.box("ext", (0.06, b - a, 0.045), (x, (a + b) / 2, MH + 0.022), "tile_green", r=0.012)
+    x += 1.15
+for px, py, sx, sy, mat in ((-4.6, -3.6, 1.1, 2.3, "tile_blue"), (3.4, 3.7, 2.2, 1.0, "red_steel"), (5.2, -2.9, 1.1, 1.7, "steel_dark")):
+    S.box("ext", (sx, sy, 0.016), (MX + px, MY + py, MH + 0.012), mat)
+for px, py in ((-5.6, 3.5), (5.9, 3.2)):
+    S.cyl("ext", 0.28, 0.55, (MX + px, MY + py, MH), "steel_light", 16, bevel=0.02)
+    S.cyl("ext", 0.44, 0.12, (MX + px, MY + py, MH + 0.62), "steel_dark", 16, bevel=0.03)
 for x in (MX - 3.0, MX, MX + 3.0):
     S.tube("ext", [(x, MY - 1.7, MH), (x, MY - 1.7, MH + 0.7), (x, MY, MH + 1.25), (x, MY + 1.7, MH + 0.7), (x, MY + 1.7, MH)], 0.06, "steel_dark", 8)
 for a, b in (((MY - 1.7, MH + 0.7), (MY, MH + 1.25)), ((MY, MH + 1.25), (MY + 1.7, MH + 0.7))):
@@ -165,10 +178,10 @@ S.lamp(MX - 3.6, MY, MH - 1.3, 26)
 S.lamp(MX + 3.8, MY, MH - 1.3, 26)
 
 # ------------------------------------------------------------------ plank walks between the roofs
-S.plank_bridge((H1[0] + W / 2 - 0.3, H1[1] - D / 2 + 3.2, ROOF), (H2[0] - W / 2 + 0.3, H2[1] - D / 2 + 4.2, ROOF), w=1.9)
-S.plank_bridge((H2[0] + W / 2 - 0.3, H2[1] - D / 2 + 2.8, ROOF), (H3[0] - W / 2 + 0.3, H3[1] - D / 2 + 4.8, ROOF), w=1.9)
+S.plank_bridge((H1[0] + W / 2 - 0.3, H1[1] - D / 2 + 1.45, ROOF), (H2[0] - W / 2 + 0.3, H2[1] - D / 2 + 4.2, ROOF), w=1.9)
+S.plank_bridge((H2[0] + W / 2 - 0.3, H2[1] - D / 2 + 1.45, ROOF), (H3[0] - W / 2 + 0.3, H3[1] - D / 2 + 4.8, ROOF), w=1.9)
 S.plank_bridge((H2[0] + 1.6, H2[1] - D / 2 + 0.3, ROOF), (MX - 4.0, my1 - 0.3, MH + 0.02), w=1.9)
-S.plank_bridge((H4[0] + W / 2 - 0.3, H4[1] - D / 2 + 5.2, ROOF), (mx0 + 0.3, MY - 2.6, MH + 0.02), w=1.8)
+S.plank_bridge((H4[0] + W / 2 - 0.3, H4[1] - D / 2 + 1.45, ROOF), (mx0 + 0.3, MY - 2.6, MH + 0.02), w=1.8)
 S.plank_bridge((mx1 - 0.3, MY - 2.6, MH + 0.02), (H5[0] - W / 2 + 0.3, H5[1] - D / 2 + 5.2, ROOF), w=1.8)
 # up to the viaduct (its deck is world +5.4 = local 9.4, south edge about y = 50)
 S.plank_bridge((H2[0] + 1.6, H2[1] + D / 2 - 0.3, ROOF), (-3.4, 50.4, 9.44), w=2.0, posts_to=0.0)

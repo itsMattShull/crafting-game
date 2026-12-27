@@ -48,9 +48,7 @@ def tower(cx, cy, w, floors, roof, brick, trim, doors=(), hatch=None, skip=()):
 
 def floor(cx, cy, w, z, hole):
     a = w / 2 - T + 0.05
-    S.slab((cx - a, cx + a, cy - a, cy + a), z, "wood", holes=[hole], thick=0.3)
-    hx0, hx1, hy0, hy1 = hole
-    return hx0, hx1, hy0, hy1
+    S.slab((cx - a, cx + a, cy - a, cy + a), z, "wood", holes=[hole] if hole else [], thick=0.3)
 
 
 def flat(x, y, z, seed):
@@ -59,7 +57,7 @@ def flat(x, y, z, seed):
     S.table(x + 1.2, y + 0.3, z, 1.5, 0.9, rot=rng.uniform(-0.2, 0.2))
     S.chair(x + 0.4, y - 0.6, z, rot=math.pi + rng.uniform(-0.3, 0.3))
     S.chair(x + 2.0, y + 1.2, z, rot=rng.uniform(-0.3, 0.3))
-    S.shelf(x + 3.2, y - 1.4, z, w=1.6, rot=math.pi / 2, levels=4, h=1.8)
+    S.shelf(x + 3.2, y - 0.6, z, w=1.6, rot=math.pi / 2, levels=4, h=1.8)
     S.crate(x + 3.0, y + 1.4, z, 0.7, rot=rng.random())
     S.mug(x + 1.0, y + 0.2, z + 0.76)
     for _ in range(5):
@@ -73,9 +71,9 @@ tower(AX, AY, AW, (0.0, 6.5, 13.0), AR, "brick_teal", "stone_pale", doors=(("W",
       hatch=(-15.0, -10.4, 3.7, 5.6))
 floor(AX, AY, AW, 6.5, (-15.0, -10.4, 3.7, 5.65))
 floor(AX, AY, AW, 13.0, (-17.6, -13.0, -5.65, -3.7))
-S.stairs((-19.0, 4.65, 0.15), (-10.4, 4.65, 6.5), 1.7, mat="wood_dark", group="int", rails=(True, False))
-S.stairs((-9.0, -4.65, 6.5), (-17.6, -4.65, 13.0), 1.7, mat="wood_dark", group="int", rails=(True, False))
-S.stairs((-19.0, 4.65, 13.0), (-10.4, 4.65, AR), 1.7, mat="wood_dark", group="int", rails=(True, False))
+S.stairs((-18.0, 4.65, 0.15), (-10.4, 4.65, 6.5), 1.7, mat="wood_dark", group="int", rails=(True, False))
+S.stairs((-10.0, -4.65, 6.5), (-17.6, -4.65, 13.0), 1.7, mat="wood_dark", group="int", rails=(True, False))
+S.stairs((-18.0, 4.65, 13.0), (-10.4, 4.65, AR), 1.7, mat="wood_dark", group="int", rails=(True, False))
 S.rail([(-15.0, 5.5, 6.5), (-15.0, 3.65, 6.5), (-11.4, 3.65, 6.5)], group="int", mat="wood_dark")
 S.rail([(-13.0, -5.5, 13.0), (-13.0, -3.65, 13.0), (-16.6, -3.65, 13.0)], group="int", mat="wood_dark")
 S.rail([(-15.0, 5.5, AR), (-15.0, 3.65, AR), (-11.4, 3.65, AR)], group="ext")
@@ -120,14 +118,14 @@ S.crate(-10.0, 1.6, AR, 0.8, rot=0.4)
 BX, BY, BW = 16.0, -6.0, 11.0
 BR = 24.0
 tower(BX, BY, BW, (0.0, 9.5, 17.0), BR, "brick_rose", "stone_pale", doors=(("W", -6.0, 17.0),),
-      hatch=(15.0, 20.4, -2.9, -0.9))
-floor(BX, BY, BW, 9.5, (15.0, 20.4, -11.15, -9.1))
-floor(BX, BY, BW, 17.0, (15.0, 20.4, -2.9, -0.85))
-S.stairs((11.6, -10.1, 9.5), (20.4, -10.1, 17.0), 1.7, mat="wood_dark", group="int", rails=(False, True))
-S.stairs((11.6, -1.9, 17.0), (20.4, -1.9, BR), 1.7, mat="wood_dark", group="int", rails=(True, False))
-S.rail([(15.0, -9.1, 17.0), (19.4, -9.1, 17.0)], group="int", mat="wood_dark")
+      hatch=(15.0, 19.9, -2.9, -0.9))
+floor(BX, BY, BW, 9.5, None)
+floor(BX, BY, BW, 17.0, (15.0, 19.9, -11.15, -9.1))  # the flight up from 9.5 comes through here
+S.stairs((12.0, -10.1, 9.5), (19.9, -10.1, 17.0), 1.7, mat="wood_dark", group="int", rails=(False, True))
+S.stairs((12.4, -1.9, 17.0), (19.9, -1.9, BR), 1.7, mat="wood_dark", group="int", rails=(True, False))
+S.rail([(15.0, -9.1, 17.0), (18.9, -9.1, 17.0)], group="int", mat="wood_dark")
 S.rail([(15.0, -10.9, 17.0), (15.0, -9.1, 17.0)], group="int", mat="wood_dark")
-S.rail([(15.0, -0.95, BR), (15.0, -2.95, BR), (19.4, -2.95, BR)], group="ext")
+S.rail([(15.0, -0.95, BR), (15.0, -2.95, BR), (18.9, -2.95, BR)], group="ext")
 flat(BX, BY - 0.2, 9.5, 1)
 flat(BX, BY + 0.2, 17.0, 2)
 S.hanging_lamp(BX, BY, 16.7, drop=0.7)
@@ -144,10 +142,10 @@ S.rail([(8.25, -4.9, 17.0), (8.25, -3.65, 17.0), (10.5, -3.65, 17.0)])
 # roof clutter
 S.box("ext", (2.2, 2.2, 1.2), (18.5, -8.6, BR + 0.6), "steel_light", r=0.16)
 S.cyl("ext", 0.7, 0.14, (18.5, -8.6, BR + 1.2), "steel_dark", 20, bevel=0.03)
-S.tube("ext", [(19.6, -2.0, BR), (19.6, -2.0, BR + 5.0)], 0.07, "steel_dark", 6)
+S.tube("ext", [(12.0, -9.6, BR), (12.0, -9.6, BR + 5.0)], 0.07, "steel_dark", 6)
 for h in (3.4, 4.2, 4.9):
-    S.tube("ext", [(19.0, -2.0, BR + h), (20.2, -2.0, BR + h)], 0.025, "steel_dark", 4)
-S.ico("lights", 0.09, (19.6, -2.0, BR + 5.08), "redlamp", sub=2)
+    S.tube("ext", [(11.4, -9.6, BR + h), (12.6, -9.6, BR + h)], 0.025, "steel_dark", 4)
+S.ico("lights", 0.09, (12.0, -9.6, BR + 5.08), "redlamp", sub=2)
 
 # ------------------------------------------------------------------ the street between them
 S.car(0.0, 9.0, 0.0, 0.3, "car_blue")
