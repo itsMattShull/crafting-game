@@ -149,6 +149,64 @@ describe('Habitat levels 5 and 6', () => {
     expect(w.containers[key]?.scrap ?? 0).toBe(0);
   });
 
+  it('the Skimsail comes down a few steps off, walks up to you, and follows you about on foot', () => {
+    const { w, roost } = world();
+    const me = input(roost);
+    const stand = () => (me.player.y = surfaceAt(w, me.player.x, me.player.z).y);
+    stand();
+    const run = (seconds: number, each: () => void) => {
+      for (let t = 0; t < seconds; t += 0.05) {
+        stepSail(w, me, 0.05);
+        each();
+      }
+    };
+    const s = () => w.skimsail!;
+    const off = () => Math.hypot(s().x - me.player.x, s().z - me.player.z);
+    stepSail(w, me, 0.05);
+    applyCommand(w, { type: 'sailWhistle' });
+    let landed = 0;
+    let fell = 0;
+    run(20, () => {
+      if (s().mode === 'land') landed = off();
+      // one leap and then a glide: once it is coming down it never climbs again
+      if (s().mode === 'fly' && s().climb < -0.2) fell++;
+      if (fell > 3 && s().mode === 'fly') expect(s().climb).toBeLessThan(0.05);
+    });
+    expect(landed).toBeGreaterThan(2.5);
+    expect(fell).toBeGreaterThan(3);
+    expect(off()).toBeLessThan(2.5);
+
+    // you walk off: it comes along on its feet, on the ground all the way
+    const modes = new Set<string>();
+    let fastest = 0;
+    run(10, () => {
+      me.player.x += 0.05 * 3;
+      stand();
+      modes.add(s().mode);
+      fastest = Math.max(fastest, s().speed ?? 0);
+      expect(Math.abs(s().y - surfaceAt(w, s().x, s().z).y)).toBeLessThan(0.3);
+    });
+    expect(modes).toEqual(new Set(['wait', 'walk']));
+    expect(fastest).toBeGreaterThan(2);
+    run(10, () => {});
+    expect(off()).toBeLessThan(3);
+  });
+
+  it('the Skimsail takes the air by itself, potters about by its roost and hops back up', () => {
+    const { w, roost } = world();
+    const me = input(roost);
+    const seen: string[] = [];
+    for (let t = 0; t < 200; t += 0.05) {
+      stepSail(w, me, 0.05);
+      const mode = w.skimsail!.mode;
+      if (seen[seen.length - 1] !== mode) seen.push(mode);
+      if (mode === 'perch' && seen.length > 3) break;
+    }
+    expect(seen.slice(0, 3)).toEqual(['perch', 'loop', 'land']);
+    expect(seen).toContain('walk');
+    expect(seen.slice(-4)).toEqual(['takeoff', 'fly', 'land', 'perch']);
+  });
+
   it('will not try to land indoors', () => {
     const { w, roost } = world();
     stepSail(w, input(roost), 0.1);

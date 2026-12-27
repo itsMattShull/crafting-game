@@ -150,6 +150,13 @@ export function createCompanions(d: CompanionDeps) {
     }
   }
 
+  /** What the Skerry's belly finds at a point; its haul-out is flat, and an edge is not a slope. */
+  function sealGround(x: number, z: number): number {
+    const p = world.skerry!;
+    const y = p.mode === 'rest' ? p.y : surfaceAt(world, x, z).y;
+    return Math.abs(y - p.y) < 0.35 ? y : p.y;
+  }
+
   function skerryView(): SkerryView | null {
     const p = world.skerry;
     const home = haulOutOf(world);
@@ -158,6 +165,7 @@ export function createCompanions(d: CompanionDeps) {
     return {
       ...p,
       level: waterLevel.value,
+      ground: sealGround,
       crate: { ...crate, finds: listed(world.containers[skerryBox(home)], HAUL_SLOTS) },
     };
   }

@@ -4,11 +4,22 @@
  */
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { Creature, Spring, angleTo, clamp, loadCreature, rng, type CreatureModel } from './creature';
+import {
+  Creature,
+  Spring,
+  angleTo,
+  clamp,
+  groundTilt,
+  loadCreature,
+  pickWeighted,
+  rng,
+  type CreatureModel,
+} from './creature';
 import { addCoatGlow, furShells, shadeMesh } from './fur';
 import { itemObject } from './itemmodels';
 import type { SkerryMode } from '../sim/skerry';
 import { SAIL_LOOP_SECONDS, SAIL_TAKEOFF, type SailMode } from '../sim/skimsail';
+import { SkerryRig } from './skerry-rig';
 import { SkimsailRig } from './skimsail-rig';
 
 export type CompanionSoundId =
@@ -37,6 +48,8 @@ export interface SkerryView {
   /** what waits in the haul-out's crate, and where that is */
   crate: { x: number; y: number; z: number; finds: string[] };
   level: number;
+  /** height of what it lies on at a point */
+  ground: (x: number, z: number) => number;
 }
 
 export interface SailView {
@@ -63,6 +76,10 @@ export interface SailView {
 const FUR_RANGE = 26;
 const HIDE_BEYOND = 130;
 const UP = new THREE.Vector3(0, 1, 0);
+const AXIS = new THREE.Vector3();
+const MIDDLE = new THREE.Vector3();
+/** The Skerry's: hauling along on its belly, and the pace its swimming strokes are made for. */
+const SEAL = { slide: 0.557, swim: 2.2 };
 /** The Skimsail's gaits: the speed each clip covers the ground at (art/tools/creature_skimsail.py). */
 const GAITS = { walk: 0.38, trot: 1.38, run: 2.5 };
 /** The seal's mouth, in the model's own space at rest (+z forward). */
@@ -367,7 +384,20 @@ export class CompanionFx {
     left: 3,
     shake: 0,
     wet: false,
+    /** seconds since it came up from a dive (counts down), and how far it is through a roll */
     under: 0,
+    spin: 0,
+    spinIn: 9,
+    /** seconds left of a clip that plays through: scratching, stretching */
+    busy: 0,
+    rig: null as SkerryRig | null,
+    pitch: new Spring(60, 13),
+    roll: 0,
+    turn: 0,
+    pace: 0,
+    vy: 0,
+    depth: 0,
+    swum: 0,
     gaze: 0,
     voice: 0,
   };
@@ -443,6 +473,7 @@ export class CompanionFx {
     const shade = this.shades[0];
     if (!v) {
       this.skerry.drop();
+      s.rig = null;
       this.crate.clear();
       this.crateKey = '';
       this.hold(undefined);
@@ -458,33 +489,48 @@ export class CompanionFx {
     const b = this.skerry.spawn(this.group, 'stand');
     if (!b) return;
 
+    const rig = (s.rig ??= new SkerryRig(b.root));
     if (!s.placed || Math.hypot(v.x - s.pos.x, v.z - s.pos.z) > 4) {
       s.placed = true;
       s.pos.set(v.x, v.y, v.z);
       s.yaw = v.yaw;
       s.wet = v.wet;
+      rig.forget();
     }
+    const was = { x: s.pos.x, y: s.pos.y, z: s.pos.z, yaw: s.yaw };
     const k = 1 - Math.exp(-dt * 16);
     s.pos.x += (v.x - s.pos.x) * k;
     s.pos.z += (v.z - s.pos.z) * k;
-    s.pos.y += (v.y - s.pos.y) * (1 - Math.exp(-dt * 12));
-    s.yaw += angleTo(s.yaw, v.yaw) * (1 - Math.exp(-dt * 8));
+    s.pos.y += (v.y - s.pos.y) * (1 - Math.exp(-dt * 14));
+    s.yaw += angleTo(s.yaw, v.yaw) * (1 - Math.exp(-dt * 7));
+    if (dt > 0) {
+      const ease = Math.min(1, dt * 9);
+      s.turn += (clamp(angleTo(was.yaw, s.yaw) / dt, 4) - s.turn) * ease;
+      s.pace += (Math.hypot(s.pos.x - was.x, s.pos.z - was.z) / dt - s.pace) * ease;
+      s.vy += ((s.pos.y - was.y) / dt - s.vy) * ease;
+    }
 
     const entered = v.mode !== s.mode;
     const from = s.mode;
     s.mode = v.mode;
     if (entered && v.mode === 'pet') this.say('skerry-coo', s.pos);
-    // out of the water it shakes itself
-    if (s.wet && !v.wet) s.shake = b.duration('shake');
+    // out of the water, it shakes itself as soon as it stops
+    if (s.wet && !v.wet) s.shake = b.duration('shake') + 0.3;
+    if (v.wet) s.shake = 0;
     s.wet = v.wet;
-    s.shake = Math.max(0, s.shake - dt);
-    s.under = v.mode === 'dive' ? s.under + dt : from === 'dive' && entered ? 0.9 : Math.max(0, s.under - dt);
+    if (v.speed <= 0.05) s.shake = Math.max(0, s.shake - dt);
+    s.busy = Math.max(0, s.busy - dt);
+    if (from === 'dive' && entered) s.under = 1;
+    s.under = Math.max(0, s.under - dt);
 
     let lift = 0;
     const moving = v.speed > 0.05;
-    if (v.mode === 'dive') {
+    const swimming = v.wet && moving && v.mode !== 'dive';
+    if (moving || v.wet || (v.mode !== 'rest' && v.mode !== 'wait')) s.busy = 0;
+    if (s.vy < -2 && !v.wet) playOnce(b, 'dive', 0.15);
+    else if (v.mode === 'dive') {
       playOnce(b, 'dive', 0.3);
-      lift = -Math.min(1.6, Math.max(0, v.t - 0.5) * 1.1);
+      lift = -Math.min(1.9, Math.max(0, v.t - 0.45) ** 1.4 * 1.3);
     } else if (v.mode === 'slap') {
       b.play('slap', { fade: 0.35, at: v.t % b.duration('slap') });
       lift = 0.02;
@@ -493,41 +539,103 @@ export class CompanionFx {
       else playOnce(b, 'pet', 0.3);
     } else if (v.mode === 'call') b.play(v.wet ? 'bob' : 'call', { fade: 0.25 });
     else if (moving) {
-      if (v.wet) b.play('swim', { rate: clamp(v.speed / 2, 2.2), fade: 0.35 });
-      else b.play('slide', { rate: v.speed / 0.5, fade: 0.25 });
-    } else if (v.wet) b.play('bob', { fade: 0.45 });
-    else if (s.shake > 0) playOnce(b, 'shake', 0.2);
-    else {
+      if (v.wet) b.play('swim', { rate: Math.max(0.6, Math.min(1.9, v.speed / SEAL.swim)), fade: 0.35 });
+      else b.play('slide', { rate: Math.max(0.5, v.speed / SEAL.slide), fade: 0.2 });
+    } else if (v.wet) b.play('bob', { fade: 0.5 });
+    else if (s.shake > 0 && s.shake <= b.duration('shake')) playOnce(b, 'shake', 0.2);
+    else if (s.busy <= 0) {
       s.left -= dt;
       if (s.left <= 0 || (entered && v.mode !== 'rest')) {
         const r = this.rand();
         const dozy = v.mode === 'rest' && Math.hypot(player.x - s.pos.x, player.z - s.pos.z) > 6;
-        s.idle = dozy && (night || r < 0.35) ? 'sleep' : r < 0.7 ? 'stand' : 'look';
+        const own = pickWeighted(
+          [
+            ['stand', 45],
+            ['look', 17],
+            ['scratch', 20],
+            ['banana', 18],
+          ],
+          this.rand(),
+        );
+        s.idle = dozy && (night || r < 0.25) ? 'sleep' : own;
+        if (entered) s.idle = 'stand';
         s.left =
           s.idle === 'sleep'
-            ? 14 + this.rand() * 14
-            : s.idle === 'look'
-              ? b.duration('look')
-              : 4 + this.rand() * 6;
+            ? 12 + this.rand() * (night ? 16 : 5)
+            : s.idle === 'stand'
+              ? 4 + this.rand() * 6
+              : b.duration(s.idle);
+        if (s.idle === 'scratch' || s.idle === 'banana') {
+          s.busy = b.duration(s.idle);
+          s.left = 0;
+          b.play(s.idle, { once: true, fade: 0.35 });
+          s.idle = 'stand';
+        }
       }
       if (v.mode === 'wait' && s.idle === 'sleep') s.idle = 'stand';
-      b.play(s.idle, { fade: s.idle === 'sleep' ? 0.9 : 0.35 });
+      if (s.busy <= 0) b.play(s.idle, { fade: s.idle === 'sleep' ? 0.9 : 0.35 });
     }
+
+    // swimming, it runs just under and comes up to breathe; now and then it rolls right over, as seals do
+    s.swum = swimming ? s.swum + dt : 0;
+    const under = swimming ? -0.03 - 0.17 * Math.sin(Math.min(Math.PI, (s.swum % 5.5) * 0.75)) ** 2 : 0;
+    const rising = s.under > 0 ? -1.5 * s.under ** 2 : 0;
+    const depth = under + rising;
+    const dive = dt > 0 ? (depth - s.depth) / dt : 0;
+    s.depth = depth;
+    if (swimming && s.pace > 1.5) {
+      s.spinIn -= dt;
+      if (s.spinIn <= 0 && Math.abs(s.turn) < 0.5) {
+        s.spin = 1;
+        s.spinIn = 10 + this.rand() * 14;
+      }
+    }
+    s.spin = Math.max(0, s.spin - dt / 1.5);
+    const over = s.spin * s.spin * (3 - 2 * s.spin) * Math.PI * 2;
+
+    let tilt = 0;
+    let lean: number;
+    if (v.wet) {
+      // it goes where its nose points, and rolls its belly out of the turn
+      if (swimming) tilt = clamp(-Math.atan2(s.vy + dive, Math.max(0.9, s.pace)), 0.9);
+      lean = swimming ? clamp(-s.turn * 0.5, 0.95) : 0;
+    } else {
+      const [pitch, roll] = groundTilt(v.ground, s.pos.x, s.pos.z, s.yaw, 0.7, 0.3);
+      // hauling out: the front end goes up over the edge first
+      tilt = clamp(pitch - Math.atan2(clamp(s.vy, 3), 1.4) * (s.vy > 0.6 ? 0.7 : 0), 0.9);
+      lean = roll;
+    }
+    s.roll += (lean - s.roll) * Math.min(1, dt * 5);
 
     // bobbing, its clip's water line is at the origin; swimming, it rides a little under
     const afloat = b.clip === 'bob' ? v.level - v.y : 0;
-    b.root.position.set(s.pos.x, s.pos.y + lift + afloat, s.pos.z);
-    b.root.rotation.set(0, s.yaw, 0);
+    b.root.position.set(s.pos.x, s.pos.y + lift + afloat + depth, s.pos.z);
+    b.root.rotation.set(s.pitch.step(tilt, dt), s.yaw, s.roll + over);
+    // it turns about its own middle, not about the ground under it
+    if (v.wet && b.clip !== 'bob') {
+      const middle = AXIS.set(0, 0.145, 0);
+      b.root.position.add(middle).sub(MIDDLE.copy(middle).applyEuler(b.root.rotation));
+    }
     const dist = Math.hypot(eye.x - s.pos.x, eye.z - s.pos.z);
     b.root.visible = dist < HIDE_BEYOND && !(v.mode === 'dive' && v.t > 1.9);
     for (const f of this.skerry.shells) f.visible = dist < FUR_RANGE;
+    if (dt > 0) rig.restore();
     b.update(dt);
+    if (dt > 0 && b.root.visible && dist < 60)
+      rig.apply(dt, {
+        wet: v.wet,
+        propped: !['sleep', 'scratch', 'pet', 'shake'].includes(b.clip) && s.busy <= 0,
+        still: !v.wet && s.pace < 0.06,
+        turn: s.turn,
+        speed: s.pace,
+        ground: v.ground,
+      });
 
     // it turns its head to you
     const dx = player.x - s.pos.x;
     const dz = player.z - s.pos.z;
-    const near = Math.hypot(dx, dz) < 7 && ['stand', 'bob', 'swim'].includes(b.clip);
-    const want = near ? clamp(angleTo(s.yaw, Math.atan2(dx, dz)), 0.9) : 0;
+    const near = Math.hypot(dx, dz) < 7 && ['stand', 'bob'].includes(b.clip);
+    const want = near ? clamp(angleTo(s.yaw, Math.atan2(dx, dz)), 0.9) : clamp(s.turn * 0.3, 0.5);
     s.gaze += (want - s.gaze) * Math.min(1, dt * 4);
     if (dt > 0 && b.root.visible) {
       b.turn('neck', UP, s.gaze * 0.45);
@@ -552,7 +660,7 @@ export class CompanionFx {
     this.carried.visible = !!head && b.root.visible;
 
     // wake where it swims
-    if (dt > 0 && v.wet && v.speed > 1 && v.mode !== 'dive') {
+    if (dt > 0 && v.wet && v.speed > 1 && v.mode !== 'dive' && s.depth > -0.12) {
       s.voice -= dt;
       if (s.voice <= 0) {
         s.voice = 0.55;
@@ -785,6 +893,7 @@ export class CompanionFx {
     return {
       skerry: of(this.skerry),
       skimsail: of(this.sail),
+      flippers: (ground: (x: number, z: number) => number) => this.seal.rig?.paws(ground),
       paws: (ground: (x: number, z: number) => number) => this.bird.rig?.paws(ground),
     };
   }

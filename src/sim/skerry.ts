@@ -40,6 +40,8 @@ export interface SkerryState {
   quiet: number;
   /** the tide phase last seen, to bark at the turn */
   tide?: TidePhase;
+  /** dropping off an edge: metres a second */
+  fall?: number;
   /** seconds without getting any nearer the goal */
   stuck: number;
 }
@@ -71,7 +73,7 @@ export type SkerryEvent =
 
 export const SKERRY_SEARCH_SECONDS = 150;
 export const SKERRY_DIVE_SECONDS = 9;
-export const SKERRY_SLIDE = 0.5;
+export const SKERRY_SLIDE = 0.56;
 export const SKERRY_SWIM = 2.6;
 /** How far from home it looks for water deep enough to dive in. */
 export const SKERRY_RANGE = 55;
@@ -170,11 +172,20 @@ function setSkerry(p: SkerryState, mode: SkerryMode, errand?: SkerryErrand, goal
 /** Its height where it stands: on the ground or a roof, or afloat. */
 function settle(w: SkerryWorld, p: SkerryState, level: number, dt: number) {
   const s = surfaceAt(w, p.x, p.z);
-  p.wet = !s.deck && s.y < level - 0.3;
-  const want = p.wet ? level - SWIM_DEPTH : s.y;
-  // it leaps up onto a roof or slips down off it, rather than teleporting
+  const sea = !s.deck && s.y < level - 0.3;
+  const want = sea ? level - SWIM_DEPTH : s.y;
   const d = want - p.y;
-  p.y += Math.abs(d) < dt * 4 ? d : Math.sign(d) * dt * 4;
+  if (d < -0.6) {
+    // off an edge: it goes in head first
+    p.fall = (p.fall ?? 0) + 9.8 * dt;
+    p.y += Math.max(d, -p.fall * dt);
+  } else {
+    // it heaves up onto a roof or slips down off it, rather than teleporting
+    delete p.fall;
+    const rate = d > 0 ? 2.6 : 3.4;
+    p.y += Math.abs(d) < dt * rate ? d : Math.sign(d) * dt * rate;
+  }
+  p.wet = sea && p.y < level + 0.3;
 }
 
 /** Step toward the goal, edging round anything too high to haul up on. True once there. */
@@ -182,7 +193,7 @@ function travel(w: SkerryWorld, p: SkerryState, level: number, dt: number, near:
   const g = p.goal!;
   const d = dist(p.x, p.z, g.x, g.z);
   if (d <= near) return true;
-  const speed = p.wet ? SKERRY_SWIM : SKERRY_SLIDE * (d > 6 ? 2 : 1);
+  const speed = p.wet ? SKERRY_SWIM : SKERRY_SLIDE * (d > 6 ? 1.6 : 1);
   const want = Math.atan2(g.x - p.x, g.z - p.z);
   for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]) {
     const a = want + turn;
@@ -192,13 +203,19 @@ function travel(w: SkerryWorld, p: SkerryState, level: number, dt: number, near:
     if (s.y > top + 1.3 || (s.solid && s.y > level - 0.3)) continue;
     let diff = a - p.yaw;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-    p.yaw += diff * Math.min(1, dt * 6);
-    const step = Math.min(speed * dt, d);
-    p.x += Math.sin(a) * step;
-    p.z += Math.cos(a) * step;
-    p.speed = speed;
+    // a wide turn at a swim, a slow heave round on land
+    p.yaw += Math.max(-dt * 2.6, Math.min(dt * 2.6, diff * Math.min(1, dt * (p.wet ? 4 : 5))));
+    // it goes where its nose points, easing off to come round, and straight for it only if that way is blocked
+    diff = Math.atan2(Math.sin(a - p.yaw), Math.cos(a - p.yaw));
+    const pace = speed * Math.max(0.25, Math.cos(diff));
+    const step = Math.min(pace * dt, d);
+    const on = surfaceAt(w, p.x + Math.sin(p.yaw) * probe, p.z + Math.cos(p.yaw) * probe);
+    const way = on.y > top + 1.3 || (on.solid && on.y > level - 0.3) ? a : p.yaw;
+    p.x += Math.sin(way) * step;
+    p.z += Math.cos(way) * step;
+    p.speed = pace;
     // getting no nearer (round and round a wall) counts as stuck
-    p.stuck = dist(p.x, p.z, g.x, g.z) < d - speed * dt * 0.2 ? 0 : p.stuck + dt;
+    p.stuck = dist(p.x, p.z, g.x, g.z) < d - step * 0.2 ? 0 : p.stuck + dt;
     return false;
   }
   p.speed = 0;

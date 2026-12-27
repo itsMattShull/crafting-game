@@ -451,7 +451,7 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       }
       const pace = own || toGo < 2.4 ? SAIL_WALK : toGo < 7 ? SAIL_TROT : SAIL_RUN;
       stepOnFoot(w, p, pace, dt, input.level);
-      if ((p.stuck ?? 0) > 1 || (!own && (d > FLY || Math.abs(p.y - player.y) > 2.2))) {
+      if ((p.stuck ?? 0) > 1 || (!own && (d > FLY || Math.abs(p.y - player.y) > 1.2 + d * 0.5))) {
         if (own) sit(p);
         else if (input.open) {
           flyTo(w, p, landingBy(w, input), 'player');
