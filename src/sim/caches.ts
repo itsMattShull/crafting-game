@@ -3,6 +3,7 @@
  * rare Warden caches beside landmarks. Positions and loot are pure functions of the seed; the world only stores
  * which ones the player has already opened (`world.collected`).
  */
+import { drownedCacheSites } from './drowned-caches';
 import { hash2 } from './rng';
 import { LANDMARKS, LANDMARK_BY_ID } from './landmark-data';
 import { heightAt, landmarkFloor, localToWorld, normalAt } from './terrain';
@@ -150,6 +151,7 @@ const cache = new Map<number, CacheSite[]>();
 /** The starter locker, a few crates near the Vault, a scatter over the basin, and a Warden cache by each landmark. */
 export function cacheSites(seed: number): CacheSite[] {
   if (activeZone() === 'frost') return frostCacheSites(seed);
+  if (activeZone() === 'drowned') return drownedCacheSites(seed);
   const hit = cache.get(seed);
   if (hit) return hit;
   const out: CacheSite[] = [];

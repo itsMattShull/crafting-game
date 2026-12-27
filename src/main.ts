@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { loadRockKit } from './render/rocks';
 import { loadVegKit } from './render/vegkit';
 import { GroundCover } from './render/groundcover';
+import { DrownedCity } from './render/drowned-city';
+import { buildDrownedWorks } from './render/drowned-works';
+import { drownedPropStandIns } from './render/drowned-props';
 import { GroveRenderer } from './render/grove';
 import { HiveFx, type HiveView } from './render/hive';
 import { HabitatFx, type HabitatView } from './render/habitat';
@@ -118,7 +121,7 @@ import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from './sim/asse
 import { isScanner, scanReport, sweepDone } from './sim/scanner';
 import { createScannerPanel, scanSummary } from './ui/scanner';
 import { updateRipples } from './render/ripples';
-import { inventorySlots, wearsCompass, WELL_FED_FOODS } from './sim/survival';
+import { inventorySlots, wearsCompass, WELL_FED_FOODS, HAZARD_CLEAR } from './sim/survival';
 import { GroundItems, type GroundTarget } from './render/resources';
 import { createContainerUI, type MachineInfo } from './ui/container';
 import { createCrafterUI } from './ui/crafter';
@@ -256,6 +259,7 @@ import { drawScreens } from './render/screens';
 import { collectExtras, loadSave, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
 import { ZONES, ZONE_IDS, setActiveZone, zoneOf, type ZoneId } from './sim/zone';
+import { drainTarget, waterLevelOf } from './sim/drowned-water';
 import { frostSurface, type FrostSurface } from './sim/frost-terrain';
 import { markZoneReady, setArrival, stashTravel, takeTravel, whenZoneReady } from './zone-travel';
 import { closeMenu, escClosesMenus, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
@@ -316,6 +320,8 @@ if (loadedSave) {
 const zone = zoneOf(world);
 setActiveZone(zone);
 const frost = zone === 'frost';
+const basin = zone === 'basin';
+const drowned = zone === 'drowned';
 // every three.js loader reports here: the end of a flight waits for this to go quiet
 let assetsLoading = false;
 THREE.DefaultLoadingManager.onStart = () => (assetsLoading = true);
@@ -384,7 +390,13 @@ await loadRockKit();
 await loadVegKit();
 const terrain = new TerrainRenderer(world.seed, 3);
 scene.add(terrain.group);
-const farTerrain = new FarTerrain(world.seed, terrain.terraform, frost ? { x: 0, z: -250 } : BASIN_CENTRE);
+const farTerrain = new FarTerrain(
+  world.seed,
+  terrain.terraform,
+  frost ? { x: 0, z: -250 } : drowned ? { x: -220, z: -150 } : BASIN_CENTRE,
+  drowned ? 1700 : undefined,
+  drowned ? 256 : undefined,
+);
 scene.add(farTerrain.mesh);
 // Machine-grown grass/flowers. Debug: ?spreaders=x,z,kind,level;... (kind g|f) until the machines exist.
 const groundCover = new GroundCover(terrain.terraform, (x, z) => heightAt(x, z, world.seed));
@@ -477,6 +489,15 @@ if (river) {
   water.mesh.visible = false;
   scene.add(river.mesh);
 }
+// Drowned City: foul brown-green water that clears as the zone recovers, at the height the tide and drain give
+if (drowned) {
+  water.material.uniforms.uChop.value = 0.42;
+  water.material.uniforms.uMurk.value.setRGB(0.075, 0.085, 0.045);
+  water.material.uniforms.uDeep.value.setRGB(0.02, 0.12, 0.13);
+  world.drain ??= drainTarget(worldVi(world));
+  if (params.has('tide')) world.tideClock = Number(params.get('tide')); // debug: seconds into the tide cycle
+  water.hold(waterLevelOf(world, worldVi(world), zoneFullVi()), 0, camera);
+}
 {
   // in-the-moment alert only: no forecasts or markers (design decision), just a warning and the rise itself
   const toast = document.createElement('div');
@@ -546,7 +567,7 @@ qualitySelect.addEventListener('change', () => {
 applyQuality(quality);
 
 terrain.blocked = (x, z) =>
-  (!frost && inLanternLane(x, z)) ||
+  (basin && inLanternLane(x, z)) ||
   nearStructure(world.structures, x, z, 2.5) ||
   nearMachine(world.machines, x, z, 1.2) ||
   nearLandmark(x, z, zone);
@@ -561,6 +582,10 @@ const lamps = Array.from({ length: QUALITY.high.lamps }, () => {
 });
 
 const physics = await Physics.create(world.seed);
+// the Drowned City's buildings: detail and colliders stream in round the player
+const city = drowned ? new DrownedCity(world.seed, terrain.terraform, physics) : null;
+if (city) scene.add(city.group);
+if (drowned) scene.add(buildDrownedWorks(world.seed, terrain.terraform, physics));
 // Dust Basin landmarks. The Vault (bay 7 and its airlock) is where the player wakes; the rest stream in behind it.
 const landmarks = new Landmarks(world.seed);
 scene.add(landmarks.group);
@@ -577,7 +602,7 @@ landmarks.onAnnexDoor = (open) =>
   });
 landmarks.annexUnlocked = !!world.annexOpen;
 landmarks.setKeyTaken(hasKey(world, WARDEN_KEY));
-if (!frost) {
+if (basin) {
   await landmarks.load('vault');
   physics.setSolids('lm:vault', landmarks.items.get('vault')!.solids);
 }
@@ -610,12 +635,12 @@ scene.add(bags.group);
 void bags.load();
 const viewmodel = new Viewmodel();
 void viewmodel.load();
-const spawn = frost ? ZONES[zone].spawn : SPAWN;
+const spawn = basin ? SPAWN : ZONES[zone].spawn;
 const spawnX = spawn.x;
 const spawnZ = spawn.z;
 /** Feet-first height at the zone's spawn: bay 7's floor in the basin, the landing deck's ground elsewhere. */
 const spawnY = () =>
-  (frost ? heightAt(spawnX, spawnZ, world.seed) : landmarkFloor('vault', world.seed)) + 1.1;
+  (basin ? landmarkFloor('vault', world.seed) : heightAt(spawnX, spawnZ, world.seed)) + 1.1;
 // ?base=x,z adds a pre-built starter base (used to test building on slopes); the real game starts with nothing
 if (params.has('base') && !loadedSave) {
   const baseAt = params.get('base')!.split(',').map(Number);
@@ -734,6 +759,7 @@ for (let i = 0; i < 30; i++) {
   terrain.update(spawnX, spawnZ, 100);
   physics.update(spawnX, spawnZ, 9);
 }
+city?.settle(spawnX, spawnZ);
 const player = new PlayerBody(physics, spawnX, spawnY(), spawnZ);
 onGroundReshaped = () => player.liftOntoGround();
 
@@ -745,6 +771,7 @@ if (loadedSave) {
   pitch = p.pitch;
   terrain.update(p.x, p.z, 100);
   physics.update(p.x, p.z, 9);
+  city?.settle(p.x, p.z);
   player.teleport(p.x, p.y, p.z);
   restoreExtras(loadedSave.extras);
   // never leave anyone shut inside the ice
@@ -761,6 +788,7 @@ const arkScene = new ArkScene(
     place: (x, y, z, to) => {
       terrain.update(x, z, 100);
       physics.update(x, z, 9);
+      city?.settle(x, z);
       player.teleport(x, y, z);
       yaw = to;
       pitch = 0;
@@ -780,9 +808,9 @@ const arkScene = new ArkScene(
   import.meta.env.BASE_URL,
   veil,
 );
-/** Somehow under the map: back to Vault Nine (the Seed Ark, or its landing site, in the Frost Spine). */
+/** Somehow under the map: back to Vault Nine (the Seed Ark, or its landing site, in the other zones). */
 function rescue() {
-  const aboard = frost && arkScene.wakeAboard();
+  const aboard = !basin && arkScene.wakeAboard();
   if (!aboard) {
     terrain.update(spawnX, spawnZ, 100);
     physics.update(spawnX, spawnZ, 9);
@@ -790,7 +818,7 @@ function rescue() {
     yaw = spawn.yawRad;
   }
   pitch = 0;
-  const where = aboard ? 'aboard the Seed Ark' : frost ? 'at the landing site' : 'in Vault Nine';
+  const where = aboard ? 'aboard the Seed Ark' : basin ? 'in Vault Nine' : 'at the landing site';
   toast(`You fell through the ground. You are back ${where}`, 'warn');
 }
 if (loadedSave) {
@@ -1897,7 +1925,7 @@ function blackOut() {
   if (atBed) {
     player.teleport(atBed.x, atBed.y + 1.1, atBed.z);
     yaw = atBed.yaw;
-  } else if (!(frost && arkScene.wakeAboard())) {
+  } else if (!(!basin && arkScene.wakeAboard())) {
     // (in the Frost Spine you wake in the Ark's warm cabin)
     player.teleport(spawnX, spawnY(), spawnZ);
     yaw = spawn.yawRad;
@@ -1911,7 +1939,7 @@ function blackOut() {
   void blackout.offsetWidth;
   blackout.style.transition = 'opacity 2.4s ease-in';
   blackout.style.opacity = '0';
-  const where = atBed ? 'in your bed' : frost ? 'aboard the Seed Ark' : 'in the Vault';
+  const where = atBed ? 'in your bed' : basin ? 'in the Vault' : 'aboard the Seed Ark';
   vitalsToast(
     dropped
       ? `You blacked out and woke up ${where}. Your bag is where you fell: follow the amber light to get your things back`
@@ -3171,6 +3199,7 @@ if (camOverride) {
   const [x, y, z] = camOverride;
   terrain.update(x, z, 100);
   physics.update(x, z, 9);
+  city?.settle(x, z);
   player.teleport(x, y, z);
 }
 if (params.get('hud') === '0') document.getElementById('hud')!.style.display = 'none';
@@ -3180,26 +3209,26 @@ if (!params.has('debug')) document.getElementById('panel')!.style.display = 'non
 // Landmark solids exist only near the player (big trimeshes), and the Vault airlock door blocks until it is open
 /** A blocking box in the Vault's model space (nothing where the zone has no Vault). */
 function vaultBox(at: [number, number, number], hx: number, hy: number, hz: number) {
-  const [x, y, z] = frost ? [0, -1000, 0] : landmarks.vaultPoint(...at);
+  const [x, y, z] = basin ? landmarks.vaultPoint(...at) : [0, -1000, 0];
   return { cx: x, cy: y, cz: z, hx, hy, hz };
 }
 const vaultDoorBox = vaultBox([0, 1.3, 4.75], 1.2, 1.4, 0.14);
 /** Standing on the Launch Platform deck (lm_launchpad.py: an 18.6 x 22 m deck): the Seed Ark console is here. */
 function onLaunchDeck(): boolean {
-  if (frost) return false;
+  if (!basin) return false;
   const [lx, lz] = worldToLocal(LANDMARK_BY_ID.launch_platform, player.pos.x, player.pos.z);
   return Math.abs(lx) < 9.3 && lz > -9.3 && lz < 12.8;
 }
 /** Close to the Vault Annex blast door, on the hall side. */
 function atAnnexDoor(): boolean {
-  if (frost) return false;
+  if (!basin) return false;
   const [lx, lz] = landmarks.vaultLocal(player.pos.x, player.pos.z);
   return Math.hypot(lx - ANNEX_DOOR[0], lz - ANNEX_DOOR[1]) < 2.8 && lz > ANNEX_DOOR[1];
 }
 let arkWasUnlocked: boolean | null = null;
 /** Once a second or so: unseal the Annex when the key holder walks up, and announce the Seed Ark unlocking. */
 function checkLore() {
-  if (frost) return;
+  if (!basin) return;
   if (!world.annexOpen && hasKey(world, WARDEN_KEY) && atAnnexDoor()) {
     if (applyCommand(world, { type: 'openAnnex' })) {
       landmarks.annexUnlocked = true;
@@ -3222,7 +3251,7 @@ const annexDoorBox = vaultBox([ANNEX_DOOR[0], 1.35, ANNEX_DOOR[1]], 1.2, 1.35, 0
 const annexOpenBox = vaultBox([-0.85, 1.35, -5.85], 0.2, 1.35, 1.1);
 function syncLandmarks(dt: number, t: number) {
   landmarks.update(dt, player.pos.x, player.pos.z, t, env.night, shown);
-  if (!frost) {
+  if (basin) {
     physics.setBlock('door:vault', landmarks.airlockBlocked, vaultDoorBox);
     physics.setBlock('door:annex', landmarks.annexBlocked, annexDoorBox);
     physics.setBlock('door:annex-open', !landmarks.annexBlocked, annexOpenBox);
@@ -3244,8 +3273,10 @@ const gameAudio = new GameAudio();
 const surfaceAt = (x: number, z: number): Surface => {
   if (nearStructure(world.structures, x, z, 0.2)) return 'metal';
   const h = heightAt(x, z, world.seed);
-  if (h < waterLevel.value + 0.15) return 'water';
+  // standing on a roof or a deck over the water is not wading
+  if (h < waterLevel.value + 0.15 && !(drowned && player.feetY > waterLevel.value + 0.3)) return 'water';
   if (frost) return frostFooting(x, z);
+  if (drowned && player.feetY > h + 0.4) return 'metal';
   return shown > 0.3 ? 'grass' : 'dust';
 };
 /** Frost Spine underfoot: snow until it thaws, bare ice on the sea, river and glacier, then tundra. */
@@ -3402,6 +3433,7 @@ async function getReady(): Promise<void> {
           ...pufframFx.standIns(),
           ...beaconLights.standIns(),
           ...(frozenTags?.standIns() ?? []),
+          ...(drowned ? drownedPropStandIns(terrain.terraform) : []),
           ...itemStandIns(),
         ],
         // the crossing has to stay smooth; behind the loading cover nothing moves
@@ -3453,7 +3485,7 @@ function frame(now: number) {
       indoors:
         !!structureAt(world.structures, px, player.pos.y, pz) ||
         inArkCabin(world, px, player.pos.y, pz) ||
-        (!frost && inVaultAir(...landmarks.vaultLocal(px, pz))),
+        (basin && inVaultAir(...landmarks.vaultLocal(px, pz))),
       oxygen: !!breatherAt(world.machines, px, pz) || inArkCabin(world, px, player.pos.y, pz),
       terraform: world.terraform,
       cold: frost
@@ -3464,7 +3496,9 @@ function frame(now: number) {
             night: isNight(world.time),
             surge: surge.phase === 'surge',
           })
-        : undefined,
+        : drowned
+          ? -HAZARD_CLEAR // no dust here; the water work sets the foul-water rate
+          : undefined,
     });
     if (world.player.dead) blackOut();
   });
@@ -3472,6 +3506,7 @@ function frame(now: number) {
   // terrain first: the colliders use the meshes it has built
   terrain.update(player.pos.x, player.pos.z, 1, CHUNK_SLICE_MS);
   physics.update(player.pos.x, player.pos.z, 1);
+  city?.update(player.pos.x, player.pos.z, CHUNK_SLICE_MS);
   farTerrain.update(...terrain.completeSquare(player.pos.x, player.pos.z));
   hud.update(world.player.vitals, world.player.wellFed, warmNow);
   coldFx?.update({
@@ -3667,7 +3702,13 @@ function frame(now: number) {
       arkScene.inCabin() || structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
   });
   env.apply(shown, world.time, camera.position);
-  if (!frost) water.update(shown, camera, dt * waterWarp);
+  if (basin) water.update(shown, camera, dt * waterWarp);
+  if (drowned)
+    water.hold(
+      waterLevelOf(world, worldVi(world), zoneFullVi()),
+      Math.min(1, Math.max(0, (shown - 0.2) / 0.6)),
+      camera,
+    );
   river?.update(shown, gameClock);
   snowfall?.update(
     camera,
@@ -3888,6 +3929,7 @@ void getReady()
   env,
   terrain,
   farTerrain,
+  city,
   profiler,
   heightAt: (x: number, z: number) => heightAt(x, z, world.seed),
   containerUI,

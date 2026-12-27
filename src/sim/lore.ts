@@ -113,7 +113,10 @@ export const FROST_ARRIVAL_NOTE = {
 export const FROST_MAST_CALL = 'Nine, this is Nine-One. Deck is clear. Dress warm.';
 
 /** The logs that belong to a zone. */
-export const logsOf = (zone: ZoneId): WardenLog[] => (zone === 'frost' ? FROST_LOGS : WARDEN_LOGS);
+/** The Drowned City's three logs (the buildings and lore work fills this in). */
+export const DROWNED_LOGS: WardenLog[] = [];
+export const logsOf = (zone: ZoneId): WardenLog[] =>
+  zone === 'frost' ? FROST_LOGS : zone === 'drowned' ? DROWNED_LOGS : WARDEN_LOGS;
 /** How many of a zone's logs are in the found list (which travels between zones, so it mixes them). */
 export const foundIn = (found: readonly string[], zone: ZoneId): number =>
   logsOf(zone).filter((l) => found.includes(l.id)).length;

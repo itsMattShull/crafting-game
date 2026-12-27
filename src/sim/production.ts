@@ -29,7 +29,7 @@ import { isShed, stepShed } from './puffram';
 import { hash2 } from './rng';
 import { inCobaltZone, inSeaGlassZone } from './resources';
 import { inEmberGround, inLichenGround, inTitaniumGround } from './frost-resources';
-import { isFrost } from './zone';
+import { isBasin, isFrost } from './zone';
 import { NURSERY_RADIUS } from './grove';
 import { heaterRadius } from './cold';
 import { NEST_SLOTS, PET_SEARCH_RADIUS } from './pet';
@@ -68,8 +68,8 @@ const ZONE_EXTRAS: {
   weight: [number, number];
 }[] = [
   // the landmark coordinates are the basin's: never in another zone
-  { item: 'sea_glass', near: (x, z) => !isFrost() && inSeaGlassZone(x, z), weight: [1, 1.5] },
-  { item: 'cobalt', near: (x, z) => !isFrost() && inCobaltZone(x, z), weight: [1, 1.5] },
+  { item: 'sea_glass', near: (x, z) => isBasin() && inSeaGlassZone(x, z), weight: [1, 1.5] },
+  { item: 'cobalt', near: (x, z) => isBasin() && inCobaltZone(x, z), weight: [1, 1.5] },
   // Frost Spine: an Extractor standing in a material's own ground digs it too (Ice Cores are the Core Drill's)
   { item: 'emberstone', near: (x, z, seed) => isFrost() && inEmberGround(x, z, seed), weight: [1, 1.5] },
   { item: 'frost_lichen', near: (x, z, seed) => isFrost() && inLichenGround(x, z, seed), weight: [1, 1.5] },

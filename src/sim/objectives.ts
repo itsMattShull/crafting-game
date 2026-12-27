@@ -233,8 +233,16 @@ export const FROST_OBJECTIVES: Objective[] = [
     progress: (w) => `${formatVi(worldVi(w))}/${formatVi(FROST_VI_GATE)}`,
   },
 ];
-const stepsFor = (w: WorldState): Objective[] =>
-  zoneOf(w) === 'frost' ? [...OBJECTIVES.filter((o) => o.id === 'bag'), ...FROST_OBJECTIVES] : OBJECTIVES;
+/** The Drowned City's to-do steps (the water and the lore work add theirs here). */
+export const DROWNED_OBJECTIVES: Objective[] = [];
+const stepsFor = (w: WorldState): Objective[] => {
+  const zone = zoneOf(w);
+  if (zone === 'basin') return OBJECTIVES;
+  return [
+    ...OBJECTIVES.filter((o) => o.id === 'bag'),
+    ...(zone === 'frost' ? FROST_OBJECTIVES : DROWNED_OBJECTIVES),
+  ];
+};
 
 export const openObjectives = (w: WorldState): Objective[] =>
   stepsFor(w).filter((o) => !o.done(w) && (!o.when || o.when(w)));

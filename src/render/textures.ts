@@ -39,6 +39,9 @@ export const DUST_BASIN_LAYERS = ['dust', 'clay', 'rock', 'grass', 'soil'] as co
 /** Frost Spine's, in the order render/frost-ground.ts reads them. */
 export const FROST_LAYERS = ['snow', 'ice', 'rock', 'tundra', 'gravel'] as const;
 
+/** The Drowned City's, in the order render/drowned-ground.ts reads them. */
+export const DROWNED_LAYERS = ['cobble', 'concrete', 'silt', 'moss', 'rock', 'earth'] as const;
+
 export interface TerrainTextureSet {
   albedo: THREE.DataArrayTexture;
   normal: THREE.DataArrayTexture;
@@ -63,7 +66,7 @@ async function decode(url: string, size: number): Promise<Uint8ClampedArray> {
  * The arrays exist immediately (neutral grey) and fill in when the images arrive.
  */
 export function loadTerrainTextures(
-  zone: 'dust-basin' | 'frost-spine',
+  zone: 'dust-basin' | 'frost-spine' | 'drowned-city',
   names: readonly string[],
   size = 512,
 ): TerrainTextureSet {
