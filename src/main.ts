@@ -32,7 +32,7 @@ import { setPetObstacles } from './sim/petnav';
 import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
-import { PlayerBody, type PlayerInput } from './physics/player';
+import { EYE_HEIGHT, PlayerBody, type PlayerInput, type SwimWater } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
 import { MachineRenderer, machineGlow, machineStandIns, type MachineInstance } from './render/machines';
 import { itemStandIns } from './render/itemmodels';
@@ -101,6 +101,7 @@ import { CacheRenderer } from './render/caches';
 import { BagRenderer } from './render/bags';
 import { Viewmodel } from './render/viewmodel';
 import {
+  CRAFT_RECIPES,
   MENDER_RECIPES,
   KITCHEN_RECIPES,
   SCIENCE_RECIPES,
@@ -118,7 +119,7 @@ import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from './sim/asse
 import { isScanner, scanReport, sweepDone } from './sim/scanner';
 import { createScannerPanel, scanSummary } from './ui/scanner';
 import { updateRipples } from './render/ripples';
-import { inventorySlots, wearsCompass, WELL_FED_FOODS, HAZARD_CLEAR } from './sim/survival';
+import { inventorySlots, wearsCompass, WELL_FED_FOODS, canDiveDeep, wearsFins } from './sim/survival';
 import { GroundItems, type GroundTarget } from './render/resources';
 import { createContainerUI, type MachineInfo } from './ui/container';
 import { createCrafterUI } from './ui/crafter';
@@ -257,6 +258,9 @@ import { collectExtras, loadSave, restoreExtras, writeSave, type SaveData } from
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
 import { ZONES, ZONE_IDS, setActiveZone, zoneOf, type ZoneId } from './sim/zone';
 import { drainTarget, waterLevelOf } from './sim/drowned-water';
+import { DIVE_LIMIT, FIN_SPEED, foulRate, immersion, SWIM_SPEED, type Immersion } from './sim/foul-water';
+import { createUnderwater } from './render/underwater';
+import { createTideChip } from './ui/tide';
 import { frostSurface, type FrostSurface } from './sim/frost-terrain';
 import { markZoneReady, setArrival, stashTravel, takeTravel, whenZoneReady } from './zone-travel';
 import { closeMenu, escClosesMenus, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
@@ -404,7 +408,7 @@ scene.add(groundCover.group);
     groundCover.set({
       id: `dbg${i}`,
       kind: k === 'f' ? 'flower' : 'grass',
-      level: Math.min(4, Math.max(1, Number(l) || 1)) as 1 | 2 | 3 | 4,
+      level: Math.min(5, Math.max(1, Number(l) || 1)) as 1 | 2 | 3 | 4 | 5,
       x: Number(x),
       z: Number(z),
     });
@@ -488,6 +492,7 @@ if (river) {
 if (drowned) {
   water.material.uniforms.uMurk.value.setRGB(0.075, 0.085, 0.045);
   water.material.uniforms.uDeep.value.setRGB(0.02, 0.12, 0.13);
+  water.material.side = THREE.DoubleSide; // the player swims under it
   world.drain ??= drainTarget(worldVi(world));
   if (params.has('tide')) world.tideClock = Number(params.get('tide')); // debug: seconds into the tide cycle
   water.hold(waterLevelOf(world, worldVi(world), zoneFullVi()), 0, camera);
@@ -696,7 +701,7 @@ function syncMachines() {
       {
         id: `m${m.id}`,
         kind: d.family === 'grass' ? 'grass' : 'flower',
-        level: d.level as 1 | 2 | 3 | 4,
+        level: d.level as 1 | 2 | 3 | 4 | 5,
         x: b.cx,
         z: b.cz,
       },
@@ -801,6 +806,8 @@ const input = (): PlayerInput =>
         jump: keys.has('Space'),
         sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
         yaw,
+        pitch,
+        down: keys.has('KeyC'),
       };
 
 // ---- build mode -------------------------------------------------------------------------------
@@ -903,13 +910,14 @@ document.getElementById('hud')!.appendChild(machinePrompt);
 // ---- survival HUD, backpack, containers -------------------------------------------------------------
 const frozenTags = frost ? createFrozenTags() : null;
 if (frozenTags) scene.add(frozenTags.group);
-const hud = createHud(document.getElementById('hud')!, frost);
+const hazardKind = frost ? 'cold' : drowned ? 'foul' : 'dust';
+const hud = createHud(document.getElementById('hud')!, hazardKind);
 // food and honey are pictured from their 3D models: load those in the background before the pack is first opened
 // top left: Vitality Index and the opening to-do list; centre: low water/air/health warnings
 const guide = createGuide(document.getElementById('hud')!);
 const compass = createCompass(document.getElementById('hud')!);
 guide.onDone = () => audio.play('ui-notify', { volume: 0.55 });
-const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }), frost);
+const vitalAlerts = createVitalAlerts((id) => audio.play(id, { volume: 0.75 }), hazardKind);
 const coldFx = frost
   ? createColdFx(document.body, (phase) =>
       audio.play(phase === 'warning' ? 'surge-warning' : 'surge-hit', { volume: 0.9 }),
@@ -1629,8 +1637,9 @@ function nearInfo(m: Machine): NearInfo {
   };
 }
 const CROP_LABEL: Record<CropKind, string> = { berry: 'Berries', potato: 'Potatoes', gourd: 'Gourds' };
-/** Lining and broth are listed once the player has been to the Frost Spine. */
-const craftListed = (r: CraftRecipe) => !r.frostOnly || frost || !!world.away?.frost;
+/** A zone's own gear and food are listed once the player has been there. */
+const craftListed = (r: CraftRecipe) =>
+  (!r.frostOnly || frost || !!world.away?.frost) && (!r.drownedOnly || drowned || !!world.away?.drowned);
 const crafterUI = createCrafterUI(document.body, {
   pack: packItems,
   packSlots: () => inventorySlots(world.player),
@@ -1644,10 +1653,14 @@ const crafterUI = createCrafterUI(document.body, {
     const m = world.machines.find((x) => x.id === id);
     if (!m) return { hint: '', options: [] };
     // a blueprint already unlocked in a zone left behind stays unlocked (world.blueprints, by recipe id)
-    const lockedAt = (unlock = 0, id = '') =>
-      world.free || world.unlockAll || worldVi(world) >= unlock || world.blueprints?.includes(id)
+    const lockedAt = (unlock = 0, id = '') => {
+      if (world.free || world.unlockAll) return undefined;
+      const pattern = CRAFT_RECIPES.find((r) => r.id === id)?.pattern;
+      if (pattern && !world.logs?.includes(pattern)) return 'Pattern: the Gatehouse log';
+      return worldVi(world) >= unlock || world.blueprints?.includes(id)
         ? undefined
         : `Unlocks at ${formatViShort(unlock)}`;
+    };
     if (MACHINE_DATA[m.type].family === 'menders_bench')
       return {
         hint: 'Click an upgrade to fit it',
@@ -3217,7 +3230,7 @@ const surfaceAt = (x: number, z: number): Surface => {
   if (nearStructure(world.structures, x, z, 0.2)) return 'metal';
   const h = heightAt(x, z, world.seed);
   // standing on a roof or a deck over the water is not wading
-  if (h < waterLevel.value + 0.15 && !(drowned && player.feetY > waterLevel.value + 0.3)) return 'water';
+  if (h < waterLevel.value + 0.15 && !(drowned && player.feetY > waterLevel.value + 0.15)) return 'water';
   if (frost) return frostFooting(x, z);
   if (drowned && player.feetY > h + 0.4) return 'metal';
   return shown > 0.3 ? 'grass' : 'dust';
@@ -3231,6 +3244,47 @@ function frostFooting(x: number, z: number): Surface {
   if (s.sea > 0.5 || s.glacier > 0.5) return 'ice';
   return shown > 0.55 ? 'grass' : 'snow';
 }
+// ---- the Drowned City's water: swimming, the foul-water meter, the view under it and the tide --------------
+const underwater = drowned ? createUnderwater(scene) : null;
+const tideChip = drowned ? createTideChip(document.getElementById('hud')!) : null;
+/** How deep the player is now (sim/foul-water.ts). */
+let immersed: Immersion = 'dry';
+let strokeT = 0;
+let limitToldAt = -100;
+let toldFoul = false;
+/** The water under the player this step, for the body to swim in. */
+function swimWater(): SwimWater | undefined {
+  if (!drowned) return undefined;
+  return {
+    level: waterLevelOf(world, worldVi(world), zoneFullVi()),
+    speed: wearsFins(world.player) ? FIN_SPEED : SWIM_SPEED,
+    limit: canDiveDeep(world.player) ? Infinity : DIVE_LIMIT,
+  };
+}
+/** The splash of going in, the slosh of coming up, strokes, and the two things worth telling the first time. */
+function waterFeedback(was: Immersion, now: Immersion, fell: number, dt: number) {
+  const deep = (i: Immersion) => i === 'swimming' || i === 'diving';
+  if (!deep(was) && deep(now))
+    audio.play('water-splash', { volume: Math.min(1, 0.35 + fell / 10), jitter: 0.06 });
+  else if (was === 'diving' && now === 'swimming') audio.play('water-surface', { volume: 0.8, jitter: 0.05 });
+  if (deep(now) && Math.hypot(player.pos.x - player.prev.x, player.pos.z - player.prev.z) > 0.01) {
+    strokeT -= dt;
+    if (strokeT <= 0) {
+      strokeT = 1.15;
+      audio.play('swim-stroke', { volume: now === 'diving' ? 0.45 : 0.7, jitter: 0.1 });
+    }
+  }
+  if (!toldFoul && now !== 'dry') {
+    toldFoul = true;
+    if (world.player.vitals.hazard < 20)
+      toast('The floodwater is foul: it fills your hazard meter while you are in it. Get out to dry off');
+  }
+  if (player.atLimit && playSeconds - limitToldAt > 8) {
+    limitToldAt = playSeconds;
+    toast('The water presses too hard below 6 m. A Dive Tank would take you deeper');
+  }
+}
+
 const stepper = new FixedStepper(SIM_DT);
 let shown = world.terraform;
 let last = performance.now();
@@ -3377,6 +3431,7 @@ async function getReady(): Promise<void> {
           ...beaconLights.standIns(),
           ...(frozenTags?.standIns() ?? []),
           ...itemStandIns(),
+          ...(underwater?.standIns() ?? []),
         ],
         // the crossing has to stay smooth; behind the loading cover nothing moves
         budget: arriving ? 6 : 40,
@@ -3391,7 +3446,15 @@ async function getReady(): Promise<void> {
   await Promise.race([warmIcons(), sleep(20_000)]).catch((e) => console.warn('icons', e));
   // panels and warnings are painted once, too faint to see, so their first real appearance does not freeze
   await Promise.race([
-    prepaint([hud, vitalAlerts, backpack, travelScreen, petPanel, ...(coldFx ? [coldFx] : [])]),
+    prepaint([
+      hud,
+      vitalAlerts,
+      backpack,
+      travelScreen,
+      petPanel,
+      ...(coldFx ? [coldFx] : []),
+      ...(tideChip ? [tideChip] : []),
+    ]),
     sleep(10_000),
   ]).catch((e) => console.warn('prepaint', e));
   holdRender = false;
@@ -3418,15 +3481,27 @@ function frame(now: number) {
     stepPet(world, { player: player.pos, time: world.time }, step);
     listenForDestroyers();
     if (isPaused() || arkScene.busy) return;
-    player.step(step, isMenuOpen() || grapple?.active ? noInput() : input());
+    const swim = swimWater();
+    const fall = (player.prev.y - player.pos.y) / step;
+    player.step(step, isMenuOpen() || grapple?.active ? { ...noInput(), yaw, pitch } : input(), swim);
     const px = player.pos.x;
     const pz = player.pos.z;
     const surge = zoneSurge(world.coldClock ?? 0, worldVi(world), zoneFullVi());
+    const indoors =
+      !!structureAt(world.structures, px, player.pos.y, pz) ||
+      inArkCabin(world, px, player.pos.y, pz) ||
+      (basin && inVaultAir(...landmarks.vaultLocal(px, pz)));
+    if (swim) {
+      const was = immersed;
+      immersed = indoors
+        ? 'dry'
+        : immersion(swim.level, player.feetY, player.feetY + EYE_HEIGHT, player.swimming);
+      waterFeedback(was, immersed, fall, step);
+    }
     stepVitals(world.player, step, {
-      indoors:
-        !!structureAt(world.structures, px, player.pos.y, pz) ||
-        inArkCabin(world, px, player.pos.y, pz) ||
-        (basin && inVaultAir(...landmarks.vaultLocal(px, pz))),
+      indoors,
+      under: immersed === 'diving',
+      foul: drowned ? foulRate(immersed, indoors) : undefined,
       oxygen: !!breatherAt(world.machines, px, pz) || inArkCabin(world, px, player.pos.y, pz),
       terraform: world.terraform,
       cold: frost
@@ -3437,9 +3512,7 @@ function frame(now: number) {
             night: isNight(world.time),
             surge: surge.phase === 'surge',
           })
-        : drowned
-          ? -HAZARD_CLEAR // no dust here; the water work sets the foul-water rate
-          : undefined,
+        : undefined,
     });
     if (world.player.dead) blackOut();
   });
@@ -3631,7 +3704,7 @@ function frame(now: number) {
     y: eye[1],
     z: player.pos.z,
     grounded: player.grounded,
-    moving: !isMenuOpen() && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => keys.has(k)),
+    moving: !player.swimming && !isMenuOpen() && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => keys.has(k)),
     sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
     fwd: fwdTmp,
     terraform: shown,
@@ -3640,15 +3713,27 @@ function frame(now: number) {
     frost,
     indoors:
       arkScene.inCabin() || structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+    under: drowned && eye[1] < waterLevel.value,
   });
   env.apply(shown, world.time, camera.position);
   if (basin) water.update(shown, camera, dt * waterWarp);
-  if (drowned)
-    water.hold(
-      waterLevelOf(world, worldVi(world), zoneFullVi()),
-      Math.min(1, Math.max(0, (shown - 0.2) / 0.6)),
+  if (drowned) {
+    const clean = Math.min(1, Math.max(0, (shown - 0.2) / 0.6));
+    water.hold(waterLevelOf(world, worldVi(world), zoneFullVi()), clean, camera);
+    underwater!.apply(
+      waterLevel.value - camera.position.y,
+      clean,
+      1 - env.night,
+      env.fog,
       camera,
+      post.grade.uniforms as unknown as { uUnder: { value: number }; uUnderColor: { value: THREE.Color } },
     );
+    const tide = tideChip!.update(world.tideClock ?? 0, worldVi(world) >= zoneFullVi());
+    if (tide === 'rising') {
+      audio.play('tide-horn', { volume: 0.9 });
+      toast('The flood horn: the tide is rising. High water in 2 minutes', 'warn');
+    } else if (tide === 'falling') toast('The tide is falling', 'good');
+  }
   river?.update(shown, gameClock);
   snowfall?.update(
     camera,

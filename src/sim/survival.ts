@@ -1,5 +1,6 @@
 /** Player survival meters: air, health, water and hazard exposure. Pure simulation, no DOM or three.js. */
 import { BASE_INVENTORY_SLOTS, GEAR, GEAR_SLOTS, type GearDef } from '../data/gear';
+import { DIVE_AIR } from './foul-water';
 
 export interface Vitals {
   /** 0..100. Runs down outside, refills in sealed habitats. */
@@ -34,6 +35,13 @@ export interface SurvivalContext {
    * in place of the dust hazard (sim/cold.ts coldRate).
    */
   cold?: number;
+  /**
+   * Drowned City: the hazard meter shows foul water, changing by this many points a second (negative while it rinses
+   * off), in place of the dust hazard (sim/foul-water.ts foulRate).
+   */
+  foul?: number;
+  /** Head under water: air goes DIVE_AIR times as fast (a Breather or an Air Bell still helps). */
+  under?: boolean;
 }
 
 export const AIR_DRAIN = 100 / 75; // per second outside, no gear: 75 seconds of air (opening-hour design)
@@ -71,11 +79,18 @@ function worn(p: PlayerState): GearDef[] {
 }
 
 /** Product of one multiplier over the equipped gear. */
-function mult(p: PlayerState, key: 'airMult' | 'hazardMult' | 'waterMult' | 'coldMult'): number {
+function mult(
+  p: PlayerState,
+  key: 'airMult' | 'hazardMult' | 'waterMult' | 'coldMult' | 'foulMult' | 'diveAirMult',
+): number {
   let m = 1;
   for (const g of worn(p)) if (g[key]) m *= g[key]!;
   return m;
 }
+
+/** Wearing Swim Fins or a Dive Tank (the Drowned City). */
+export const wearsFins = (p: PlayerState): boolean => worn(p).some((g) => g.fins);
+export const canDiveDeep = (p: PlayerState): boolean => worn(p).some((g) => g.deepDive);
 
 /** Wearing a Compass: the heading strip and its markers show. */
 export const wearsCompass = (p: PlayerState): boolean => worn(p).some((g) => g.group === 'compass');
@@ -90,15 +105,19 @@ export function stepVitals(p: PlayerState, dt: number, ctx: SurvivalContext): vo
   if (p.dead) return;
   const v = p.vitals;
   const cold = ctx.cold !== undefined;
+  const foul = ctx.foul !== undefined;
   if (cold) v.hazard += ctx.cold! * (ctx.cold! > 0 ? mult(p, 'coldMult') : 1) * dt;
+  if (foul) v.hazard += ctx.foul! * (ctx.foul! > 0 ? mult(p, 'foulMult') : 1) * dt;
+  // cold and foul water replace the dust: none of it builds or clears the dust way
+  const dust = !cold && !foul;
   if (ctx.indoors) {
     v.air += AIR_REFILL * dt;
-    if (!cold) v.hazard -= HAZARD_CLEAR * dt;
+    if (dust) v.hazard -= HAZARD_CLEAR * dt;
     v.water -= WATER_DRAIN * 0.5 * mult(p, 'waterMult') * dt;
   } else {
     if (ctx.oxygen) v.air += AIR_REFILL * 0.5 * dt;
-    else v.air -= AIR_DRAIN * mult(p, 'airMult') * dt;
-    if (!cold) v.hazard += HAZARD_BUILD * (0.25 + 0.75 * (1 - ctx.terraform)) * mult(p, 'hazardMult') * dt;
+    else v.air -= AIR_DRAIN * mult(p, 'airMult') * (ctx.under ? DIVE_AIR * mult(p, 'diveAirMult') : 1) * dt;
+    if (dust) v.hazard += HAZARD_BUILD * (0.25 + 0.75 * (1 - ctx.terraform)) * mult(p, 'hazardMult') * dt;
     v.water -= WATER_DRAIN * mult(p, 'waterMult') * dt;
   }
   v.air = clamp(v.air);
@@ -152,6 +171,8 @@ export const CONSUMABLES: Record<string, Partial<Vitals>> = {
   // Frost Spine (Matt, 2026-12-25): a hot lichen broth from the Kitchen, and ice cores melted to drinking water
   lichen_broth: { health: 20, water: 15, hazard: -50 },
   ice_core: { water: 50 },
+  // the Drowned City: rinses the foul water out of you
+  rinse_tonic: { hazard: -50, health: 20 },
 };
 export const isConsumable = (id: string): boolean => id in CONSUMABLES;
 

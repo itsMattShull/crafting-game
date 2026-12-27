@@ -105,9 +105,9 @@ export const COMPOST_SECONDS = 45;
 export const FIBER_PER_COMPOST = 2;
 
 /** Grass Spreader cover radius by level (render/groundcover.ts draws the same disc). */
-export const GRASS_RADIUS = [6, 10, 16, 24];
+export const GRASS_RADIUS = [6, 10, 16, 24, 34];
 /** Cuttable grass a spreader holds at most, by level, and the seconds it takes one cut to grow back. */
-export const GRASS_CAP = [3, 5, 8, 12];
+export const GRASS_CAP = [3, 5, 8, 12, 18];
 export const GRASS_REGROW_SECONDS = 30;
 
 /** A working Breather refills the player's air within this many metres. */
@@ -400,7 +400,8 @@ export function stepProduction(
       m.crust = Math.min(CRUST_SECONDS, (m.crust ?? 0) + dt);
       const box = (boxes[`machine:${m.id}`] ??= {});
       if (roomFor('algae', ALGAE_SLOTS, box) <= 0) continue;
-      m.progress = (m.progress ?? 0) + dt;
+      // the Mk2's three columns grow it twice as fast
+      m.progress = (m.progress ?? 0) + dt * levelOfMachine(m);
       if (m.progress >= ALGAE_SECONDS) {
         addTo(box, 'algae', 1);
         m.made = (m.made ?? 0) + 1;

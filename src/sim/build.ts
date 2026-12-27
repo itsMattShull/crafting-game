@@ -5,9 +5,11 @@
  * and cuts a doorway or a glazed opening through the wall (a door cuts both walls where two pieces touch).
  * Pure data and math; the renderer and physics both derive their geometry from `pieceBoxes`.
  */
+import { DECK_FLOOR_LIFT, deckAt, onDecks } from './floating';
+import type { Machine } from './machines';
 import { heightAt, makeHeightFn, type HeightFn, type Pad } from './terrain';
 import { frostUnbuildable } from './frost-terrain';
-import { isFrost } from './zone';
+import { isDrowned, isFrost } from './zone';
 
 export type Side = 'E' | 'W' | 'N' | 'S'; // E=+x, W=-x, S=+z, N=-z
 export type StructureType = 'dome' | 'room' | 'corridor' | 'junction' | 'greenhouse' | 'airlock';
@@ -64,6 +66,8 @@ export interface Door {
   rot: 0 | 1;
   /** windows never open: `open` stays false and the glass always blocks */
   open: boolean;
+  /** on a piece standing on a Float Deck */
+  deck?: number;
   /** a window rather than a door (missing: a door, so older saves load unchanged) */
   kind?: 'window';
 }
@@ -79,6 +83,8 @@ export interface Structure {
   y: number; // floor height
   z: number;
   rot: 0 | 1 | 2 | 3; // quarter turns about Y (three.js rotation.y = rot * PI/2)
+  /** Drowned City: built on this Float Deck, and riding the tide with it (sim/floating.ts). */
+  deck?: number;
 }
 
 export interface Box {
@@ -305,6 +311,9 @@ export interface Placement {
   rot: 0 | 1 | 2 | 3;
   snapped: boolean;
   valid: boolean;
+  /** Drowned City: why not, and the Float Deck it would stand on */
+  reason?: string;
+  deck?: number;
 }
 
 export const MAX_STRUCTURES = 300;
@@ -313,6 +322,9 @@ interface BuildState {
   seed: number;
   structures: Structure[];
   doors: Door[];
+  /** Drowned City: the Float Decks, and the high-water line nothing is built below */
+  decks?: Machine[];
+  drain?: number;
 }
 
 /** Floor top sits this far above the levelled ground under it; the slab is buried so there is no lip. */
@@ -351,7 +363,7 @@ export function padOf(s: Structure, seed: number): Pad {
 }
 
 export function padsOf(structures: readonly Structure[], seed: number): Pad[] {
-  return structures.map((s) => padOf(s, seed));
+  return structures.filter((s) => s.deck === undefined).map((s) => padOf(s, seed));
 }
 
 let fieldCache: { seed: number; key: string; fn: HeightFn } | null = null;
@@ -401,12 +413,34 @@ export function onFrostIce(f: { x0: number; x1: number; z0: number; z1: number }
     [f.x1, f.z1],
   ].some(([x, z]) => frostUnbuildable(x, z, seed));
 }
-function validate(state: BuildState, p: Omit<Placement, 'valid'>): boolean {
-  if (state.structures.length >= MAX_STRUCTURES) return false;
+function validate(
+  state: BuildState,
+  p: Omit<Placement, 'valid'>,
+): { valid: boolean; reason?: string; deck?: number; y?: number } {
+  const no = { valid: false };
+  if (state.structures.length >= MAX_STRUCTURES) return no;
   const cand: Structure = { id: -1, type: p.type as StructureType, x: p.x, y: p.y, z: p.z, rot: p.rot };
-  if (cutFill(state, cand) > MAX_CUT_FILL) return false;
-  if (onFrostIce(footprint(cand), state.seed)) return false;
-  return !state.structures.some((s) => overlaps(cand, s));
+  const clear = () => !state.structures.some((s) => overlaps(cand, s));
+  if (isDrowned()) {
+    const f = footprint(cand);
+    const deck = deckAt(state.decks, p.x, p.z);
+    if (deck) {
+      // on the water: the whole floor has to sit on planks, and it takes the deck's height
+      cand.y = deck.y + DECK_FLOOR_LIFT;
+      const held = onDecks(state.decks, f.x0, f.x1, f.z0, f.z1);
+      if (!held) return { ...no, y: cand.y, reason: 'It needs Float Decks under all of it' };
+      return { valid: clear(), y: cand.y, deck: deck.id };
+    }
+    const hf = terrainHeight(state);
+    const high = state.drain ?? 0;
+    for (let i = 0; i <= 4; i++)
+      for (let j = 0; j <= 4; j++)
+        if (hf(f.x0 + ((f.x1 - f.x0) * i) / 4, f.z0 + ((f.z1 - f.z0) * j) / 4) < high - 0.05)
+          return { ...no, reason: 'Below the high water line: build higher up, or on a Float Deck' };
+  }
+  if (cutFill(state, cand) > MAX_CUT_FILL) return no;
+  if (onFrostIce(footprint(cand), state.seed)) return no;
+  return { valid: clear() };
 }
 
 /** Along-wall offsets (from the wall centre) where a window may go, by wall length. */
@@ -470,7 +504,12 @@ function findDoorPlacement(state: BuildState, type: 'door' | 'window', ax: numbe
     }
   }
   if (!best) return { type, x: ax, y: 0, z: az, rot: 0, snapped: false, valid: false };
-  return { type, x: best.x, y: best.y, z: best.z, rot: best.rot, snapped: true, valid: true };
+  const on = state.structures.find(
+    (s) =>
+      s.deck !== undefined && Math.abs(s.y - best!.y) < 0.02 && structureAt([s], best!.x, s.y, best!.z, 0.2),
+  );
+  const deck = on ? { deck: on.deck } : {};
+  return { type, x: best.x, y: best.y, z: best.z, rot: best.rot, snapped: true, valid: true, ...deck };
 }
 
 /**
@@ -518,7 +557,7 @@ export function findPlacement(
           rot: r as Placement['rot'],
           snapped: true,
         };
-        return { ...base, valid: validate(state, base) };
+        return { ...base, ...validate(state, base) };
       }
     }
   }
@@ -536,7 +575,7 @@ export function findPlacement(
       n++;
     }
   const base = { type, x: ax, y: sum / n + FLOOR_LIFT, z: az, rot, snapped: false };
-  return { ...base, valid: validate(state, base) };
+  return { ...base, ...validate(state, base) };
 }
 
 /** Closest door to a ray (within `reach` metres along it), for opening, closing and removal. */
