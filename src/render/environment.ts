@@ -81,6 +81,42 @@ const THAWED: typeof GREEN = {
   stars: 1,
 };
 
+/** Drowned City: a low, wet, grey-green overcast over the flood; a bright, blowy coast once restored. */
+const MURKY: typeof RUINED = {
+  zenith: C(0x4c5a5a),
+  horizon: C(0x9ca89c),
+  sunColor: C(0xf2ddb8),
+  sunIntensity: 2.4,
+  hemiSky: C(0x9fb0a8),
+  hemiGround: C(0x3c3a2e),
+  hemiIntensity: 0.8,
+  fogDensity: 0.0036,
+  exposure: 0.92,
+  bloom: 0.22,
+  sat: 0.84,
+  nightZenith: C(0x040809),
+  nightHorizon: C(0x121b1c),
+  twilight: C(0xe8793a),
+  stars: 0.5,
+};
+const COAST: typeof GREEN = {
+  zenith: C(0x2673b8),
+  horizon: C(0xc3e0e6),
+  sunColor: C(0xfff0cc),
+  sunIntensity: 3.4,
+  hemiSky: C(0xa6d0ee),
+  hemiGround: C(0x56603c),
+  hemiIntensity: 0.9,
+  fogDensity: 0.0017,
+  exposure: 0.98,
+  bloom: 0.17,
+  sat: 1.12,
+  nightZenith: C(0x031022),
+  nightHorizon: C(0x0c2030),
+  twilight: C(0xff9448),
+  stars: 1,
+};
+
 export interface Environment {
   sun: THREE.DirectionalLight;
   grade: { sat: number; bloom: number; exposure: number };
@@ -100,9 +136,12 @@ export interface Environment {
 export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Environment {
   // one zone per page load (sim/zone.ts)
   const frost = activeZone() === 'frost';
-  const ruined = frost ? FROZEN : RUINED;
-  const green = frost ? THAWED : GREEN;
+  const drowned = activeZone() === 'drowned';
+  const ruined = frost ? FROZEN : drowned ? MURKY : RUINED;
+  const green = frost ? THAWED : drowned ? COAST : GREEN;
   const sunHeight = frost ? 0.6 : 0.85;
+  // the flood's overcast is heavy and soft, not the thin dust streaks of the basin
+  const streaks = drowned ? 0.3 : 1;
   const fog = new THREE.FogExp2(0xffffff, 0.01);
   scene.fog = fog;
 
@@ -307,7 +346,7 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       env.zenith.lerp(tmp.copy(orange).multiplyScalar(0.25), twi * 0.2);
       fog.color.copy(env.horizon).multiplyScalar(0.96);
       fog.density = lerp(ruined.fogDensity, green.fogDensity, e) * (1 + nightF * 0.25);
-      skyMat.uniforms.uHaze.value = 1 - e;
+      skyMat.uniforms.uHaze.value = (1 - e) * streaks;
       skyMat.uniforms.uNight.value = nightF;
       skyMat.uniforms.uStars.value = lerp(ruined.stars, green.stars, e);
       skyMat.uniforms.uTime.value = performance.now() / 1000;
