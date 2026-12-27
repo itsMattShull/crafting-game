@@ -20,8 +20,8 @@ import {
   skerryNight,
   stepSkerry,
 } from './sim/skerry';
-import { roostOf, sailCarrying, satchelKey, stepSail } from './sim/skimsail';
-import { applyCommand, type WorldState } from './sim/world';
+import { roostOf, SAIL_REACH, sailCarrying, sailLockers, satchelKey, stepSail } from './sim/skimsail';
+import { applyCommand, sailRoom, type WorldState } from './sim/world';
 
 const VOLUME: Record<CompanionSound['id'], number> = {
   'skerry-bark': 0.6,
@@ -55,6 +55,8 @@ export interface CompanionDeps {
 const count = (box: Record<string, number> | undefined) =>
   Object.values(box ?? {}).reduce((a, b) => a + b, 0);
 
+const things = (n: number) => (n === 1 ? '1 thing' : `${n} things`);
+
 function listed(box: Record<string, number> | undefined, max: number): string[] {
   const out: string[] = [];
   for (const [id, n] of Object.entries(box ?? {}))
@@ -73,6 +75,8 @@ export function createCompanions(d: CompanionDeps) {
   /** the crates it has already been announced slapping over */
   const told = new Set<number>();
   let satchelOpen = false;
+  /** seconds until it next looks whether a full home has room again */
+  let look = 0;
 
   const level = () => waterLevelOf(world, d.vi(), d.fullVi());
   const aboard = () =>
@@ -91,9 +95,10 @@ export function createCompanions(d: CompanionDeps) {
     if (!had) return;
     applyCommand(world, { type: 'sailUnload' });
     const left = count(world.containers[satchelKey(s.home)]);
+    const put = had - left;
     if (left)
-      d.toast(`No room at home for ${left} of the things: the Skimsail still has them in its satchel`);
-    else d.toast(`The Skimsail took ${had === 1 ? '1 thing' : `${had} things`} home`, 'good');
+      d.toast(`The Skimsail put ${things(put)} away. Your lockers are full, so it kept the other ${left}`);
+    else d.toast(`The Skimsail put ${things(put)} away at home`, 'good');
   }
 
   function step(dt: number) {
@@ -126,6 +131,16 @@ export function createCompanions(d: CompanionDeps) {
       } else {
         fx.splash(e.x, e.y, e.z, e.type === 'surface');
         sound('skerry-splash', e.x, e.y, e.z);
+      }
+    }
+    const sail = world.skimsail;
+    if (sail?.full && (look -= dt) <= 0) {
+      look = 2;
+      // things were taken out at home, or out of the satchel
+      if (!sailCarrying(world)) delete sail.full;
+      else if ((sail.mode === 'wait' || sail.mode === 'perch') && !satchelOpen && sailRoom(world)) {
+        if (applyCommand(world, { type: 'sailSend' }))
+          d.toast('There is room at home again: the Skimsail is taking your things', 'good');
       }
     }
     camera.getWorldDirection(fwd);
@@ -246,12 +261,13 @@ export function createCompanions(d: CompanionDeps) {
     screenClosed() {
       if (!satchelOpen) return;
       satchelOpen = false;
-      if (sailCarrying(world)) applyCommand(world, { type: 'sailSend' });
+      if (sailCarrying(world) && !applyCommand(world, { type: 'sailSend' }))
+        d.toast('No room at home: the Skimsail will carry these and stay with you');
     },
     prompt(which: 'skerry' | 'skimsail'): string {
       if (which === 'skimsail')
         return sailCarrying(world)
-          ? 'Skimsail · E open satchel · G stroke'
+          ? `Skimsail · ${world.skimsail!.full ? 'your lockers are full, so it is ' : ''}carrying ${things(count(world.containers[satchelKey(world.skimsail!.home)]))} · E open satchel · G stroke`
           : 'Skimsail · E load its satchel to send things home · G stroke';
       const s = world.skerry!;
       if (s.mode === 'slap') return 'Skerry · something is sunk under here · E stroke';
@@ -290,7 +306,7 @@ export function createCompanions(d: CompanionDeps) {
         const n = count(world.containers[`machine:${m.id}`]);
         const where = world.skimsail?.mode === 'perch' ? 'The Skimsail is home' : 'The Skimsail is out';
         return n
-          ? `${where} · ${n} thing${n === 1 ? '' : 's'} your lockers could not take`
+          ? `${where} · ${things(n)} in the basket: there was no Storage locker at home`
           : `${where} · V whistles it to you from anywhere`;
       }
       return null;
@@ -302,7 +318,11 @@ export function createCompanions(d: CompanionDeps) {
       return null;
     },
     satchelStatus: () =>
-      'Load it up, then close this: the Skimsail takes it to the Storage lockers within 10 m of its roost',
+      !sailLockers(world).length
+        ? `Load it up, then close this. With no Storage locker within ${SAIL_REACH} m of its roost, it uses the basket there`
+        : world.skimsail?.full
+          ? 'Your lockers are full: the Skimsail carries these with you until there is room'
+          : `Load it up, then close this: the Skimsail takes it to the lockers within ${SAIL_REACH} m of its roost and comes back`,
   };
 }
 

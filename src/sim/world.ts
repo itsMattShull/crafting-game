@@ -86,7 +86,16 @@ import { SNACK_SECONDS, WOOL_PER_FLEECE, WOOL_SECONDS, isShed, puffsOf, readyToS
 import { cleanPetName, nestOf, strokePet, treatPet, whistlePet, type PetState } from './pet';
 import { SATCHEL_SLOTS, isHaulOut, isRoost } from './companions';
 import { haulOutOf, strokeSkerry, whistleSkerry, type SkerryState } from './skerry';
-import { satchelKey, sendSail, strokeSail, whistleSail, type SailState } from './skimsail';
+import {
+  roostOf,
+  sailCarrying,
+  sailLockers,
+  satchelKey,
+  sendSail,
+  strokeSail,
+  whistleSail,
+  type SailState,
+} from './skimsail';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 import { BED_TYPE, currentBed, isBed } from './bed';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
@@ -523,35 +532,48 @@ export function linkedSources(state: WorldState, id: number): Machine[] {
     : nearbyStorage(m, state.machines, state.structures);
 }
 const lockerKey = (m: Machine) => `machine:${m.id}`;
-/** How far from the roost the Skimsail will carry things to a Storage locker. */
-export const SAIL_LOCKER_REACH = 10;
+/** What the Skimsail may fill, in this zone: the Storage lockers round its roost, or the basket at its roost if there are none. */
+function sailBoxes(state: WorldState): Machine[] {
+  const lockers = sailLockers(state);
+  const roost = lockers.length ? null : roostOf(state);
+  return roost ? [roost] : lockers;
+}
+/** Is there room at home for anything in the Skimsail's satchel? */
+export function sailRoom(state: WorldState): boolean {
+  const satchel = state.containers[satchelKey(state.skimsail?.home ?? -1)] ?? {};
+  return sailBoxes(state).some((m) => {
+    const key = lockerKey(m);
+    return Object.keys(satchel).some(
+      (id) => satchel[id] > 0 && roomFor(id, containerSlots(state, key), state.containers[key] ?? {}) > 0,
+    );
+  });
+}
 /**
- * The Skimsail empties its satchel: into the Storage lockers by its roost, nearest first, and what they cannot take into
- * the basket at the roost's foot. What fits nowhere stays in the satchel. Returns how many items it put down.
+ * The Skimsail empties its satchel. Each thing goes in with others of its kind if a locker with some has room, or else
+ * in the first free slot, nearest the roost first. What fits nowhere stays in the satchel, and it carries that until
+ * there is room. Returns how many items it put down.
  */
 export function unloadSatchel(state: WorldState): number {
-  const roost = state.machines.find((m) => m.id === state.skimsail?.home && isRoost(m.type));
-  const satchel = roost && state.containers[satchelKey(roost.id)];
-  if (!roost || !satchel) return 0;
-  const near = (m: Machine) => Math.hypot(m.x - roost.x, m.z - roost.z);
-  const into = state.machines
-    .filter((m) => MACHINE_DATA[m.type]?.family === 'storage' && near(m) <= SAIL_LOCKER_REACH)
-    .sort((a, b) => near(a) - near(b) || a.id - b.id);
-  into.push(roost);
+  const satchel = state.skimsail && state.containers[satchelKey(state.skimsail.home)];
+  if (!satchel) return 0;
+  const boxes = sailBoxes(state).map((m) => (state.containers[lockerKey(m)] ??= {}));
+  const slots = sailBoxes(state).map((m) => containerSlots(state, lockerKey(m)));
   let moved = 0;
-  for (const [id, n] of Object.entries(satchel)) {
-    let left = n;
-    for (const m of into) {
-      const key = lockerKey(m);
-      const box = (state.containers[key] ??= {});
-      const take = Math.min(left, roomFor(id, containerSlots(state, key), box));
-      if (take <= 0) continue;
+  const fill = (id: string, only: (box: Items) => boolean) =>
+    boxes.forEach((box, i) => {
+      if (!only(box)) return;
+      const take = Math.min(satchel[id] ?? 0, roomFor(id, slots[i], box));
+      if (take <= 0) return;
       addTo(box, id, take);
       takeFrom(satchel, id, take);
       moved += take;
-      if (!(left -= take)) break;
-    }
-  }
+    });
+  const ids = Object.keys(satchel);
+  // all the matching first, so nothing new takes a slot that something already there could use
+  for (const id of ids) fill(id, (box) => (box[id] ?? 0) > 0);
+  for (const id of ids) fill(id, () => true);
+  if (sailCarrying(state)) state.skimsail!.full = true;
+  else delete state.skimsail!.full;
   return moved;
 }
 /** Everything in the lockers next to machine `id`, added up by item. */
@@ -1312,7 +1334,12 @@ function runCommand(state: WorldState, cmd: Command): boolean {
     case 'sailStroke':
       return !!state.skimsail && strokeSail(state.skimsail);
     case 'sailSend':
-      return !!state.skimsail && sendSail(state.skimsail);
+      if (!state.skimsail) return false;
+      if (sailCarrying(state) && !sailRoom(state)) {
+        state.skimsail.full = true;
+        return false;
+      }
+      return sendSail(state.skimsail);
     case 'sailUnload':
       return unloadSatchel(state) > 0;
     case 'setBed': {

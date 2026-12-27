@@ -1,15 +1,18 @@
 /**
  * The Skimsail: a glider about as big as a cat that lives on its roost (Animal Habitat level 6, Drowned City). Whistle
- * and it glides to you wherever you are; load its satchel from your pack and it carries the lot home into the Storage
- * lockers by the roost. In the air it goes like a flying squirrel: one great leap, a long glide, a swoop up to land and
+ * and it glides to you wherever you are, and stays with you. Load its satchel from your pack and it carries the lot to
+ * the Storage lockers round its roost, then comes back; with no room there it keeps the things and stays. In the air it goes like a flying squirrel: one great leap, a long glide, a swoop up to land and
  * never a wingbeat. On the ground it is a cat, and follows you about on foot. One only. Pure: main.ts steps it, and
  * world.ts unloads it.
  */
 import { isRoost, onMachine, shellAt, surfaceAt, type CompanionWorld } from './companions';
 import type { Items } from './items';
 import { machineAt, type Machine } from './machines';
+import { isStorage } from './nearby';
 
 export type SailMode = 'perch' | 'loop' | 'takeoff' | 'fly' | 'land' | 'walk' | 'wait' | 'pet';
+/** `away` is out of sight, on the way to a roost far off. */
+export type SailDest = 'player' | 'home' | 'away';
 
 interface Spot {
   x: number;
@@ -26,7 +29,7 @@ export interface SailState extends Spot {
   /** seconds in the current mode */
   t: number;
   /** where it is flying to */
-  dest?: 'player' | 'home';
+  dest?: SailDest;
   from?: Spot;
   to?: Spot;
   /** length of this flight, seconds, how high over both its ends the leap takes it, and how far it bows to one side */
@@ -51,6 +54,10 @@ export interface SailState extends Spot {
   /** asked for: whistled, or sent home */
   call?: boolean;
   send?: boolean;
+  /** taking a load home: it comes back to you afterwards */
+  trip?: boolean;
+  /** nothing at home has room for its load: it carries it with you until something has */
+  full?: boolean;
 }
 
 export interface SailWorld extends CompanionWorld {
@@ -87,7 +94,12 @@ export const SAIL_TAKEOFF = 0.6;
 const LAND = 0.67;
 const LOOP_EVERY = 75;
 export const SAIL_LOOP_SECONDS = 9;
-const WAIT_SECONDS = 60;
+/** With nothing to carry, it goes home when you have stayed put this long. */
+const WAIT_SECONDS = 180;
+/** How far from its roost the Skimsail will put things in a Storage locker: room for a whole base. */
+export const SAIL_REACH = 50;
+/** Past this it is out of sight, and the middle of a flight is skipped. */
+const SIGHT = 160;
 /** It comes down this far from you and walks the rest. */
 const LAND_OFF = 3.2;
 /** Close enough to sit down by you; further than FOLLOW it gets up and comes along; past FLY it glides instead. */
@@ -142,31 +154,40 @@ function flightAt(from: Spot, to: Spot, arc: number, bow: number, swoop: number,
   };
 }
 
-function flyTo(w: SailWorld, p: SailState, to: Spot, dest: 'player' | 'home') {
+function flyTo(w: SailWorld, p: SailState, to: Spot, dest: SailDest) {
   const d = dist(p, to);
   // from far off it arrives from a little way out: nobody waits half a minute
-  if (d > 160) {
-    p.x = to.x + ((p.x - to.x) / d) * 160;
-    p.z = to.z + ((p.z - to.z) / d) * 160;
+  if (d > SIGHT) {
+    p.x = to.x + ((p.x - to.x) / d) * SIGHT;
+    p.z = to.z + ((p.z - to.z) / d) * SIGHT;
     p.y = Math.max(p.y, to.y + 12);
   }
   const from = { x: p.x, y: p.y, z: p.z };
-  const far = Math.min(160, d);
+  const far = Math.min(SIGHT, d);
   // long glides bow a little to one side, so it steers and banks its way in
   p.bow = far < 8 ? 0 : Math.min(7, far * 0.09) * (hash(w.seed, Math.round(far * 7)) < 0.5 ? -1 : 1);
   p.arc = Math.min(11, 0.35 + far * 0.13);
   const swoop = dest === 'home' ? Math.min(0.6, far * 0.06) : 0;
   // leap as high as it takes to clear the roofs on the way
   const n = Math.ceil(far / 4);
-  const clears = () => {
+  const clears = (yours: boolean) => {
     for (let i = 1; i < n; i++) {
       const at = flightAt(from, to, p.arc, p.bow!, swoop, i / n);
       const s = shellAt(at.x, at.z, w.seed);
       if (s && at.y < s.roofY + 1.2) return false;
+      if (yours && w.structures.length) {
+        const top = surfaceAt(w, at.x, at.z);
+        if (top.solid && at.y < top.y + 1) return false;
+      }
     }
     return true;
   };
-  while (p.arc < 28 && !clears()) p.arc += 1.5;
+  const low = p.arc;
+  while (p.arc < 14 && !clears(true)) p.arc += 1.5;
+  if (!clears(true)) {
+    p.arc = low;
+    while (p.arc < 28 && !clears(false)) p.arc += 1.5;
+  }
   p.from = from;
   p.to = { ...to };
   p.dest = dest;
@@ -176,6 +197,27 @@ function flyTo(w: SailWorld, p: SailState, to: Spot, dest: 'player' | 'home') {
   p.speed = 0;
   delete p.goal;
   delete p.rounds;
+}
+
+/** Off to its roost. If that is far, you see it glide away first. */
+function goHome(w: SailWorld, p: SailState, perch: Spot) {
+  const d = dist(p, perch);
+  if (d <= SIGHT) return flyTo(w, p, perch, 'home');
+  const x = p.x + ((perch.x - p.x) / d) * 70;
+  const z = p.z + ((perch.z - p.z) / d) * 70;
+  flyTo(w, p, { x, y: Math.max(p.y, surfaceAt(w, x, z).y) + 9, z }, 'away');
+}
+
+/**
+ * The Storage lockers it may fill, nearest its roost first. `machines` is the zone's own list, so another zone's
+ * lockers are never in here.
+ */
+export function sailLockers(w: Pick<SailWorld, 'machines'>): Machine[] {
+  const roost = roostOf(w);
+  if (!roost) return [];
+  return w.machines
+    .filter((m) => isStorage(m) && dist(m, roost) <= SAIL_REACH)
+    .sort((a, b) => dist(a, roost) - dist(b, roost) || a.id - b.id);
 }
 
 /** 0..1 from two numbers. */
@@ -325,6 +367,7 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
   if (p.call) {
     delete p.call;
     delete p.send;
+    if (input.open) delete p.trip;
     if (!input.open) events.push({ type: 'nowhere' });
     else if ((p.mode === 'wait' || p.mode === 'pet' || p.mode === 'walk') && dist(p, player) < 8) {
       events.push({ type: 'chirp', ...at() });
@@ -339,8 +382,12 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
   }
   if (p.send) {
     delete p.send;
-    if (p.mode !== 'perch') {
-      flyTo(w, p, perch, 'home');
+    const load = sailCarrying(w);
+    if (p.mode === 'perch') {
+      if (load) events.push({ type: 'home' });
+    } else {
+      if (load) p.trip = true;
+      goHome(w, p, perch);
       events.push({ type: 'chirp', ...at() }, { type: 'takeoff', ...at() });
     }
   }
@@ -352,6 +399,15 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       Object.assign(p, perch);
       if (dist(p, player) < 6) faceTo(p, player, dt, 1.5);
       else faceTo(p, onMachine(home, 0, 0, 3), dt, 1.5);
+      if (p.trip) {
+        // it only came by with your things: back to you, as soon as you are somewhere it can land
+        if (p.t > 2 && input.open) {
+          delete p.trip;
+          flyTo(w, p, landingBy(w, input), 'player');
+          events.push({ type: 'takeoff', ...at() });
+        }
+        break;
+      }
       if (p.t > LOOP_EVERY && !sailNight(input.time) && dist(p, player) < 50) {
         p.mode = 'loop';
         p.t = 0;
@@ -410,7 +466,10 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       if (dist(p, { x, z }) > 0.002) p.yaw = Math.atan2(x - p.x, z - p.z);
       p.climb = (y - p.y) / dt;
       Object.assign(p, { x, y, z });
-      if (u >= 1) {
+      if (u >= 1 && p.dest === 'away') {
+        flyTo(w, p, perch, 'home');
+        p.mode = 'fly';
+      } else if (u >= 1) {
         p.mode = 'land';
         p.t = 0;
         events.push({ type: 'land', ...at() });
@@ -451,7 +510,10 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       }
       const pace = own || toGo < 2.4 ? SAIL_WALK : toGo < 7 ? SAIL_TROT : SAIL_RUN;
       stepOnFoot(w, p, pace, dt, input.level);
-      if ((p.stuck ?? 0) > 1 || (!own && (d > FLY || Math.abs(p.y - player.y) > 1.2 + d * 0.5))) {
+      if (
+        (p.stuck ?? 0) > 1 ||
+        (!own && (input.boating || d > FLY || Math.abs(p.y - player.y) > 1.2 + d * 0.5))
+      ) {
         if (own) sit(p);
         else if (input.open) {
           flyTo(w, p, landingBy(w, input), 'player');
@@ -466,7 +528,7 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       p.idle = (p.idle ?? 0) + dt;
       if (d < 7) faceTo(p, player, dt, p.t < 1 ? 3 : 1.2);
       // aboard, it rides along with you
-      if (input.boating && p.rounds === undefined) {
+      if (input.boating && p.rounds === undefined && d < 2.5) {
         const { player: you, ahead } = input;
         Object.assign(p, { x: you.x + ahead.x * 0.9, y: you.y, z: you.z + ahead.z * 0.9 });
       }
@@ -489,14 +551,17 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
           flyTo(w, p, perch, 'home');
           events.push({ type: 'takeoff', ...at() });
         }
-      } else if (d > 45 || p.idle > WAIT_SECONDS) {
-        flyTo(w, p, perch, 'home');
-        events.push({ type: 'takeoff', ...at() });
-      } else if (input.open && !input.boating && (d > FLY || Math.abs(p.y - player.y) > 1.5)) {
+      } else if (input.open && (input.boating ? d >= 2.5 : d > FLY || Math.abs(p.y - player.y) > 1.5)) {
+        p.idle = 0;
         flyTo(w, p, landingBy(w, input), 'player');
         events.push({ type: 'takeoff', ...at() });
-      } else if (!input.boating && d > FOLLOW && p.t > 0.25) walkTo(p, player, true);
-      else if (!input.boating && p.t > 11) {
+      } else if (p.idle > WAIT_SECONDS && !sailCarrying(w)) {
+        goHome(w, p, perch);
+        events.push({ type: 'takeoff', ...at() });
+      } else if (!input.boating && d > FOLLOW && p.t > 0.25) {
+        if (d < FLY) p.idle = 0;
+        walkTo(p, player, true);
+      } else if (!input.boating && p.t > 11) {
         // round you once in a while, to see what there is
         const g = strollSpot(w, p, player, 1.2, 2.4, input.level);
         if (g) walkTo(p, g);
@@ -515,7 +580,7 @@ export function whistleSail(p: SailState): boolean {
 }
 /** Off home with what is in the satchel. */
 export function sendSail(p: SailState): boolean {
-  if (p.mode === 'perch') return false;
+  delete p.full;
   p.send = true;
   return true;
 }

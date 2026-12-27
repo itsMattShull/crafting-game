@@ -398,7 +398,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
       'A woven nest for Glimmer, a dog-sized companion, indoors or out. It follows you round the base, searches nearby and brings small finds home to the nest, lights your way after dark and curls up in it at night. One Glimmer only.',
       'A plank lean-to for Puffram, shy woolly grazers with curling horns. One comes at once and two more join over time. Each grows a full fleece in about 10 minutes: shear it by hand for 2 Wool. They sleep on the straw at night.',
       'A raft of salvaged timber for the Skerry, a seal that dives for salvage and drops it in the crate. It swims beside you, slaps the water over a sunken crate, barks when the tide turns and comes when you whistle (V). One Skerry only.',
-      'A perch on a mast for the Skimsail, a little glider. Whistle (V) and it glides to you wherever you are: fill its satchel and it carries the lot home into the Storage lockers within 10 m of its roost. One Skimsail only.',
+      'A perch on a mast for the Skimsail, a little glider. Whistle (V) and it glides to you wherever you are: fill its satchel and it carries the lot to the Storage lockers within 50 m of its roost, like with like, then comes back to you. One Skimsail only.',
     ],
     text: 'A warren for the first animals to return: dune hoppers live 25 m around it once a Grass Spreader stands in reach. One comes out at once and more join over time, up to 4. They graze, hop about and sleep on its straw at night.',
   },

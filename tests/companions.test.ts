@@ -5,7 +5,15 @@ import type { Machine } from '../src/sim/machines';
 import { producerSlots } from '../src/sim/production';
 import { RECIPE_BY_KEY } from '../src/sim/recipes';
 import { SKERRY_DIVE_SECONDS, SKERRY_SEARCH_SECONDS, diveSpot, stepSkerry } from '../src/sim/skerry';
-import { sailPerch, satchelKey, stepSail, type SailInput } from '../src/sim/skimsail';
+import {
+  SAIL_REACH,
+  sailCarrying,
+  sailLockers,
+  sailPerch,
+  satchelKey,
+  stepSail,
+  type SailInput,
+} from '../src/sim/skimsail';
 import { applyCommand, containerSlots, createWorld } from '../src/sim/world';
 import { setActiveZone } from '../src/sim/zone';
 
@@ -147,6 +155,100 @@ describe('Habitat levels 5 and 6', () => {
     expect(applyCommand(w, { type: 'sailUnload' })).toBe(true);
     expect(w.containers[`machine:${roost.id}`].scrap).toBe(3);
     expect(w.containers[key]?.scrap ?? 0).toBe(0);
+  });
+
+  /** Two lockers `off` metres from the roost, and the Skimsail out with you, loaded. */
+  function loaded(off: number, load: Record<string, number>) {
+    const { w, roost } = world();
+    const add = (id: number, type: string, dx: number) => {
+      const x = roost.x + off + dx;
+      const m = { ...roost, id, type, x, z: roost.z, y: surfaceAt(w, x, roost.z).y } as Machine;
+      w.machines.push(m);
+      return m;
+    };
+    const near = add(902, 'storage_1', 0);
+    const far = add(903, 'storage_1', off < 0 ? -4 : 4);
+    const me = input(roost);
+    const run = (secs: number, until: () => boolean = () => false) => {
+      for (let t = 0; t < secs && !until(); t += 0.05)
+        if (stepSail(w, me, 0.05).some((e) => e.type === 'home')) applyCommand(w, { type: 'sailUnload' });
+    };
+    run(0.1);
+    applyCommand(w, { type: 'sailWhistle' });
+    run(30, () => w.skimsail!.mode === 'wait');
+    w.containers[satchelKey(roost.id)] = { ...load };
+    const box = (m: Machine) => (w.containers[`machine:${m.id}`] ??= {});
+    const beside = () => Math.hypot(w.skimsail!.x - me.player.x, w.skimsail!.z - me.player.z);
+    return { w, roost, add, near, far, me, run, box, beside };
+  }
+
+  it('the Skimsail puts things with their own kind, up to 50 m from its roost, then comes back to you', () => {
+    const { w, add, near, far, run, box, beside } = loaded(-40, { scrap: 2, clay: 1 });
+    const beyond = add(904, 'storage_1', -SAIL_REACH);
+    box(beyond).scrap = 1;
+    box(far).scrap = 1;
+    expect(applyCommand(w, { type: 'sailSend' })).toBe(true);
+    run(1);
+    run(60, () => w.skimsail!.mode === 'wait');
+    expect(sailCarrying(w)).toBe(false);
+    // scrap goes in with scrap, further off; clay has no like, so the nearest locker with a free slot
+    expect(box(far).scrap).toBe(3);
+    expect(box(near)).toEqual({ clay: 1 });
+    expect(box(beyond).scrap).toBe(1);
+    expect(beside()).toBeLessThan(2.5);
+  });
+
+  it('the Skimsail carries things with you while every locker is full, and takes them once there is room', () => {
+    const { w, near, far, run, box, beside } = loaded(-30, { scrap: 2 });
+    for (const m of [near, far]) box(m).clay = containerSlots(w, `machine:${m.id}`);
+    expect(applyCommand(w, { type: 'sailSend' })).toBe(false);
+    run(400);
+    expect(beside()).toBeLessThan(4);
+    expect(w.containers[satchelKey(w.skimsail!.home)].scrap).toBe(2);
+    // one slot: it leaves one thing and brings the other back
+    box(near).clay--;
+    expect(applyCommand(w, { type: 'sailSend' })).toBe(true);
+    run(1);
+    run(60, () => w.skimsail!.mode === 'wait');
+    expect(box(near).scrap).toBe(1);
+    expect(w.containers[satchelKey(w.skimsail!.home)].scrap).toBe(1);
+    expect(w.skimsail!.full).toBe(true);
+    expect(beside()).toBeLessThan(2.5);
+  });
+
+  it('the Skimsail glides out of sight to a far roost and is back within a minute', () => {
+    const { w, me, run, near, box, beside } = loaded(-30, { scrap: 1 });
+    me.player.x += 400;
+    me.player.y = surfaceAt(w, me.player.x, me.player.z).y;
+    Object.assign(w.skimsail!, me.player);
+    applyCommand(w, { type: 'sailSend' });
+    let jump = 0;
+    let was = { ...w.skimsail! };
+    run(60, () => {
+      const s = w.skimsail!;
+      const moved = Math.hypot(s.x - was.x, s.z - was.z);
+      // it may only skip ahead where you cannot see it
+      if (moved > 2 && Math.hypot(was.x - me.player.x, was.z - me.player.z) < 60) jump = moved;
+      was = { ...s };
+      return s.mode === 'wait' && !sailCarrying(w);
+    });
+    expect(jump).toBe(0);
+    expect(box(near).scrap).toBe(1);
+    expect(beside()).toBeLessThan(2.5);
+  });
+
+  it('the Skimsail only knows the lockers of the zone you are in', () => {
+    const { w, near, far } = loaded(-30, { scrap: 1 });
+    expect(sailLockers(w).map((m) => m.id)).toEqual([near.id, far.id]);
+    w.zone = 'drowned';
+    applyCommand(w, { type: 'travel', zone: 'basin' });
+    try {
+      expect(w.zone).toBe('basin');
+      expect(sailLockers(w)).toEqual([]);
+      expect(w.skimsail).toBeUndefined();
+    } finally {
+      setActiveZone('drowned');
+    }
   });
 
   it('the Skimsail comes down a few steps off, walks up to you, and follows you about on foot', () => {

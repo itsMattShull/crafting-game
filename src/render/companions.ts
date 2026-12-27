@@ -18,7 +18,7 @@ import {
 import { addCoatGlow, furShells, shadeMesh } from './fur';
 import { itemObject } from './itemmodels';
 import type { SkerryMode } from '../sim/skerry';
-import { SAIL_LOOP_SECONDS, SAIL_TAKEOFF, type SailMode } from '../sim/skimsail';
+import { SAIL_LOOP_SECONDS, SAIL_TAKEOFF, type SailDest, type SailMode } from '../sim/skimsail';
 import { SkerryRig } from './skerry-rig';
 import { SkimsailRig } from './skimsail-rig';
 
@@ -62,7 +62,7 @@ export interface SailView {
   climb: number;
   /** on foot, metres a second */
   speed?: number;
-  dest?: 'player' | 'home';
+  dest?: SailDest;
   /** how long this flight takes */
   dur: number;
   /** height of what it walks on at a point */
