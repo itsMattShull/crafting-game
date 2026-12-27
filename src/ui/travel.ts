@@ -1,6 +1,7 @@
 /**
- * The Seed Ark's flight chart (destination screen) and the Frost Spine landing platform's delivery panel.
+ * The Seed Ark's flight chart (destination screen) and the landing platform's delivery panel.
  * The chart shows where you are, where the Ark can go, what still stands in the way, and opens the cargo hold.
+ * A course is set by picking a place on the map or one of the buttons under it.
  */
 import type { Items } from '../sim/items';
 import type { LaunchCheck } from '../sim/travel';
@@ -22,6 +23,8 @@ export interface PartRow {
 export interface ChartView {
   here: ZoneId;
   dest: ZoneId;
+  /** every zone a course can be set for from here */
+  courses: ZoneId[];
   checks: LaunchCheck[];
   /** refit parts still being collected, or null when none is needed */
   refit: PartRow[] | null;
@@ -44,58 +47,78 @@ export interface TravelScreen {
   readonly isOpen: boolean;
 }
 
+// north up: the thaw river runs from the Frost Spine north-west into the Drowned City, and the Glass Flats lie
+// north-west again (the Drowned City's story)
 const PLACES: { id: string; name: string; x: number; y: number }[] = [
-  { id: 'basin', name: 'Dust Basin', x: 118, y: 206 },
-  { id: 'frost', name: 'Frost Spine', x: 270, y: 92 },
-  { id: 'drowned', name: 'Drowned City', x: 420, y: 66 },
-  { id: 'glass', name: 'Glass Flats', x: 500, y: 168 },
-  { id: 'rot', name: 'The Rot', x: 396, y: 214 },
-  { id: 'under', name: 'Underdeep', x: 270, y: 232 },
-  { id: 'scar', name: 'The Scar', x: 570, y: 86 },
+  { id: 'basin', name: 'Dust Basin', x: 150, y: 206 },
+  { id: 'frost', name: 'Frost Spine', x: 414, y: 154 },
+  { id: 'drowned', name: 'Drowned City', x: 266, y: 82 },
+  { id: 'glass', name: 'Glass Flats', x: 118, y: 46 },
+  { id: 'rot', name: 'The Rot', x: 478, y: 226 },
+  { id: 'under', name: 'Underdeep', x: 292, y: 232 },
+  { id: 'scar', name: 'The Scar', x: 558, y: 74 },
 ];
 
-/** The course chart: a drawn map with the zones, the open course and the Ark where it stands. */
-function chartSvg(here: ZoneId, dest: ZoneId): string {
+const isCourse = (v: ChartView, id: string): id is ZoneId => (v.courses as string[]).includes(id);
+
+/** The course chart: a drawn map with the zones, the open courses and the Ark where it stands. */
+function chartSvg(v: ChartView): string {
   const at = (id: string) => PLACES.find((p) => p.id === id)!;
-  const a = at(here);
-  const b = at(dest);
-  const mx = (a.x + b.x) / 2 - 34;
-  const my = Math.min(a.y, b.y) - 8;
+  const a = at(v.here);
+  const b = at(v.dest);
+  // the course bows up, unless both places are high on the chart already
+  const mx = (a.x + b.x) / 2 - 12;
+  const my = Math.max(40, Math.min(a.y, b.y) - 18);
   const marks = PLACES.map((p) => {
-    const open = p.id === 'basin' || p.id === 'frost';
-    const cls = p.id === here ? 'here' : p.id === dest ? 'dest' : open ? '' : 'locked';
-    const soon = p.id === 'drowned' && here === 'frost';
-    const sub =
-      p.id === here
-        ? 'You are here'
-        : p.id === dest
-          ? 'Course set'
-          : soon
-            ? 'Coming soon'
-            : open
-              ? ''
+    const here = p.id === v.here;
+    const dest = p.id === v.dest;
+    const open = here || isCourse(v, p.id);
+    const cls = here ? 'here' : dest ? 'dest' : open ? 'open' : 'locked';
+    const sub = here
+      ? 'You are here'
+      : dest
+        ? 'Course set'
+        : open
+          ? ''
+          : p.id === 'drowned'
+            ? 'Restore Frost Spine'
+            : p.id === 'glass' && v.here === 'drowned'
+              ? 'Coming soon'
               : 'Uncharted';
-    return `<g class="tc-place ${cls}" transform="translate(${p.x} ${p.y})">
-      <circle r="${open ? 9 : 6}"/>${p.id === here ? '<circle class="ring" r="15"/>' : ''}
+    const pick = isCourse(v, p.id) ? ` data-course="${p.id}"` : '';
+    return `<g class="tc-place ${cls}" transform="translate(${p.x} ${p.y})"${pick}>
+      ${pick ? '<circle class="hit" r="30"/>' : ''}<circle r="${open ? 9 : 6}"/>${here ? '<circle class="ring" r="15"/>' : ''}
       <text class="nm" y="${open ? 30 : 22}">${p.name}</text>${sub ? `<text class="sub" y="${open ? 45 : 36}">${sub}</text>` : ''}
     </g>`;
   }).join('');
   return `<svg class="tc-map" viewBox="0 0 640 290" role="img" aria-label="Flight chart">
-    <defs><linearGradient id="tc-sea" x1="0" y1="1" x2="0.8" y2="0"><stop offset="0" stop-color="#3a2a1c"/><stop offset="1" stop-color="#14304a"/></linearGradient></defs>
+    <defs><linearGradient id="tc-sea" x1="1" y1="1" x2="0" y2="0.2"><stop offset="0" stop-color="#3a2a1c"/><stop offset="1" stop-color="#14304a"/></linearGradient></defs>
     <rect width="640" height="290" fill="url(#tc-sea)"/>
     <g class="tc-land">
-      <path d="M0 290V168q40-30 92-22t74 40q14 34-6 62t-40 42z"/>
-      <path d="M196 0h150q18 44-12 78t-44 62q-26 14-58-4t-30-52q-2-40-6-84z"/>
-      <path d="M360 30q50-28 96-6t12 58q-34 18-70 12t-38-64z"/>
-      <path d="M356 190q44-34 108-42t92 18q30 30 0 66t-92 40q-74 8-108-20t0-62z"/>
-      <path d="M214 214q40-22 92-6t30 48q-34 30-86 22t-36-64z"/>
-      <path d="M536 40l60 12 24 46-36 36-50-20-12-44z"/>
+      <path d="M60 290V190q34-34 92-30t80 34q18 30-4 58t-40 38z"/>
+      <path d="M368 112q40-34 96-18t44 62q-22 40-70 34t-72-34q-14-22 2-44z"/>
+      <path d="M208 46q46-30 108-12t30 66q-30 34-88 22t-56-32q-8-28 6-44z"/>
+      <path d="M62 20q44-22 92-6t26 48q-30 30-78 20T62 20z"/>
+      <path d="M440 210q36-24 78-8t18 46q-30 26-70 18t-26-56z"/>
+      <path d="M238 214q34-22 82-10t26 40q-32 28-78 20t-30-50z"/>
+      <path d="M528 36l52 10 26 42-34 36-48-18-12-44z"/>
     </g>
+    <path class="tc-river" d="M404 146q-16-6-30-22t-34-14q-24 0-30-12t-42-14"/>
     <g class="tc-grid">${[80, 160, 240, 320, 400, 480, 560].map((x) => `<path d="M${x} 0V290"/>`).join('')}${[58, 116, 174, 232].map((y) => `<path d="M0 ${y}H640"/>`).join('')}</g>
     <path class="tc-course" d="M${a.x} ${a.y}Q${mx} ${my} ${b.x} ${b.y}"/>
     ${marks}
   </svg>`;
 }
+
+/** What the chart says about a destination, and what to be ready for there. */
+const DEST_NOTES: Record<ZoneId, { sub: string; warn?: string }> = {
+  basin: { sub: 'Home: your base and machines' },
+  frost: { sub: 'The old coast, frozen', warn: 'Extreme cold, indoors too. You will need a heater at once.' },
+  drowned: {
+    sub: 'The sunken city behind the sea wall',
+    warn: 'The streets are under foul water. The landing yard stays dry: start there.',
+  },
+};
 
 const partRows = (rows: PartRow[]) =>
   `<div class="ark-mats">${rows
@@ -116,6 +139,8 @@ export const rowsOf = (cost: Items, delivered: Items, have: (id: string) => numb
 export function createTravelScreen(hooks: {
   chart(): ChartView;
   platform(): PlatformView;
+  /** set the course for another zone */
+  choose(to: ZoneId): void;
   refit(): boolean;
   deliverPlatform(): void;
   openHold(): void;
@@ -130,7 +155,16 @@ export function createTravelScreen(hooks: {
 
   function renderChart(v = hooks.chart()) {
     const ready = v.checks.every((c) => c.ok);
-    const toFrost = v.dest === 'frost';
+    const note = DEST_NOTES[v.dest];
+    const courses =
+      v.courses.length > 1
+        ? `<div class="tc-courses" role="group" aria-label="Set course">${v.courses
+            .map(
+              (z) =>
+                `<button class="tc-pick" data-course="${z}" aria-pressed="${z === v.dest}">${ZONES[z].name}</button>`,
+            )
+            .join('')}</div>`
+        : '';
     const checks = v.checks
       .filter((c) => c.id !== 'built' && c.id !== 'here')
       .map(
@@ -143,15 +177,22 @@ export function createTravelScreen(hooks: {
       ? `<h3>Refit before leaving</h3>${partRows(v.refit)}<button class="ark-btn ${canGive ? 'go' : ''}" data-act="refit" ${canGive ? '' : 'disabled'}>Fit parts from your pack and the hold</button>`
       : '';
     o.body.innerHTML = `<div class="lore-found">Seed Ark</div><h2>Flight chart</h2>
-      ${chartSvg(v.here, v.dest)}
-      <div class="tc-dest"><b>${ZONES[v.dest].name}</b><span>${toFrost ? 'The old coast, frozen' : 'Home: your base and machines'}</span></div>
-      ${toFrost ? `<div class="tc-warn">Extreme cold, indoors too. You will need a heater at once.</div>` : ''}
+      ${chartSvg(v)}
+      ${courses}
+      <div class="tc-dest"><b>${ZONES[v.dest].name}</b><span>${note.sub}</span></div>
+      ${note.warn ? `<div class="tc-warn">${note.warn}</div>` : ''}
       ${checks}${refit}
       <div class="tc-actions">
         <button class="ark-btn" data-act="hold" ${v.arkHere ? '' : 'disabled'}>Cargo hold · ${v.holdUsed} / ${v.holdSlots}</button>
         <button class="ark-btn ${ready ? 'go' : ''}" data-act="launch" ${ready ? '' : 'disabled'}>Launch to the ${ZONES[v.dest].name}</button>
       </div>
       <div class="lore-hint">What you carry and what is in the hold flies with you. The game saves when you launch. Tab or E to close</div>`;
+    o.body.querySelectorAll<HTMLElement>('[data-course]').forEach((el) =>
+      el.addEventListener('click', () => {
+        hooks.choose(el.dataset.course as ZoneId);
+        renderChart();
+      }),
+    );
     on('refit', () => {
       hooks.refit();
       renderChart();
@@ -170,7 +211,7 @@ export function createTravelScreen(hooks: {
     const v = hooks.platform();
     const canGive = v.rows.some((r) => r.got < r.need && r.have > 0);
     o.body.innerHTML = `<div class="lore-found">Seed Ark</div><h2>Landing platform</h2>
-      <p>The Ark cannot take on lift from the old deck. It needs a platform here before it can fly home.</p>
+      <p>The Ark cannot take on lift from where it landed. It needs a platform here before it can leave.</p>
       ${partRows(v.rows)}
       <div class="ark-action"><button class="ark-btn ${canGive ? 'go' : ''}" data-act="deliver" ${canGive ? '' : 'disabled'}>Deliver materials from your pack</button></div>
       <p class="ark-note">${canGive ? 'Everything in your pack that the platform still needs is handed over.' : 'Deliveries are kept, so it can take several trips.'}</p>

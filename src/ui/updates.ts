@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The Seed Ark now flies to the Drowned City and back. Restore Frost Spine to open the way, then pick a course on the flight chart: you follow the thaw river, come in past the sea gates and the Signal Tower, and set down on the old ferry yard, where a platform of your own will let you leave again.',
   'Puffram, woolly little grazers with horns and feelers, live at the level 4 Animal Habitat, the Shearing Shed. Walk up slowly: rush them and they puff up. Tap E to stroke one, G to feed it Plant Fiber, and hold E on a full coat to shear it for Wool, which makes warmer Thermal Lining and a fleece rug.',
   'Fully restore the Frost Spine and its Deep Cold surges stop for good.',
   'The planet on the main menu now spins with every zone on it, and each one shows its own progress from your save as you restore it.',

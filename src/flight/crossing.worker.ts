@@ -44,6 +44,8 @@ const sky = {
   uShade: { value: new THREE.Color() },
   uSunDir: { value: sunDir },
   uTime: { value: 0 },
+  /** 0..1: the cloud sea breaks up and shows what is below */
+  uBreak: { value: 0 },
 };
 
 function skyMesh() {
@@ -99,7 +101,7 @@ function cloudSea() {
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
         }`,
       fragmentShader: /* glsl */ `
-        uniform vec3 uHorizon, uSun, uSunDir, uLit, uShade; uniform float uTime; varying vec3 vP; varying float vH;
+        uniform vec3 uHorizon, uSun, uSunDir, uLit, uShade; uniform float uTime, uBreak; varying vec3 vP; varying float vH;
         ${NOISE}
         float puff(vec2 p){ return fbm(p * 0.022) * 0.75 + fbm(p * 0.075 + 9.0) * 0.25; }
         void main(){
@@ -115,7 +117,10 @@ function cloudSea() {
           col = mix(col, uHorizon, smoothstep(120.0, 640.0, dist));
           float s = max(dot(normalize(vP - cameraPosition), uSunDir), 0.0);
           col += uSun * pow(s, 24.0) * 0.18;
-          gl_FragColor = vec4(col, 1.0);
+          // over water the deck thins into ragged holes, closing again toward the horizon
+          float open = uBreak * (1.0 - smoothstep(200.0, 520.0, dist));
+          float body = smoothstep(0.43, 0.66, h + (fine - 0.5) * 0.2);
+          gl_FragColor = vec4(col, mix(1.0, body, open));
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -124,6 +129,109 @@ function cloudSea() {
   mesh.position.y = -34;
   mesh.frustumCulled = false;
   return mesh;
+}
+
+/**
+ * The country far below, seen through the breaks on a flight to or from the Drowned City: the thaw river winding
+ * down from the north-west Frost Spine's snow into flooded streets, with the roofs standing out of them.
+ */
+function countryBelow() {
+  const u = {
+    uTime: sky.uTime,
+    uHorizon: sky.uHorizon,
+    uLand: { value: new THREE.Color() },
+    /** 0: open country and the river. 1: the flooded city. */
+    uCity: { value: 0 },
+  };
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1600, 1600).rotateX(-Math.PI / 2),
+    new THREE.ShaderMaterial({
+      uniforms: u,
+      vertexShader: /* glsl */ `varying vec3 vP; void main(){ vP = (modelMatrix * vec4(position,1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vP,1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uLand, uHorizon; uniform float uTime, uCity; varying vec3 vP;
+        ${NOISE}
+        void main(){
+          vec2 w = vP.xz + vec2(uTime * 9.0, 0.0);
+          float n = fbm(w * 0.021), fine = fbm(w * 0.16);
+          vec3 col = uLand * (0.6 + n * 0.75 + fine * 0.25);
+          vec3 water = vec3(0.012, 0.085, 0.1) * (0.7 + fbm(w * 0.06 + 5.0) * 0.7);
+          // the river, with its banks
+          float course = sin(w.x * 0.017) * 46.0 + sin(w.x * 0.047 + 2.0) * 15.0 + 30.0;
+          float d = abs(vP.z - course) + (fine - 0.5) * 7.0;
+          float wide = 9.0 + uCity * 30.0;
+          col = mix(col, uLand * 1.35, (1.0 - smoothstep(wide + 1.0, wide + 6.0, d)) * 0.6);
+          float wet = 1.0 - smoothstep(wide - 1.5, wide + 1.5, d);
+          // the flood: everything low is under, the streets as paler lines beneath the surface
+          float flood = smoothstep(0.62 - uCity * 0.42, 0.7 - uCity * 0.42, 1.0 - n) * uCity;
+          wet = max(wet, flood);
+          col = mix(col, water, wet);
+          // streets run at an angle to the course, and bend; some blocks are open water, some bigger halls
+          vec2 sw = mat2(0.88, -0.47, 0.47, 0.88) * w + vec2(fbm(w * 0.012) * 26.0, fbm(w * 0.012 + 7.0) * 26.0);
+          vec2 g = sw / vec2(15.0, 11.0);
+          g.x += h21(vec2(floor(g.y), 2.0));
+          vec2 cell = floor(g), f = fract(g);
+          float street = max(step(f.x, 0.1), step(f.y, 0.13));
+          col += vec3(0.008, 0.035, 0.03) * street * flood;
+          // roofs stand out of the water, each with a shadow on it
+          float built = step(0.3 + fbm(cell * 0.23) * 0.9, h21(cell + 3.7) + 0.28) * flood;
+          vec2 size = vec2(0.3 + h21(cell + 1.3) * 0.56, 0.3 + h21(cell + 9.1) * 0.5);
+          vec2 mid = vec2(0.55) + (vec2(h21(cell + 2.2), h21(cell + 6.4)) - 0.5) * (0.85 - size);
+          vec2 q = abs(f - mid) - size * 0.5;
+          float roof = step(max(q.x, q.y), 0.0) * built;
+          vec2 qs = abs(f - mid - vec2(0.13, 0.15)) - size * 0.5;
+          float shade = step(max(qs.x, qs.y), 0.0) * built * (1.0 - roof);
+          col *= 1.0 - shade * 0.6;
+          vec3 roofCol = mix(vec3(0.24, 0.085, 0.05), vec3(0.27, 0.26, 0.22), h21(cell + 5.5));
+          roofCol = mix(roofCol, vec3(0.06, 0.15, 0.07), step(0.76, h21(cell + 8.8)));
+          // a ridge or a raised middle, and weathering
+          float lit = f.y < mid.y ? 1.25 : 0.8;
+          col = mix(col, roofCol * lit * (0.75 + fine * 0.5), roof);
+          // distance haze, so it reads as a long way down
+          float dist = length(vP - cameraPosition);
+          col = mix(col, uHorizon, clamp(smoothstep(170.0, 760.0, dist) * 0.92 + 0.07, 0.0, 1.0));
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    }),
+  );
+  mesh.position.y = -115;
+  mesh.frustumCulled = false;
+  return { mesh, u };
+}
+
+const RAIN = 1400;
+/** Rain driving past: short streaks laid back along the Ark's way. */
+function rainField() {
+  const pos = new Float32Array(RAIN * 6);
+  const seed = new Float32Array(RAIN * 3);
+  for (let i = 0; i < RAIN; i++)
+    seed.set(
+      [(Math.random() - 0.5) * BOX.x, (Math.random() - 0.5) * BOX.y, (Math.random() - 0.5) * BOX.z],
+      i * 3,
+    );
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const lines = new THREE.LineSegments(
+    geo,
+    new THREE.LineBasicMaterial({ color: 0xbfd8dc, transparent: true, depthWrite: false, opacity: 0 }),
+  );
+  lines.frustumCulled = false;
+  lines.visible = false;
+  const step = (dt: number) => {
+    for (let i = 0; i < RAIN; i++) {
+      const j = i * 3;
+      seed[j] -= (17 + (i % 5)) * dt;
+      seed[j + 1] -= (24 + (i % 7) * 1.5) * dt;
+      if (seed[j] < -BOX.x / 2) seed[j] += BOX.x;
+      if (seed[j + 1] < -BOX.y / 2) seed[j + 1] += BOX.y;
+      const [x, y, z] = [seed[j], seed[j + 1], seed[j + 2]];
+      pos.set([x, y, z, x + 0.42, y + 0.62, z], i * 6);
+    }
+    geo.getAttribute('position').needsUpdate = true;
+  };
+  return { lines, step };
 }
 
 function flakeTexture() {
@@ -200,7 +308,13 @@ function frostMaterial(m: THREE.Material) {
 
 /** Full-screen layer: frost ferns creeping in from the edges, and the white of cloud at both ends. */
 function screenLayer() {
-  const u = { uFrost: { value: 0 }, uWhite: { value: 1 }, uAspect: { value: 1.6 } };
+  const u = {
+    uFrost: { value: 0 },
+    uWhite: { value: 1 },
+    uAspect: { value: 1.6 },
+    uRain: { value: 0 },
+    uTime: sky.uTime,
+  };
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
     new THREE.ShaderMaterial({
@@ -210,8 +324,28 @@ function screenLayer() {
       depthWrite: false,
       vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: /* glsl */ `
-        uniform float uFrost, uWhite, uAspect; varying vec2 vUv;
+        uniform float uFrost, uWhite, uAspect, uRain, uTime; varying vec2 vUv;
         ${NOISE}
+        // beads of water on the glass: each cell holds one for a while, most sitting, a few running down
+        vec4 beads(vec2 p, float scale, float share){
+          vec2 g = p * scale;
+          float col = floor(g.x);
+          float runs = step(0.86, h21(vec2(col, 41.0)));
+          g.y += runs * uTime * (0.5 + h21(vec2(col, 7.0))) ;
+          vec2 i = floor(g), f = fract(g) - 0.5;
+          float life = fract(h21(i) + uTime * (0.07 + h21(i + 2.0) * 0.05));
+          float there = step(1.0 - share, h21(i + 9.0));
+          vec2 d = f - (vec2(h21(i + 4.0), h21(i + 6.0)) - 0.5) * 0.45;
+          d.y *= 0.86;
+          float r = (0.06 + h21(i + 5.0) * h21(i + 8.0) * 0.34) * smoothstep(0.0, 0.08, life) * (1.0 - smoothstep(0.75, 1.0, life));
+          float body = (1.0 - smoothstep(r * 0.8, r, length(d))) * there;
+          float rim = smoothstep(r * 0.45, r * 0.95, length(d)) * body;
+          float glint = (1.0 - smoothstep(r * 0.12, r * 0.34, length(d - vec2(-0.3, 0.34) * r))) * body;
+          float below = smoothstep(0.0, 1.0, -d.y / max(r, 0.001)) * body;
+          vec3 c = mix(vec3(0.16, 0.24, 0.26), vec3(0.85, 0.93, 0.92), clamp(below * 0.8 + glint, 0.0, 1.0));
+          float a = clamp(body * 0.14 + rim * 0.26 + below * 0.2 + glint * 0.75, 0.0, 1.0);
+          return vec4(c, a);
+        }
         // distance to the nearest crystal seed, and how far along its spine
         float crystals(vec2 p){
           vec2 i = floor(p), f = fract(p); float best = 1.0;
@@ -238,6 +372,15 @@ function screenLayer() {
           float ice = reach * clamp(0.3 + fern * 0.75 + fern2 * 0.4 + n * 0.2, 0.0, 1.0) * step(0.001, uFrost);
           vec3 col = mix(vec3(0.72, 0.83, 0.95), vec3(0.97, 0.99, 1.0), fern);
           float a = ice * 0.92;
+          if (uRain > 0.001) {
+            // thickest toward the edges, clear enough over the Ark
+            float out_ = 0.12 + smoothstep(0.35, 1.05, e) * 0.88;
+            vec4 b1 = beads(p, 9.0, 0.16), b2 = beads(p + 3.3, 23.0, 0.22);
+            vec4 b = b1.a > b2.a ? b1 : b2;
+            float ba = b.a * uRain * out_;
+            col = mix(col, b.rgb, ba / max(ba + a * (1.0 - ba), 0.001));
+            a = ba + a * (1.0 - ba);
+          }
           col = mix(col, vec3(1.0), uWhite);
           a = max(a, uWhite);
           gl_FragColor = vec4(col, a);
@@ -493,7 +636,8 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
   };
 
   // sky first, so there is something to show while the Ark loads
-  scene.add(skyMesh(), cloudSea());
+  const deck = cloudSea();
+  scene.add(skyMesh(), deck);
   const sunLight = new THREE.DirectionalLight(0xffffff, 3);
   sunLight.position.copy(sunDir).multiplyScalar(50);
   // a soft fill from the camera side, so the shaded flank never goes black
@@ -503,6 +647,17 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
   scene.add(sunLight, fill, hemi);
   const snow = snowField();
   scene.add(snow);
+  const rain = rainField();
+  scene.add(rain.lines);
+  // flights to and from the Drowned City follow the thaw river, seen through breaks in the cloud
+  const overWater = from.rain > 0 || to.rain > 0;
+  const country = overWater ? countryBelow() : null;
+  if (country) {
+    scene.add(country.mesh);
+    (deck.material as THREE.ShaderMaterial).transparent = true;
+    deck.renderOrder = -1;
+  }
+  const landEnds = [C(from.land), C(to.land)];
 
   // reflections baked from the two skies, swapped half way
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -587,6 +742,21 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
       if (a[j + 1] < -BOX.y / 2) a[j + 1] += BOX.y;
     }
     sp.needsUpdate = true;
+
+    const raining = lerp(from.rain, to.rain, smooth(3, 11, t));
+    rain.lines.visible = raining > 0.02;
+    if (rain.lines.visible) {
+      (rain.lines.material as THREE.LineBasicMaterial).opacity = raining * 0.34;
+      rain.step(dt);
+    }
+    layer.u.uRain.value = raining * smooth(1.6, 4, t);
+    if (country) {
+      // opening as the Ark comes down toward the city, or closing again as it climbs away from it
+      const going = to.rain > from.rain;
+      sky.uBreak.value = going ? smooth(2, 9, t) * 0.95 : (1 - smooth(6, 13, t)) * 0.95;
+      country.u.uCity.value = lerp(from.rain, to.rain, smooth(4, 13, t));
+      country.u.uLand.value.copy(landEnds[0]).lerp(landEnds[1], p);
+    }
 
     // the Ark rides the air: a slow heave, a little roll and pitch
     ark.group.position.set(0, -4.6 + Math.sin(t * 0.7) * 0.35, 0);
