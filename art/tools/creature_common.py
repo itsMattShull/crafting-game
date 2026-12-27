@@ -691,3 +691,22 @@ def reach_nose(build, z, bone="neck"):
         else:
             hi = m
     return (lo + hi) / 2
+
+
+def limb(pose, up, low, end, wrist, hint, R=None):
+    """Two bones reaching from their parent for `wrist` (world), the elbow bent toward `hint`, and the end bone turned
+    to R (world) if given. For limbs that are posed, not stood on: see leg() for planted feet."""
+    top = fk(pose, PARENT[up])
+    A = top @ HEADS[up]
+    la, lb = (HEADS[low] - HEADS[up]).length, (HEADS[end] - HEADS[low]).length
+    d = Vector(wrist) - A
+    length = max(abs(la - lb) + 0.004, min(d.length, (la + lb) * 0.997))
+    dn = d.normalized()
+    pole = Vector(hint)
+    pole = (pole - dn * pole.dot(dn)).normalized()
+    x = (la * la - lb * lb + length * length) / (2 * length)
+    elbow = A + dn * x + pole * math.sqrt(max(0.0, la * la - x * x))
+    point(pose, up, HEADS[low] - HEADS[up], elbow - A)
+    point(pose, low, HEADS[end] - HEADS[low], A + dn * length - elbow)
+    if R is not None:
+        face(pose, end, R)
