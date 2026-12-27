@@ -1,7 +1,7 @@
 /**
  * The Seed Ark in the running game: where it stands, its collision, the walk-in cabin you can use things in, and the
- * cinematics (lifting off, landing, and the hop onto a newly built platform). The crossing between the two is drawn
- * by crossing.worker.ts while the next zone loads.
+ * cinematics (lifting off, the approach over the Drowned City, landing, and the hop onto a newly built platform).
+ * The crossing between lifting off and arriving is drawn by crossing.worker.ts while the next zone loads.
  */
 import * as THREE from 'three';
 import { ArkModel, arkSolids, LANDED } from '../render/ark';
@@ -11,10 +11,11 @@ import {
   ARK_RAMP_AT,
   CABIN,
   CABIN_STAND,
-  PLATFORM_CONSOLE,
+  PLATFORM_SITES,
   arkHere,
   arkSpot,
   inArkCabin,
+  platformOf,
   travelOf,
   type Spot,
   type TravelWorld,
@@ -23,7 +24,8 @@ import { ZONES, zoneOf, type ZoneId } from '../sim/zone';
 import { CROSS_SECONDS, type Crossing, type Veil } from './crossing';
 import { Puffs } from './puffs';
 import { FLIGHT_LOOKS } from './looks';
-import { FrostPad } from './frost-pad';
+import { LandingPad } from './landing-pad';
+import { APPROACH_SECONDS, approachPose, finalLeg } from './drowned-approach';
 
 export type ArkTarget = 'hold' | 'chart' | 'ramp' | 'platform';
 
@@ -50,6 +52,12 @@ export interface ArkSceneHooks {
 
 const LAUNCH_END = 10.1;
 const LAND_TIME = 7;
+/** Coming in over Lowmarket takes a little longer than dropping straight down. */
+const DROWNED_LAND_TIME = 9;
+/** How long Space is held to skip the approach. */
+const SKIP_HOLD = 0.7;
+/** The thickest the haze gets while flying in, so the tower and the city read from hundreds of metres off. */
+const APPROACH_HAZE = 0.0017;
 const LAND_HEIGHT = 70;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -58,12 +66,18 @@ const ramp = (a: number, b: number, t: number) => {
   return v * v * (3 - 2 * v);
 };
 
-type State = 'idle' | 'launch' | 'crossing' | 'landing' | 'hop';
+type State = 'idle' | 'launch' | 'crossing' | 'approach' | 'landing' | 'hop';
 
 export class ArkScene {
   readonly ark: ArkModel;
   private puffs = new Puffs();
-  private pad: FrostPad | null = null;
+  /** water thrown off a wet deck (the Drowned City) */
+  private spray = new Puffs({ gravity: 11, lift: 8, size: 0.26, grow: 0.3, alpha: 0.9, life: 0.7 });
+  private pad: LandingPad | null = null;
+  private heading = 0;
+  private shot = -1;
+  private spaceHeld = -1;
+  private hint: HTMLElement;
   private state: State = 'idle';
   private t = 0;
   private to: ZoneId = 'basin';
@@ -86,20 +100,38 @@ export class ArkScene {
   ) {
     this.ark = new ArkModel(base);
     this.ark.group.visible = false;
-    hooks.scene.add(this.ark.group, this.puffs.points);
+    hooks.scene.add(this.ark.group, this.puffs.points, this.spray.points);
     void this.ark.load().catch((e) => console.warn('seed ark failed to load', e));
-    if (zoneOf(hooks.world) === 'frost') {
-      this.pad = new FrostPad(base, hooks.world, hooks.ground, hooks.physics);
+    const site = PLATFORM_SITES[zoneOf(hooks.world)];
+    if (site) {
+      this.pad = new LandingPad(base, hooks.world, site, hooks.ground, hooks.physics);
       hooks.scene.add(this.pad.group);
     }
     this.card = document.createElement('div');
     this.card.id = 'zone-card';
-    document.body.appendChild(this.card);
+    this.hint = document.createElement('div');
+    this.hint.id = 'approach-skip';
+    this.hint.innerHTML = 'Hold Space to skip<i></i>';
+    this.hint.hidden = true;
+    document.body.append(this.card, this.hint);
   }
+
+  private onSpace = (e: KeyboardEvent) => {
+    if (e.code !== 'Space' || e.repeat) return;
+    e.preventDefault();
+    this.spaceHeld = e.type === 'keydown' ? 0 : -1;
+  };
 
   /** The screen belongs to a cinematic: no control, no survival, no HUD. */
   get busy(): boolean {
     return this.state !== 'idle';
+  }
+  /** A ceiling on the fog's density this frame (the air is clear for the flight in). */
+  get hazeCap(): number {
+    if (this.state === 'approach') return APPROACH_HAZE;
+    if (this.state !== 'landing' || !this.drowned) return Infinity;
+    // thickening back to the zone's own as the Ark settles
+    return APPROACH_HAZE + 0.03 * ramp(this.landTime * 0.45, this.landTime + 2, this.t);
   }
   /** The crossing covers the game completely (nothing underneath needs drawing). */
   get covered(): boolean {
@@ -108,6 +140,12 @@ export class ArkScene {
 
   private get frost() {
     return zoneOf(this.hooks.world) === 'frost';
+  }
+  private get drowned() {
+    return zoneOf(this.hooks.world) === 'drowned';
+  }
+  private get landTime() {
+    return this.drowned ? DROWNED_LAND_TIME : LAND_TIME;
   }
   private get look() {
     return FLIGHT_LOOKS[zoneOf(this.hooks.world)];
@@ -152,9 +190,10 @@ export class ArkScene {
   aim(eye: THREE.Vector3, fwd: THREE.Vector3): ArkTarget | null {
     if (this.busy) return null;
     const w = this.hooks.world;
-    if (this.frost) {
+    const site = PLATFORM_SITES[zoneOf(w)];
+    if (site) {
       const p = this.hooks.player();
-      if (Math.hypot(p.x - PLATFORM_CONSOLE.x, p.z - PLATFORM_CONSOLE.z) < 2.4) return 'platform';
+      if (Math.hypot(p.x - site.console.x, p.z - site.console.z) < 2.4) return 'platform';
     }
     if (!this.inCabin()) return null;
     const s = arkSpot(w);
@@ -185,7 +224,8 @@ export class ArkScene {
     if (target === 'hold') return 'E  Open the Seed Ark hold';
     if (target === 'chart') return 'E  Flight chart';
     if (target === 'ramp') return 'E  Open the ramp';
-    return travelOf(this.hooks.world).platform.built ? 'E  Flight chart' : 'E  Landing platform';
+    const built = platformOf(travelOf(this.hooks.world), zoneOf(this.hooks.world)).built;
+    return built ? 'E  Flight chart' : 'E  Landing platform';
   }
 
   openRamp() {
@@ -228,6 +268,7 @@ export class ArkScene {
     this.to = to;
     this.placeCamera();
     this.puffs.setColor(this.look.dust);
+    this.spray.setColor(0xd4e8ea);
     this.enter('launch');
     this.veil.set(1, 'black', 0.35);
   }
@@ -241,6 +282,7 @@ export class ArkScene {
     this.boardPlayer();
     this.placeCamera();
     this.puffs.setColor(this.look.dust);
+    this.spray.setColor(0xd4e8ea);
     this.enter('crossing');
     this.crossing = crossing;
     if (travelOf(this.hooks.world).flights <= 1) this.cues.add('first');
@@ -256,8 +298,30 @@ export class ArkScene {
     this.veil.set(1, 'white');
     this.crossing?.dispose();
     this.crossing = null;
-    this.enter('landing');
+    if (this.drowned) this.startApproach();
+    else this.enter('landing');
     this.veil.set(0, 'white', 1.6);
+  }
+
+  /** The Drowned City is seen on the way down: the sea gates, the Signal Tower and the drowned towers first. */
+  private startApproach() {
+    this.shot = -1;
+    this.spaceHeld = -1;
+    this.enter('approach');
+    // a later visit may skip on to the landing
+    if (travelOf(this.hooks.world).flights > 1) {
+      addEventListener('keydown', this.onSpace, true);
+      addEventListener('keyup', this.onSpace, true);
+      this.hint.hidden = false;
+    }
+  }
+
+  private endApproach() {
+    removeEventListener('keydown', this.onSpace, true);
+    removeEventListener('keyup', this.onSpace, true);
+    this.hint.hidden = true;
+    this.placeCamera();
+    this.enter('landing');
   }
 
   /** The platform has just been finished: the Ark hops across from the old deck to it. */
@@ -281,7 +345,13 @@ export class ArkScene {
     let dz = 0.75;
     let lookX = s.x;
     let lookZ = s.z;
-    if (!this.frost) {
+    const basin = zoneOf(this.hooks.world) === 'basin';
+    if (this.drowned) {
+      // from the south-east, watching it come in from over Lowmarket with the city beyond
+      dx = 0.8;
+      dz = 0.65;
+    }
+    if (basin) {
       const near = [...this.hooks.world.structures, ...this.hooks.world.machines].filter(
         (o) => Math.hypot(o.x - s.x, o.z - s.z) < 220,
       );
@@ -298,7 +368,7 @@ export class ArkScene {
       lookZ = s.z + (base.z - s.z) * 0.06;
     }
     let len = Math.hypot(dx, dz) || 1;
-    if (!this.frost) {
+    if (basin) {
       // the Launch Platform's gantry tower stands north of the deck: keep it out of the shot
       const fromNorth = Math.atan2(dx / len, -dz / len);
       const clear = 0.75;
@@ -363,6 +433,8 @@ export class ArkScene {
     let hum = 0;
     let wind = 0;
     let rate = 1;
+    let rain = 0;
+    let yaw = 0;
 
     if (this.state === 'idle') {
       const step = dt / 1.7;
@@ -388,8 +460,10 @@ export class ArkScene {
       hum = 0.25 + 0.75 * ramp(1.3, 3.5, t);
       rate = 0.8 + 0.35 * ramp(1.3, 4, t);
       wind = ramp(4, 9, t) * 0.7;
-      if (t > 2.2 && y - s.y < 14)
+      if (t > 2.2 && y - s.y < 14) {
         this.puffs.stream(dt, 150 * ramp(2.2, 3.3, t), s.x, s.y + 0.1, s.z, 4.5, 9);
+        if (this.drowned) this.spray.stream(dt, 240 * ramp(2.2, 3.3, t), s.x, s.y + 0.1, s.z, 4.5, 7);
+      }
       this.cue('go', LAUNCH_END, () => this.hooks.depart(this.to));
     } else if (this.state === 'crossing') {
       y += LAND_HEIGHT;
@@ -398,9 +472,13 @@ export class ArkScene {
       hum = 0.55;
       rate = 0.95;
       wind = 0.25 + 0.6 * ramp(1, 10, t);
-      this.cue('creak', 6.5, () => this.hooks.play('ark-creak', 0.8));
+      // the hull creaks with ice only where it is cold; rain sets in toward the Drowned City
+      if (this.frost) {
+        this.cue('creak', 6.5, () => this.hooks.play('ark-creak', 0.8));
+        this.cue('creak2', 11, () => this.hooks.play('ark-creak', 0.6, 0.85));
+      }
       this.cue('radio', 3.9, () => this.hooks.play('radio-call', 0.9));
-      this.cue('creak2', 11, () => this.hooks.play('ark-creak', 0.6, 0.85));
+      if (this.drowned) rain = ramp(3, 9, t);
       const c = this.crossing?.state.failed ? null : this.crossing;
       if (this.ready && !this.cues.has('first') && t > 3 && !this.skipOffered) {
         this.skipOffered = true;
@@ -409,29 +487,74 @@ export class ArkScene {
       if (c?.state.white) this.land();
       else if (this.ready && t >= (c ? CROSS_SECONDS : 3))
         this.cue('finish', 0, () => (c ? c.finish() : this.land()));
+    } else if (this.state === 'approach') {
+      const a = approachPose(t);
+      if (a.shot !== this.shot) {
+        this.shot = a.shot;
+        if (a.shot > 0) this.veil.set(0, 'black', 0.35);
+      }
+      // dip between shots and into the landing
+      if (a.left < 0.25) this.cue(`dip${a.shot}`, 0, () => this.veil.set(1, 'black', 0.22));
+      [x, y, z] = a.ark;
+      yaw = a.yaw;
+      this.camPos.set(...a.camera);
+      this.camLook.set(...a.look);
+      visible = true;
+      Object.assign(pose, { ramp: 0, legs: 1, tilt: 1, spin: 24 });
+      hum = 0.6;
+      wind = 0.55;
+      rain = 0.85;
+      if (this.spaceHeld >= 0) this.spaceHeld += dt;
+      (this.hint.lastElementChild as HTMLElement).style.transform =
+        `scaleX(${clamp01(this.spaceHeld / SKIP_HOLD)})`;
+      if (t >= APPROACH_SECONDS || this.spaceHeld >= SKIP_HOLD) {
+        this.endApproach();
+        this.veil.set(1, 'black');
+        this.veil.set(0, 'black', 0.5);
+        // this frame is the landing's first: hold the Ark where that starts
+        const start = finalLeg(1);
+        x = s.x + start.x;
+        y = s.y + LAND_HEIGHT;
+        z = s.z + start.z;
+        yaw = start.yaw;
+      }
     } else if (this.state === 'landing') {
-      const left = clamp01(1 - t / LAND_TIME);
+      const land = this.landTime;
+      const left = clamp01(1 - t / land);
       const h = LAND_HEIGHT * Math.pow(left, 2.1);
       y += h;
+      if (this.drowned) {
+        const leg = finalLeg(left);
+        x += leg.x;
+        z += leg.z;
+        yaw = leg.yaw;
+        rain = 0.7;
+      }
       visible = true;
       pose.ramp = 0;
       pose.legs = clamp01((h - 1.5) / 13);
-      pose.tilt = 1 - ramp(LAND_TIME + 0.4, LAND_TIME + 1.6, t);
-      pose.spin = 24 * (1 - ramp(LAND_TIME, LAND_TIME + 1.7, t));
-      hum = 0.85 * (1 - ramp(LAND_TIME, LAND_TIME + 1.5, t));
-      rate = 1.05 - 0.3 * ramp(LAND_TIME - 2, LAND_TIME + 1.5, t);
+      pose.tilt = 1 - ramp(land + 0.4, land + 1.6, t);
+      pose.spin = 24 * (1 - ramp(land, land + 1.7, t));
+      hum = 0.85 * (1 - ramp(land, land + 1.5, t));
+      rate = 1.05 - 0.3 * ramp(land - 2, land + 1.5, t);
       wind = 0.5 * left;
-      if (h < 16 && t < LAND_TIME + 0.2)
+      if (h < 16 && t < land + 0.2) {
         this.puffs.stream(dt, 190 * (1 - h / 16), s.x, s.y + 0.1, s.z, 4.5, 8);
-      if (t < LAND_TIME + 1.7)
-        this.cue('thud', LAND_TIME, () => {
+        if (this.drowned) this.spray.stream(dt, 320 * (1 - h / 16), x, s.y + 0.1, z, 4.5, 7);
+      }
+      if (t < land + 1.7)
+        this.cue('thud', land, () => {
           this.hooks.play('ark-land', 1);
           this.puffs.burst(s.x, s.y + 0.1, s.z, 4.5, 160, 13);
+          if (this.drowned) {
+            this.hooks.play('ark-splash', 0.9);
+            this.spray.burst(s.x, s.y + 0.1, s.z, 4.5, 360, 10);
+          }
           this.shake = 0.22;
         });
-      if (t < LAND_TIME + 2.4) this.cue('dip', LAND_TIME + 1.8, () => this.veil.set(1, 'black', 0.4));
+      if (t < land + 2.4) this.cue('dip', land + 1.8, () => this.veil.set(1, 'black', 0.4));
       else this.veil.set(1, 'black');
-      this.cue('aboard', LAND_TIME + 2.25, () => this.cut());
+      this.cue('aboard', land + 2.25, () => this.cut());
     } else {
       // hop
       const from = this.hopFrom;
@@ -470,12 +593,15 @@ export class ArkScene {
 
     this.ark.group.visible = visible;
     this.ark.group.position.set(x, y, z);
+    this.heading = yaw;
+    this.ark.group.rotation.y = this.heading;
     this.ark.setIce(this.frost);
     this.ark.setCabinVisible(Math.hypot(view.x - x, view.z - z) < 34);
     this.ark.update(now, dt, night);
     this.pad?.update(this.hooks.world, this.state === 'hop' ? this.t : 99);
     this.hooks.sustain('ark-hum', hum * 0.8, rate);
     this.hooks.sustain('ark-wind', wind * 0.7);
+    this.hooks.sustain('ark-rain', rain * 0.7);
     this.shake = Math.max(0, this.shake - dt * 0.45);
   }
 
@@ -483,8 +609,9 @@ export class ArkScene {
   view(camera: THREE.PerspectiveCamera, now: number): boolean {
     const outside =
       this.state === 'crossing' ||
+      this.state === 'approach' ||
       (this.state === 'launch' && this.t >= 0.4) ||
-      (this.state === 'landing' && this.t < LAND_TIME + 2.25) ||
+      (this.state === 'landing' && this.t < this.landTime + 2.25) ||
       (this.state === 'hop' && this.t >= 0.3);
     const fov = outside ? 55 : 72;
     if (camera.fov !== fov) {
@@ -495,11 +622,14 @@ export class ArkScene {
     camera.position.copy(this.camPos);
     const g = this.ark.group.position;
     const look = this.camLook.clone();
-    if (this.state !== 'hop') {
-      // follow the climb: tilt after the Ark and drift up a little with it
-      const rise = Math.max(0, g.y - this.spot().y);
+    if (this.state !== 'hop' && this.state !== 'approach') {
+      // follow the Ark: tilt after the climb and drift up a little with it, and turn after it on its way in
+      const s = this.spot();
+      const rise = Math.max(0, g.y - s.y);
       camera.position.y += rise * 0.2;
       look.y += rise * 0.86;
+      look.x += (g.x - s.x) * 0.86;
+      look.z += (g.z - s.z) * 0.86;
     }
     if (this.shake > 0) {
       camera.position.y += Math.sin(now * 53) * this.shake * 0.5;
@@ -512,5 +642,6 @@ export class ArkScene {
   /** Dust and snow, after the camera has been placed. */
   drawEffects(dt: number, viewHeight: number, camera: THREE.PerspectiveCamera) {
     this.puffs.update(dt, viewHeight, camera.fov);
+    this.spray.update(dt, viewHeight, camera.fov);
   }
 }

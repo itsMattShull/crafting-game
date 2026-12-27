@@ -1353,6 +1353,43 @@ body.perf-detail #hud #stats {
   font: 500 11px system-ui;
   opacity: 0.8;
 }
+.tc-river {
+  fill: none;
+  stroke: rgba(127, 190, 230, 0.55);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+.tc-place[data-course] {
+  cursor: pointer;
+}
+.tc-place circle.hit {
+  fill: transparent;
+}
+.tc-place[data-course]:hover circle:not(.hit) {
+  fill: #8ff0d8;
+}
+.tc-courses {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.tc-pick {
+  flex: 1;
+  padding: 7px 10px;
+  border: 1px solid rgba(190, 225, 255, 0.28);
+  border-radius: 8px;
+  background: rgba(190, 225, 255, 0.07);
+  color: #f2f8ff;
+  font: 600 14px system-ui;
+  cursor: pointer;
+}
+.tc-pick[aria-pressed='true'] {
+  border-color: #8ff0d8;
+  background: rgba(143, 240, 216, 0.2);
+}
+.tc-pick:hover {
+  filter: brightness(1.25);
+}
 .tc-dest {
   display: flex;
   align-items: baseline;
@@ -1390,11 +1427,30 @@ body.perf-detail #hud #stats {
 }
 
 /* ---- flights: cinematics show only the view; a title card on arrival ---- */
-body.cinematic > *:not(#game):not(#crossing):not(#flight-veil):not(#zone-card) {
+body.cinematic > *:not(#game):not(#crossing):not(#flight-veil):not(#zone-card):not(#approach-skip) {
   visibility: hidden !important;
 }
 body.cinematic {
   cursor: none;
+}
+#approach-skip {
+  position: fixed;
+  top: 28px;
+  right: 36px;
+  z-index: 42;
+  pointer-events: none;
+  color: #fff;
+  font: 600 16px system-ui;
+  text-align: right;
+  text-shadow: 0 1px 8px rgba(8, 18, 36, 0.8);
+}
+#approach-skip i {
+  display: block;
+  height: 4px;
+  margin-top: 6px;
+  background: #8ff0d8;
+  transform: scaleX(0);
+  transform-origin: left;
 }
 #zone-card {
   position: fixed;

@@ -14,6 +14,10 @@ export interface ZoneLook {
   snow: number;
   /** 0..1: rime on the hull and frost on the view */
   rime: number;
+  /** 0..1: rain in the air and beading on the view */
+  rain: number;
+  /** what shows through a break in the cloud on a flight over water: the land's colour */
+  land: number;
   /** where the zone sits on the crossing's chart (360 x 190) and its dot */
   chart: { x: number; y: number; color: string };
   /** the heading while flying here */
@@ -33,6 +37,8 @@ export const FLIGHT_LOOKS: Record<ZoneId, ZoneLook> = {
     light: { sun: 3.2, environment: 0.9, hemisphere: 1.1, exposure: 1 },
     snow: 0,
     rime: 0,
+    rain: 0,
+    land: 0xa9784c,
     chart: { x: 62, y: 132, color: '#e0a860' },
     heading: 'Flying home to the Dust Basin',
     call: {
@@ -48,7 +54,9 @@ export const FLIGHT_LOOKS: Record<ZoneId, ZoneLook> = {
     light: { sun: 2.1, environment: 0.65, hemisphere: 0.6, exposure: 0.9 },
     snow: 1,
     rime: 1,
-    chart: { x: 292, y: 56, color: '#a8d8ff' },
+    rain: 0,
+    land: 0xd3dfec,
+    chart: { x: 292, y: 110, color: '#a8d8ff' },
     heading: 'Crossing to the Frost Spine',
     call: {
       from: 'RECORDED CALL · FROST SPINE MAST',
@@ -59,14 +67,20 @@ export const FLIGHT_LOOKS: Record<ZoneId, ZoneLook> = {
   },
   drowned: {
     name: 'Drowned City',
-    sky: { zenith: 0x3d5866, horizon: 0xa9bdb4, sun: 0xfff0d8, cloudLit: 0xd8e0d6, cloudShade: 0x586a6c },
-    light: { sun: 2.3, environment: 0.75, hemisphere: 0.8, exposure: 0.92 },
+    sky: { zenith: 0x27495c, horizon: 0x9dbcae, sun: 0xffedc4, cloudLit: 0xd2ddcf, cloudShade: 0x47625f },
+    light: { sun: 2.3, environment: 0.75, hemisphere: 0.8, exposure: 0.95 },
     snow: 0,
     rime: 0,
-    chart: { x: 236, y: 36, color: '#7fd0c2' },
+    rain: 1,
+    land: 0x55724f,
+    // north-west of the Frost Spine: the thaw river runs from there into the city
+    chart: { x: 184, y: 56, color: '#6fd6c4' },
     heading: 'Crossing to the Drowned City',
-    call: { from: 'RECORDED CALL', text: '' },
-    dust: 0xd8ecec,
-    arrival: 'The sunken city. The water rises and falls.',
+    call: {
+      from: 'RECORDED CALL · WARDEN 3',
+      text: '“Nine, it’s Three. Set down on the ferry yard. It’s dry. Nothing below it is.”',
+    },
+    dust: 0xdcefee,
+    arrival: 'The sunken city. The water is foul: stay out of it.',
   },
 };

@@ -1429,6 +1429,54 @@ const interaction: SoundDef[] = [
     },
   },
   {
+    id: 'ark-rain',
+    category: 'Vehicles',
+    title: 'Rain on the hull',
+    desc: 'Steady rain on the envelope and cabin glass, with single fat drops ticking off the plating.',
+    loop: true,
+    make: () => {
+      const n = 6;
+      const rng = new Rng(81);
+      const out = D.bp(D.white(n, new Rng(82)), 3200, 0.5);
+      D.mul(out, (t) => 0.55 + 0.08 * sinLfo(t, 0.5) + 0.05 * sinLfo(t, 1.7, 2));
+      D.mixInto(out, D.lp(D.pink(n, new Rng(83)), 700), 0, 0.5);
+      for (let i = 0; i < 90; i++)
+        D.mixInto(
+          out,
+          D.bell(rng.range(900, 2600), 0.05, 0.03, [1, 2.2], [1, 0.3]),
+          rng.range(0, n - 0.1),
+          rng.range(0.04, 0.16),
+        );
+      return finishLoop(out, 0.4);
+    },
+  },
+  {
+    id: 'ark-splash',
+    category: 'Vehicles',
+    title: 'Spray off a wet deck',
+    desc: 'The fans flinging standing water off the deck as the Ark sets down.',
+    make: () => {
+      const n = 2;
+      const out = D.bp(D.white(n, new Rng(84)), (t) => 3000 - 1100 * Math.min(1, t), 0.6);
+      D.mul(out, (t) => Math.min(1, t / 0.05) * Math.exp(-t * 2.4));
+      D.mixInto(
+        out,
+        D.mul(D.lp(D.pink(n, new Rng(85)), 900), (t) => Math.min(1, t / 0.1) * Math.exp(-t * 3)),
+        0,
+        0.7,
+      );
+      const rng = new Rng(86);
+      for (let i = 0; i < 40; i++)
+        D.mixInto(
+          out,
+          D.bell(rng.range(1200, 4200), 0.04, 0.025, [1], [1]),
+          rng.range(0.25, 1.6),
+          rng.range(0.03, 0.12),
+        );
+      return finishShot(out, 0.65, 0.3);
+    },
+  },
+  {
     id: 'radio-call',
     category: 'UI & feedback',
     title: 'Radio recording',

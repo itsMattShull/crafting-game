@@ -92,7 +92,8 @@ import { setActiveZone, zoneOf, type ZoneId } from './zone';
 import {
   ARK_HOLD,
   ARK_HOLD_SLOTS,
-  PLATFORM_COST,
+  PLATFORM_SITES,
+  platformRecord,
   REFIT_COST,
   arkHere,
   canLaunch,
@@ -183,7 +184,7 @@ export interface WorldState {
   away?: Partial<Record<ZoneId, ZoneState>>;
   /** Blueprints unlocked in a zone already left (recipe keys and craft ids): they stay unlocked everywhere. */
   blueprints?: string[];
-  /** Flights of the Seed Ark: where it stands, its refit and the Frost Spine platform (sim/travel.ts). */
+  /** Flights of the Seed Ark: where it stands, its refit and the landing platforms (sim/travel.ts). */
   travel?: TravelState;
 }
 
@@ -403,7 +404,7 @@ export type Command =
   | { type: 'arriveArk' }
   /** Hand over refit parts from the pack and the Ark's hold; the last one fits the Ark out to leave again. */
   | { type: 'refitArk' }
-  /** Hand over materials from the pack for the Frost Spine landing platform; the last one finishes it. */
+  /** Hand over materials from the pack for this zone's landing platform; the last one finishes it. */
   | { type: 'deliverPlatform' }
   /** E on Glimmer: take what it carries, else stroke it (again for a belly rub). */
   | { type: 'shearPuff'; id: number; index: number }
@@ -891,15 +892,16 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       return given > 0;
     }
     case 'deliverPlatform': {
-      const t = travelState(state);
-      if (zoneOf(state) !== 'frost' || t.platform.built) return false;
+      const site = PLATFORM_SITES[zoneOf(state)];
+      const pad = site && platformRecord(travelState(state), zoneOf(state));
+      if (!site || !pad || pad.built) return false;
       let given = 0;
-      for (const [k, n] of Object.entries(missingOf(PLATFORM_COST, t.platform.delivered))) {
+      for (const [k, n] of Object.entries(missingOf(site.cost, pad.delivered))) {
         const got = takeFromPack(state, k, n);
-        if (got > 0) t.platform.delivered[k] = (t.platform.delivered[k] ?? 0) + got;
+        if (got > 0) pad.delivered[k] = (pad.delivered[k] ?? 0) + got;
         given += got;
       }
-      if (!Object.keys(missingOf(PLATFORM_COST, t.platform.delivered)).length) t.platform.built = true;
+      if (!Object.keys(missingOf(site.cost, pad.delivered)).length) pad.built = true;
       return given > 0;
     }
     case 'deliverArk': {
