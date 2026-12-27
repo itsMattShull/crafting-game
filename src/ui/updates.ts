@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The Pumphouse log now says how to find the Bone Orchard: southeast of the Vault, toward the morning sun.',
   'Fewer freezes and smoother flights: first opening the construction or pause menu, the first weeds in the Drowned City, your first Grass Spreader ring and walking out after landing stall far less. Loading takes a little longer.',
   'Two new companions in the Drowned City. Build a Skerry Haul-out for a seal that dives for salvage and slaps the water over sunken crates, or a Skimsail Roost for a glider that leaps and sails like a flying squirrel, pads after you like a cat, comes to your whistle (V), puts your things away in the lockers near its roost and flies back to you.',
   'Go inside eight places in the Drowned City, from the Ferry Terminal to the Signal Tower: rooftop walks, sunken halls, finds and three new Warden logs that open the way to the Glass Flats.',

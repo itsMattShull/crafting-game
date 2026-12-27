@@ -41,7 +41,8 @@ export const WARDEN_LOGS: WardenLog[] = [
     body: [
       'Day 41. Got pump two turning for most of an hour before the bearings seized. There is water under the basin. A lot of it. The old reservoir never drained, it just sank out of reach.',
       'That water will not come back up for one Warden with a wrench. The whole basin has to come alive first, and that means machines. Lots of them.',
-      'Warden 3 has gone east to the old orchard to try the seed stock in real ground. If you are reading this, look for their camp among the dead trees. They keep the spare Annex key with them.',
+      'Warden 3 has gone out to the old orchard to try the seed stock in real ground. From the Vault it lies southeast: walk toward the morning sun, bear a little south, and keep on until you see dead trees standing in rows.',
+      'If you are reading this, look for their camp there. They keep the spare Annex key with them.',
     ],
   },
   {
