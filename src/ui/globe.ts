@@ -5,8 +5,8 @@ import { GLOBE_ZONES, zoneDirection } from './globe-zones';
 /**
  * The start menu's planet: a turning globe drawn behind the menu, off to the right. Each zone of the game is its own
  * part of the world, and each shows how far the saved world has restored it: 0 is dust, dry sea beds and a brown
- * haze; 1 is blue water, green land, white cloud and a blue sky rim. The Frost Spine starts as ice and thaws. Zones
- * not built yet stay dust. Fully procedural (no textures) so it costs nothing to download.
+ * haze; 1 is blue water, green land, white cloud and a blue sky rim. The Frost Spine starts as ice and thaws, the
+ * Drowned City starts under water and drains. Zones not built yet stay dust. Fully procedural (no textures) so it costs nothing to download.
  */
 const NOISE = /* glsl */ `
 vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
@@ -42,6 +42,7 @@ const N = GLOBE_ZONES.length;
 const SPIN = 0.078;
 const FROST = GLOBE_ZONES.findIndex((z) => z.id === 'frost');
 const BASIN = GLOBE_ZONES.findIndex((z) => z.id === 'basin');
+const DROWNED = GLOBE_ZONES.findIndex((z) => z.id === 'drowned');
 
 /** Which zone a point of the planet belongs to, and how restored it is there. `p` is in the planet's own frame. */
 const ZONE_GLSL = /* glsl */ `
@@ -139,6 +140,46 @@ void main(){
     vec3 spine = mix(frozen, thawed, melt);
     col = mix(col, spine, frost);
     shine = mix(shine, coast * mix(0.35, 1.0, melt), frost);
+  }
+
+  // the Drowned City: a flooded coast with a city grid standing in it, which drains and greens
+  float drowned = w[${DROWNED}];
+  if(drowned > 0.005){
+    float td = uT[${DROWNED}];
+    vec3 c = uZone[${DROWNED}];
+    vec3 east = normalize(cross(vec3(0.0, 1.0, 0.0), c));
+    vec3 north = cross(c, east);
+    vec2 uv = vec2(dot(p, east), dot(p, north)) * 31.0;
+    float level = mix(0.17, -0.09, smoothstep(0.05, 0.8, td));
+    float flood = 1.0 - smoothstep(level - 0.014, level + 0.014, e + (detail - 0.5) * 0.06);
+    float back = 1.0 - smoothstep(td * 1.18 - 0.16, td * 1.18 - 0.02, order);
+    vec3 silt = mix(vec3(0.27, 0.25, 0.17), vec3(0.40, 0.37, 0.26), detail);
+    vec3 green = mix(vec3(0.27, 0.43, 0.18), vec3(0.10, 0.27, 0.13), wet * wet);
+    vec3 ground = mix(silt, green, back);
+    ground = mix(ground, vec3(0.52, 0.49, 0.42), smoothstep(0.45, 0.65, e));
+    vec3 murk = mix(vec3(0.10, 0.17, 0.13), vec3(0.17, 0.25, 0.19), detail);
+    vec3 clear = mix(vec3(0.05, 0.27, 0.38), vec3(0.02, 0.10, 0.22), smoothstep(0.0, 0.3, level - e));
+    vec3 city = mix(ground, mix(murk, clear, smoothstep(0.2, 0.8, td)), flood);
+    // blocks and towers, thickest at the old centre, standing clear of the water
+    float town = 1.0 - smoothstep(4.5, 8.0, length(uv) + bend.x * 4.0);
+    if(town > 0.0 && dot(p, c) > 0.0){
+      vec2 cell = floor(uv), f = fract(uv);
+      float r = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+      float r2 = fract(r * 41.7);
+      float lot = step(0.18, f.x) * step(f.x, 0.5 + 0.34 * r2) * step(0.18, f.y) * step(f.y, 0.84 - 0.3 * r) * step(0.3, r);
+      float street = 1.0 - step(0.14, f.x) * step(0.14, f.y);
+      city = mix(city, vec3(0.30, 0.29, 0.26), street * town * (1.0 - flood) * 0.75);
+      vec3 roof = r2 < 0.33 ? vec3(0.50, 0.24, 0.16) : r2 < 0.55 ? vec3(0.18, 0.38, 0.40) : r2 < 0.8 ? vec3(0.60, 0.53, 0.38) : vec3(0.42, 0.43, 0.45);
+      roof = mix(mix(roof, vec3(0.3, 0.3, 0.26), 0.35), roof, td);
+      city = mix(city, roof, lot * town);
+      // long shadows from the tallest
+      city *= 1.0 - 0.35 * step(0.82, r) * (1.0 - lot) * step(f.x, 0.3) * town;
+    }
+    // the sea wall on its western side
+    float wall = smoothstep(0.32, 0.12, abs(uv.x + 8.4 + sin(uv.y * 0.42) * 0.7)) * (1.0 - smoothstep(5.8, 7.4, abs(uv.y))) * step(0.6, abs(uv.y + 1.5));
+    city = mix(city, vec3(0.64, 0.61, 0.52), wall * step(0.0, dot(p, c)));
+    col = mix(col, city, drowned);
+    shine = mix(shine, flood * mix(0.3, 0.9, td), drowned);
   }
 
   // a thin line along the borders
