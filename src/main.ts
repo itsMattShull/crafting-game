@@ -160,6 +160,9 @@ import {
   REFIT_COST,
   arkHere,
   arkSpot,
+  drownedVisited,
+  openCourses,
+  platformOf,
   canLaunch,
   freshTravel,
   inArkCabin,
@@ -321,7 +324,8 @@ if (loadedSave) {
       Object.assign(world.travel, {
         flights: Number(params.get('arrive')) || 1,
         spent: true,
-        pending: zoneOf(world) === 'frost' ? 'basin' : 'frost',
+        // ?from= picks the zone flown from
+        pending: (params.get('from') as ZoneId | null) ?? (zoneOf(world) === 'basin' ? 'frost' : 'basin'),
       });
   }
 }
@@ -1315,15 +1319,24 @@ function nestStatus(m: Machine): string {
   const treat = p.boost > 0 ? ` · treat lasts ${Math.ceil(p.boost / 60)} min` : '';
   return `${n} of ${NEST_SLOTS} finds · ${doing}${treat}`;
 }
+/** The course set on the Ark's chart; until one is picked, the newest place there is to go. */
+let course: ZoneId | null = null;
+function chartCourse(): ZoneId {
+  const open = openCourses(world);
+  if (course && open.includes(course)) return course;
+  if (open.includes('drowned') && !drownedVisited(world)) return 'drowned';
+  return open.includes('basin') ? 'basin' : 'frost';
+}
 const travelScreen = createTravelScreen({
   ...overlayHooks,
   chart: () => {
     const t = travelOf(world);
     const hold = world.containers[ARK_HOLD] ?? {};
-    const dest: ZoneId = frost ? 'basin' : 'frost';
+    const dest = chartCourse();
     return {
       here: zone,
       dest,
+      courses: openCourses(world),
       checks: launchChecks(world, dest, inventorySlots(world.player)),
       refit:
         t.flights > 0 && t.spent
@@ -1335,8 +1348,9 @@ const travelScreen = createTravelScreen({
     };
   },
   platform: () => ({
-    rows: rowsOf(PLATFORM_COST, travelOf(world).platform.delivered, (id) => world.items[id] ?? 0),
+    rows: rowsOf(PLATFORM_COST, platformOf(travelOf(world), zone).delivered, (id) => world.items[id] ?? 0),
   }),
+  choose: (to) => (course = to),
   refit: () => {
     const ok = applyCommand(world, { type: 'refitArk' });
     if (ok) {
@@ -1349,7 +1363,7 @@ const travelScreen = createTravelScreen({
     const from = arkSpot(world);
     if (!applyCommand(world, { type: 'deliverPlatform' })) return;
     audio.play('place-item', { volume: 0.7 });
-    if (!travelOf(world).platform.built) return;
+    if (!platformOf(travelOf(world), zone).built) return;
     travelScreen.close();
     audio.play('craft-complete', { volume: 1 });
     toast('The landing platform is built: the Seed Ark moves across to it', 'good');
@@ -2249,7 +2263,7 @@ addEventListener('keydown', (e) => {
     else if (arkTarget === 'hold') containerUI.open(ARK_HOLD, 'Seed Ark hold');
     else if (arkTarget === 'chart') travelScreen.openChart();
     else if (arkTarget === 'platform') {
-      if (travelOf(world).platform.built) travelScreen.openChart();
+      if (platformOf(travelOf(world), zone).built) travelScreen.openChart();
       else travelScreen.openPlatform();
     } else if (m && isBeacon(m)) beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
     else if (m && isScanner(m)) scannerPanel.open(m.id);
@@ -3880,6 +3894,8 @@ function frame(now: number) {
     under: drowned && eye[1] < waterLevel.value,
   });
   env.apply(shown, world.time, camera.position);
+  const haze = scene.fog as THREE.FogExp2;
+  haze.density = Math.min(haze.density, arkScene.hazeCap);
   if (basin) water.update(shown, camera, dt * waterWarp);
   if (drowned) {
     const clean = Math.min(1, Math.max(0, (shown - 0.2) / 0.6));
