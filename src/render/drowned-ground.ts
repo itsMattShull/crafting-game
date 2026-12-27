@@ -151,8 +151,8 @@ export function makeDrownedMaterial(
         con = mix(con, vec3(0.55, 0.43, 0.13), lane * 0.85);
         // a weathered kerb band along the quay edges and dark runoff stains
         con *= 0.85 + 0.3 * big;
-        float jointC = smoothstep(0.16, 0.08, conH);
-        con = mix(con, moss, heal * clamp(jointC + smoothstep(0.66, 0.8, mid * 0.5 + fine * 0.5) * 0.7, 0.0, 1.0));
+        float jointC = smoothstep(0.19, 0.13, conH);
+        con = mix(con, moss, heal * clamp(jointC + smoothstep(0.54, 0.68, mid * 0.45 + big * 0.3 + fine * 0.25) * 0.85, 0.0, 1.0));
         alb += wPave * con;
 
         // ---- silt and earth ----

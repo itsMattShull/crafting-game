@@ -3885,6 +3885,7 @@ void getReady()
   env,
   terrain,
   farTerrain,
+  city,
   profiler,
   heightAt: (x: number, z: number) => heightAt(x, z, world.seed),
   containerUI,
