@@ -35,6 +35,8 @@ import { setPetObstacles } from './sim/petnav';
 import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
+import { createBoating } from './boating';
+import { aimFloating, isBoatType, standingOn } from './sim/floating';
 import { EYE_HEIGHT, PlayerBody, type PlayerInput, type SwimWater } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
 import { MachineRenderer, machineGlow, machineStandIns, type MachineInstance } from './render/machines';
@@ -684,8 +686,13 @@ const invalidate = (st: (typeof world.structures)[number]) => {
 const dirty: [number, number, number, number][] = [];
 function syncMachines() {
   // cheap change signature: ids, types and working flags
-  let h = world.machines.length;
-  for (const m of world.machines)
+  // boats and Float Decks are drawn with the machines
+  const drawn =
+    world.boats?.length || world.decks?.length
+      ? [...world.machines, ...(world.boats ?? []), ...(world.decks ?? [])]
+      : world.machines;
+  let h = drawn.length;
+  for (const m of drawn)
     h =
       (Math.imul(h, 31) +
         m.id * 7 +
@@ -696,7 +703,7 @@ function syncMachines() {
   const key = String(h);
   if (key === machineKey) return;
   machineKey = key;
-  machines.sync(world.machines);
+  machines.sync(drawn);
   physics.syncMachines(world.machines);
   // grass and flower machines spread ground cover around themselves
   const live = new Set<number>();
@@ -761,6 +768,26 @@ for (let i = 0; i < 30; i++) {
 }
 city?.settle(spawnX, spawnZ);
 const player = new PlayerBody(physics, spawnX, spawnY(), spawnZ);
+/** Drowned City: the helm, and being carried by boats and decks (boating.ts). */
+const boating = drowned
+  ? createBoating({
+      world,
+      player,
+      physics,
+      machines,
+      buildings,
+      level: () => waterLevelOf(world, worldVi(world), zoneFullVi()),
+      play: (id, at, volume) => audio.play(id, { pos: at, volume }),
+      sustain: (id, volume, rate) => audio.sustain(id, volume > 0.01 && !isPaused(), { volume, rate }),
+    })
+  : null;
+/** The boat whose helm E would take: the one aimed at, else the one underfoot. */
+function helmTarget(aimed: Machine | null): Machine | null {
+  if (!boating) return null;
+  if (aimed && isBoatType(aimed.type) && boating.within(aimed)) return aimed;
+  const under = standingOn(world.boats ?? [], player.pos.x, player.feetY, player.pos.z);
+  return !aimed && under ? under : null;
+}
 
 let yaw = spawn.yawRad;
 let pitch = 0;
@@ -1893,7 +1920,9 @@ function blackOut() {
   // where the feet were: the bag lies on whatever the player stood on (ground, a floor, a landmark deck)
   const at = { x: player.pos.x, y: player.feetY, z: player.pos.z };
   const before = (world.bags ?? []).length;
+  boating?.leave();
   applyCommand(world, { type: 'die', ...at });
+  syncStructures();
   const dropped = (world.bags ?? []).length > before;
   containerUI.close();
   crafterUI.close();
@@ -2140,6 +2169,16 @@ addEventListener('keydown', (e) => {
   const m = aim.machine;
   const door = doorAtRay(world.doors, aimOrigin, aimDir);
   if (e.code === 'KeyV') return whistle();
+  if (e.code === 'KeyE' && !buildMode && boating) {
+    if (boating.helm) return boating.leave();
+    const boat = !door ? helmTarget(m) : null;
+    if (boat) {
+      yaw = boating.board(boat);
+      pitch = -0.12;
+      audio.play('boat-paddle', { volume: 0.35 });
+      return;
+    }
+  }
   if (e.code === 'KeyE' && !buildMode && aimingAtPet()) return touchPet();
   if ((e.code === 'KeyE' || e.code === 'KeyG') && !buildMode) {
     const puff = aimedPuff();
@@ -2630,9 +2669,29 @@ function currentAim(): {
         hit.point[2] - camera.position.z,
       )
     : Infinity;
-  const machine = mh && mh.dist <= hitDist + 0.3 ? mh.machine : null;
-  const aimX = hit ? hit.point[0] : camera.position.x + fwd.x * 8;
-  const aimZ = hit ? hit.point[2] : camera.position.z + fwd.z * 8;
+  let machine = mh && mh.dist <= hitDist + 0.3 ? mh.machine : null;
+  let aimX = hit ? hit.point[0] : camera.position.x + fwd.x * 8;
+  let aimZ = hit ? hit.point[2] : camera.position.z + fwd.z * 8;
+  if (boating) {
+    // boats and decks: only when really in front, so aiming at a room's floor never takes the deck under it
+    const fh = aimFloating(boating.things(), aimOrigin, aimDir);
+    let surface = Infinity;
+    if (fh && fh.dist < hitDist - 0.15 && (!machine || fh.dist < mh!.dist)) {
+      machine = fh.thing;
+      surface = fh.dist;
+    }
+    // building: aim at the water (or a deck) rather than the bed under it
+    if (buildMode) {
+      if (surface === Infinity && fwd.y < -0.01) {
+        const t = (waterLevel.value + 0.1 - camera.position.y) / fwd.y;
+        if (t > 0 && t < Math.min(hitDist, 30)) surface = t;
+      }
+      if (surface < Infinity) {
+        aimX = camera.position.x + fwd.x * surface;
+        aimZ = camera.position.z + fwd.z * surface;
+      }
+    }
+  }
   return { hit, machine, aimX, aimZ };
 }
 
@@ -3492,13 +3551,18 @@ function frame(now: number) {
   if (entered) playSeconds += dt;
 
   const alpha = stepper.advance(dt, (step) => {
+    boating?.before();
     stepWorld(world, !freezeTime);
     stepPet(world, { player: player.pos, time: world.time }, step);
     listenForDestroyers();
     if (isPaused() || arkScene.busy) return;
     const swim = swimWater();
     const fall = (player.prev.y - player.pos.y) / step;
-    player.step(step, isMenuOpen() || grapple?.active ? { ...noInput(), yaw, pitch } : input(), swim);
+    const controls = isMenuOpen() || grapple?.active ? { ...noInput(), yaw, pitch } : input();
+    // at a helm the keys drive the boat (and the view turns with it); otherwise the player takes a step
+    const turned = boating?.step(step, controls) ?? null;
+    if (turned === null) player.step(step, controls, swim);
+    else yaw += turned;
     const px = player.pos.x;
     const pz = player.pos.z;
     const surge = zoneSurge(world.coldClock ?? 0, worldVi(world), zoneFullVi());
@@ -3640,7 +3704,13 @@ function frame(now: number) {
         ice = sealedAt(x + fwd.x * d, z + fwd.z * d, worldVi(world), 1.2);
       }
     }
-    if (ice)
+    const boat =
+      world.boats?.length && !boating?.helm && !isMenuOpen() && !buildMode && !bag && !c && !g
+        ? helmTarget(currentAim().machine)
+        : null;
+    if (boating?.helm) text = isMenuOpen() ? '' : 'E  Let go of the helm  ·  W/S drive  ·  A/D steer';
+    else if (boat) text = `E  Take the helm of the ${MACHINE_DATA[boat.type].label}`;
+    else if (ice)
       text = `Sealed in ice · melts at ${formatViShort(ice.vi)} (Frost Spine is at ${formatViShort(Math.floor(worldVi(world)))})`;
     else if (arkTarget) text = arkScene.prompt(arkTarget);
     else if (bag) text = 'E  Open your dropped bag';
@@ -3705,7 +3775,9 @@ function frame(now: number) {
 
   shown += (world.terraform - shown) * Math.min(1, dt * 4);
   terrain.terraform.value = shown;
+  boating?.frame(isPaused());
   const eye = player.eye(alpha);
+  eye[1] -= boating?.eyeDrop() ?? 0;
   camera.position.set(eye[0], eye[1], eye[2]);
   euler.set(pitch + (coldFx?.shiver.x ?? 0), yaw + (coldFx?.shiver.y ?? 0), 0);
   camera.quaternion.setFromEuler(euler);
@@ -3720,7 +3792,11 @@ function frame(now: number) {
     y: eye[1],
     z: player.pos.z,
     grounded: player.grounded,
-    moving: !player.swimming && !isMenuOpen() && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => keys.has(k)),
+    moving:
+      !player.swimming &&
+      !boating?.helm &&
+      !isMenuOpen() &&
+      ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => keys.has(k)),
     sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
     fwd: fwdTmp,
     terraform: shown,

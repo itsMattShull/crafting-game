@@ -535,6 +535,20 @@ export class BuildingRenderer {
     }
   }
 
+  /** Rooms on Float Decks ride the tide. */
+  float(structures: readonly Structure[], doors: readonly Door[] = []) {
+    for (const s of structures) {
+      if (s.deck === undefined) continue;
+      const v = this.byId.get(s.id);
+      if (v) v.g.position.y = s.y;
+    }
+    for (const d of doors) {
+      if (d.deck === undefined) continue;
+      const v = this.doorById.get(d.id);
+      if (v) v.g.position.y = d.y;
+    }
+  }
+
   /** Slide door leaves toward their open/closed state. */
   animate(dt: number) {
     for (const v of this.doorById.values()) {

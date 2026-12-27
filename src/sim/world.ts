@@ -88,8 +88,9 @@ import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from 
 import { BED_TYPE, currentBed, isBed } from './bed';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
 import { stepFrost } from './frost';
-import { stepTide, waterLevelOf } from './drowned-water';
-import { DECK_TYPE, isBoatType, stepFloating } from './floating';
+import { heightAt } from './terrain';
+import { TIDE_RANGE, stepTide, waterLevelOf } from './drowned-water';
+import { DECK_TYPE, floatY, isBoatType, mooringFor, stepFloating } from './floating';
 import { regrowDrowned } from './drowned-resources';
 import { isDrowned, isFrost, setActiveZone, zoneOf, type ZoneId } from './zone';
 import {
@@ -122,6 +123,8 @@ export interface WorldState {
   /** Drowned City: the Raft and the Skiff, and the Float Decks, riding the tide (sim/floating.ts). */
   boats?: Machine[];
   decks?: Machine[];
+  /** the boat last steered: it drifts home if its owner blacks out */
+  lastBoat?: number;
   /** Carried resources by item id (see items.ts). Building spends these. */
   items: Items;
   /** Survival meters and equipped gear. */
@@ -1098,6 +1101,15 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         state.containers[`bag:${id}`] = contents;
       }
       respawnPlayer(state.player);
+      // Drowned City: the boat drifts home to the slipway
+      const boat = state.boats?.find((b) => b.id === state.lastBoat);
+      if (boat && zoneOf(state) === 'drowned') {
+        const level = waterLevelOf(state, worldVi(state), zoneFullVi());
+        Object.assign(boat, mooringFor(state, boat, level - TIDE_RANGE));
+        boat.rot = 0;
+        boat.y = floatY(boat, level, state.seed);
+        delete state.lastBoat;
+      }
       return true;
     }
     case 'takeBag': {
@@ -1433,7 +1445,13 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
     const before = state.tideClock ?? 0;
     stepTide(state, worldVi(state), SIM_DT);
     state.gathered = regrowDrowned(state.gathered, before, state.tideClock!);
-    stepFloating(state, waterLevelOf(state, worldVi(state), zoneFullVi()));
+    const level = waterLevelOf(state, worldVi(state), zoneFullVi());
+    stepFloating(state, level);
+    // a bag dropped in the water floats where its owner fell, rising and falling with the tide
+    for (const b of state.bags ?? []) {
+      const bed = heightAt(b.x, b.z, state.seed);
+      if (bed < -1 && b.y < level + 0.5) b.y = Math.max(bed, level - 0.12);
+    }
   }
   stepProduction(state.machines, state.containers, SIM_DT, state.growRate, state.seed);
   // Nursery trees inside a busy Pollinator Hive's radius grow faster

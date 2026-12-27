@@ -272,6 +272,31 @@ export class PlayerBody {
     ];
   }
 
+  get colliderHandle(): number {
+    return this.collider.handle;
+  }
+
+  /** Held on a helm: put the feet here this step (the boat moves, the player with it). */
+  place(x: number, feetY: number, z: number) {
+    Object.assign(this.prev, this.pos);
+    const y = feetY + HALF + RADIUS;
+    this.body.setNextKinematicTranslation({ x, y, z });
+    this.phys.step();
+    Object.assign(this.pos, { x, y, z });
+    this.vy = 0;
+    this.grounded = true;
+    this.swimming = false;
+    this.haul = null;
+  }
+
+  /** The floor under the feet rose or fell (the tide under a boat or a deck). */
+  lift(dy: number) {
+    const t = this.body.translation();
+    this.body.setTranslation({ x: t.x, y: t.y + dy, z: t.z }, true);
+    this.body.setNextKinematicTranslation({ x: t.x, y: t.y + dy, z: t.z });
+    this.pos.y += dy;
+  }
+
   teleport(x: number, y: number, z: number) {
     this.body.setTranslation({ x, y, z }, true);
     Object.assign(this.pos, { x, y, z });

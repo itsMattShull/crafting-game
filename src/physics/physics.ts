@@ -9,6 +9,7 @@ import {
 } from '../sim/terrain';
 import { cutsKey, doorLeafBox, rotXZ, worldBoxes, type Door, type Structure } from '../sim/build';
 import { MACHINE_DATA, machineBox, type Machine } from '../sim/machines';
+import { BOATS, DECK_BOXES, headingOf, isBoatType, toWorld } from '../sim/floating';
 
 export { RAPIER };
 export type { PropSolid } from '../render/rocks';
@@ -18,10 +19,10 @@ import type { PropSolid } from '../render/rocks';
 export class Physics {
   readonly world: RAPIER.World;
   private colliders = new Map<string, RAPIER.Collider>();
-  private structureColliders = new Map<number, { key: string; list: RAPIER.Collider[] }>();
-  private doorColliders = new Map<number, { x: number; z: number; collider: RAPIER.Collider }>();
+  private structureColliders = new Map<number, { key: string; y: number; list: RAPIER.Collider[] }>();
+  private doorColliders = new Map<number, { x: number; y: number; z: number; collider: RAPIER.Collider }>();
   private propColliders = new Map<string, RAPIER.Collider[]>();
-  private machineColliders = new Map<number, { type: string; colliders: RAPIER.Collider[] }>();
+  private machineColliders = new Map<number, { type: string; y: number; colliders: RAPIER.Collider[] }>();
 
   /** Terrain height including levelled building pads; set by the game when structures change. */
   field: HeightFn;
@@ -102,6 +103,7 @@ export class Physics {
       if (this.structureColliders.has(s.id)) continue;
       this.structureColliders.set(s.id, {
         key: keys.get(s.id)!,
+        y: s.y,
         list: worldBoxes(s, ctx).map((b) =>
           this.world.createCollider(
             RAPIER.ColliderDesc.cuboid(b.hx, b.hy, b.hz).setTranslation(b.cx, b.cy, b.cz),
@@ -123,6 +125,7 @@ export class Physics {
       const b = doorLeafBox(d);
       this.doorColliders.set(d.id, {
         x: d.x,
+        y: d.y,
         z: d.z,
         collider: this.world.createCollider(
           RAPIER.ColliderDesc.cuboid(b.hx, b.hy, b.hz).setTranslation(b.cx, b.cy, b.cz),
@@ -178,7 +181,95 @@ export class Physics {
           ),
         ),
       );
-      this.machineColliders.set(m.id, { type: m.type, colliders });
+      this.machineColliders.set(m.id, { type: m.type, y: m.y, colliders });
+    }
+  }
+
+  /** Machines that ride the tide (on Float Decks, and the Tide Wheel): follow their height. */
+  moveMachines(machines: readonly Machine[]) {
+    for (const m of machines) {
+      const c = this.machineColliders.get(m.id);
+      if (!c || c.y === m.y) continue;
+      for (const col of c.colliders) {
+        const t = col.translation();
+        col.setTranslation({ x: t.x, y: t.y + m.y - c.y, z: t.z });
+      }
+      c.y = m.y;
+    }
+  }
+
+  private floatColliders = new Map<number, { type: string; list: RAPIER.Collider[]; at: string }>();
+
+  /** The Drowned City's boats and Float Decks: their parts, moved with them. Safe to call every step. */
+  syncFloating(things: readonly Machine[]) {
+    const live = new Map(things.map((m) => [m.id, m]));
+    for (const [id, c] of this.floatColliders)
+      if (live.get(id)?.type !== c.type) {
+        c.list.forEach((x) => this.world.removeCollider(x, false));
+        this.floatColliders.delete(id);
+      }
+    for (const m of things) {
+      const parts = isBoatType(m.type) ? BOATS[m.type].boxes : DECK_BOXES;
+      let c = this.floatColliders.get(m.id);
+      if (!c) {
+        c = {
+          type: m.type,
+          at: '',
+          list: parts.map(([, , w, d, y0, y1]) =>
+            this.world.createCollider(RAPIER.ColliderDesc.cuboid(w / 2, (y1 - y0) / 2, d / 2)),
+          ),
+        };
+        this.floatColliders.set(m.id, c);
+      }
+      const at = `${m.x.toFixed(3)},${m.y.toFixed(3)},${m.z.toFixed(3)},${(m.rot as number).toFixed(3)}`;
+      if (at === c.at) continue;
+      c.at = at;
+      const half = headingOf(m) / 2;
+      const q = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) };
+      parts.forEach(([lx, lz, , , y0, y1], i) => {
+        const [x, z] = toWorld(m, lx, lz);
+        c!.list[i].setTranslation({ x, y: m.y + (y0 + y1) / 2, z });
+        c!.list[i].setRotation(q);
+      });
+    }
+  }
+
+  /**
+   * Is something solid standing at the waterline at (x, y, z)? Boats ask this of walls, piers and wrecks; the player
+   * and the other boats and decks are left out (the sim checks those itself).
+   */
+  blockedAt(x: number, y: number, z: number, player: number): boolean {
+    const own = new Set<number>([player]);
+    for (const c of this.floatColliders.values()) for (const col of c.list) own.add(col.handle);
+    return !!this.world.intersectionWithShape(
+      { x, y, z },
+      { x: 0, y: 0, z: 0, w: 1 },
+      new RAPIER.Ball(0.22),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (col) => !own.has(col.handle),
+    );
+  }
+
+  /** Rooms on Float Decks ride the tide: move their colliders to the pieces' new height. */
+  floatStructures(structures: readonly Structure[], doors: readonly Door[] = []) {
+    for (const s of structures) {
+      const c = this.structureColliders.get(s.id);
+      if (!c || s.deck === undefined || c.y === s.y) continue;
+      for (const col of c.list) {
+        const t = col.translation();
+        col.setTranslation({ x: t.x, y: t.y + s.y - c.y, z: t.z });
+      }
+      c.y = s.y;
+    }
+    for (const d of doors) {
+      const c = this.doorColliders.get(d.id);
+      if (!c || d.deck === undefined || c.y === d.y) continue;
+      const t = c.collider.translation();
+      c.collider.setTranslation({ x: t.x, y: t.y + d.y - c.y, z: t.z });
+      c.y = d.y;
     }
   }
 
