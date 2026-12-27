@@ -37,6 +37,8 @@ export class GroundItems {
   private rayFade = 0;
   /** ground height including building pads */
   height: (x: number, z: number) => number = () => 0;
+  /** where a dropped item rests (a building's floor, else the ground) */
+  dropHeight: (d: Drop) => number = (d) => this.height(d.x, d.z);
 
   constructor(private seed: number) {
     const c = document.createElement('canvas');
@@ -156,11 +158,7 @@ export class GroundItems {
         }
     for (const d of drops) {
       if (Math.hypot(d.x - px, d.z - pz) > SHOW) continue;
-      place(
-        { kind: 'drop', drop: d, x: d.x, y: this.height(d.x, d.z), z: d.z, item: d.item },
-        d.id * 1.7,
-        0.3,
-      );
+      place({ kind: 'drop', drop: d, x: d.x, y: this.dropHeight(d), z: d.z, item: d.item }, d.id * 1.7, 0.3);
     }
     this.placed = list;
     this.rebuild();
