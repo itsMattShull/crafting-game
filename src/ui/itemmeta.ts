@@ -60,6 +60,11 @@ const KNOWN: Record<string, { label: string; desc: string; color: string }> = {
     desc: 'A steaming broth of frost lichen from the Kitchen. Takes 50 off the hazard meter (the cold, in Frost Spine) and restores 20 health and 15 water.',
     color: '#6fc1a8',
   },
+  rinse_tonic: {
+    label: 'Rinse Tonic',
+    desc: 'An algae rinse from a Science Bench. Washes the floodwater off: takes 50 off the hazard meter and restores 20 health.',
+    color: '#3fc6b4',
+  },
   oxygen_canister: {
     label: 'Oxygen Canister',
     desc: 'A sealed canister of breathable air. Use it to restore 60 air.',
@@ -79,6 +84,14 @@ const ITEM_DESC: Record<string, string> = {
     'Teal and silver growth that clings to rocks in the cold. On the shore and round Saltfall, the old fishing town.',
   ice_core:
     'A clear blue cylinder of old glacier ice, pulled by a Core Drill on the glacier. The bigger heaters need it; use one to drink it (50 water).',
+  float_foam:
+    'Blocks of old closed-cell float foam: what keeps a Raft, a Float Deck and a Drain Pump up. On the Lowmarket roofs and round the Ferry Terminal.',
+  copper_cable:
+    'Heavy copper cable in a green jacket. Washes out in the Lowmarket streets when the tide is low. The Skiff and the power and drain machines need it.',
+  latex:
+    'Soft cream lumps tapped by the old rubber trees on Glasshouse Hill. Dive gear, dry suits and the Air Bell are made with it.',
+  memory_core:
+    'A small block of the old city’s memory, still glowing blue-violet. Found deep downtown, on the Central Station platforms and in the Exchange vault.',
   titanium:
     'Bright silver-violet ore, found only round High Camp. The top heaters and the Thermal Lining Mk2 need it.',
   alloy:

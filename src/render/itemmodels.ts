@@ -346,6 +346,44 @@ function materials() {
     liningOrange: std({ color: 0xd9782f, roughness: 0.75, metalness: 0 }),
     liningSilver: std({ color: 0xc3cbd2, roughness: 0.4, metalness: 0.6 }),
     liningWool: std({ color: 0xe6cfc6, roughness: 1, metalness: 0 }),
+    foamOrange: std({ color: 0xf2782f, roughness: 0.72, metalness: 0 }),
+    foamWhite: std({ color: 0xf1ebe0, roughness: 0.8, metalness: 0 }),
+    copper: std({ color: 0xd9824a, roughness: 0.24, metalness: 1 }),
+    cableGreen: std({ color: 0x1f8f6b, roughness: 0.34, metalness: 0.1 }),
+    latex: std({
+      color: 0xf0e3bd,
+      roughness: 0.38,
+      metalness: 0,
+      emissive: 0x2a2414,
+      emissiveIntensity: 0.35,
+    }),
+    bark: std({ color: 0x6b4a34, roughness: 0.92, metalness: 0, flatShading: true }),
+    memoryGlow: std({
+      color: 0x8f7bff,
+      roughness: 0.12,
+      metalness: 0.2,
+      emissive: 0x6a48ff,
+      emissiveIntensity: 1.1,
+    }),
+    memoryGlass: std({
+      color: 0xb9c8ff,
+      roughness: 0.05,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    }),
+    suitTeal: std({ color: 0x14808c, roughness: 0.55, metalness: 0.05 }),
+    suitNavy: std({ color: 0x1d2b4f, roughness: 0.4, metalness: 0.15 }),
+    suitViolet: std({
+      color: 0x6c55d8,
+      roughness: 0.3,
+      metalness: 0.4,
+      emissive: 0x2a1a70,
+      emissiveIntensity: 0.4,
+    }),
+    finYellow: std({ color: 0xf3bd2b, roughness: 0.35, metalness: 0.05 }),
+    tankPaint: std({ color: 0xe8ecef, roughness: 0.22, metalness: 0.55 }),
     canteenBody: std({ color: 0x5aa7c8, roughness: 0.4, metalness: 0.55 }),
     // the wrist Compass: brass case, pale dial, red north needle
     brass: std({ color: 0xc9a45a, roughness: 0.3, metalness: 0.85 }),
@@ -934,6 +972,212 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
       xf(new THREE.TorusGeometry(0.15, 0.008, 6, 32, Math.PI * 1.2), [0, 0.13, 0], [0, 0, -0.1 * Math.PI]),
     ],
   ],
+  // ---- the Drowned City's finds and gear ----
+  float_foam: (v) => {
+    const s = Math.floor(v * 1000) + 1501;
+    const out: [string, THREE.BufferGeometry][] = [];
+    // three cut blocks of closed-cell foam, orange with a white core stripe, stacked askew
+    const block = (w: number, h: number, d: number, pos: number[], turn: number, k: number) => {
+      const slab = (hh: number, y: number, mat: string) =>
+        out.push([
+          mat,
+          xf(lumpy(new THREE.BoxGeometry(w, hh, d, 6, 2, 5), 0.006, 60, s + k).translate(0, y, 0), pos, [
+            0,
+            turn,
+            0,
+          ]),
+        ]);
+      slab(h * 0.38, h * 0.19, 'foamOrange');
+      slab(h * 0.24, h * 0.5, 'foamWhite');
+      slab(h * 0.38, h * 0.81, 'foamOrange');
+    };
+    block(0.3, 0.1, 0.17, [-0.05, 0, -0.07], 0.25 + v * 0.3, 0);
+    block(0.27, 0.1, 0.17, [0.05, 0, 0.11], -0.45, 1);
+    block(0.24, 0.095, 0.15, [0, 0.1, 0.01], 0.9 + v, 2);
+    return out;
+  },
+  copper_cable: (v) => {
+    const out: [string, THREE.BufferGeometry][] = [];
+    // a flat coil of green cable with bare copper ends and two ties
+    for (let i = 0; i < 6; i++) {
+      const r = 0.155 - (i % 3) * 0.012 + rnd(i, v, 1) * 0.006;
+      out.push([
+        'cableGreen',
+        xf(
+          new THREE.TorusGeometry(r, 0.014, 8, 40),
+          [(rnd(i, v, 2) - 0.5) * 0.02, 0.016 + i * 0.014, (rnd(i, v, 3) - 0.5) * 0.02],
+          [Math.PI / 2 + (rnd(i, v, 4) - 0.5) * 0.09, 0, 0],
+        ),
+      ]);
+    }
+    for (const a of [0.4, 0.4 + Math.PI])
+      out.push([
+        'foamWhite',
+        xf(
+          new THREE.TorusGeometry(0.052, 0.011, 8, 18),
+          [Math.cos(a) * 0.148, 0.05, Math.sin(a) * 0.148],
+          [0, Math.PI / 2 - a, 0],
+        ),
+      ]);
+    for (const side of [-1, 1]) {
+      const curve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(side * 0.13, 0.09, 0.07),
+        new THREE.Vector3(side * 0.2, 0.1, 0.13),
+        new THREE.Vector3(side * 0.22, 0.016, 0.19),
+      );
+      out.push(['cableGreen', new THREE.TubeGeometry(curve, 12, 0.014, 8)]);
+      for (let k = -1; k <= 1; k++)
+        out.push([
+          'copper',
+          xf(
+            new THREE.CylinderGeometry(0.0045, 0.0045, 0.06, 6),
+            [side * 0.224 + k * 0.009, 0.016, 0.212],
+            [Math.PI / 2, 0, k * 0.25 - side * 0.2],
+          ),
+        ]);
+    }
+    return out;
+  },
+  latex: (v) => {
+    const s = Math.floor(v * 1000) + 1601;
+    const out: [string, THREE.BufferGeometry][] = [];
+    // soft cream lumps of tapped rubber on a curl of old bark
+    out.push([
+      'bark',
+      lumpy(new THREE.CylinderGeometry(0.19, 0.19, 0.3, 18, 3, true, -0.9, 1.8), 0.015, 26, s)
+        .rotateZ(Math.PI / 2)
+        .translate(0, -0.15, 0)
+        .rotateX(Math.PI)
+        .translate(0, 0.03, 0),
+    ]);
+    const lobes = [
+      [-0.07, 0.08, 0.01, 0.075],
+      [0.06, 0.075, 0.03, 0.065],
+      [0.0, 0.07, -0.06, 0.06],
+      [0.01, 0.14, 0.0, 0.05],
+      [0.11, 0.06, -0.03, 0.035],
+    ];
+    lobes.forEach(([x, y, z, r], i) =>
+      out.push([
+        'latex',
+        lumpy(new THREE.SphereGeometry(r, 26, 18), r * 0.12, 24, s + i)
+          .scale(1.08, 0.82, 1)
+          .translate(x, y, z),
+      ]),
+    );
+    return out;
+  },
+  memory_core: () => {
+    // a glowing block held in a glass case with metal corners
+    const out: [string, THREE.BufferGeometry][] = [
+      ['memoryGlow', new THREE.BoxGeometry(0.11, 0.11, 0.11)],
+      ['memoryGlass', new THREE.BoxGeometry(0.19, 0.19, 0.19)],
+    ];
+    for (const x of [-1, 1])
+      for (const y of [-1, 1])
+        for (const z of [-1, 1])
+          out.push([
+            'brass',
+            new THREE.BoxGeometry(0.035, 0.035, 0.035).translate(x * 0.092, y * 0.092, z * 0.092),
+          ]);
+    for (const a of [-1, 1])
+      for (const b of [-1, 1])
+        out.push(
+          ['darkMetal', new THREE.BoxGeometry(0.19, 0.012, 0.012).translate(0, a * 0.095, b * 0.095)],
+          ['darkMetal', new THREE.BoxGeometry(0.012, 0.19, 0.012).translate(a * 0.095, 0, b * 0.095)],
+          ['darkMetal', new THREE.BoxGeometry(0.012, 0.012, 0.19).translate(a * 0.095, b * 0.095, 0)],
+        );
+    return out.map(([k, g]) => [k, xf(g, [0, 0.14, 0], [0.5, 0.7, 0.3])]);
+  },
+  rinse_tonic: () => [
+    ['latex', new THREE.CylinderGeometry(0.02, 0.02, 0.02, 12).translate(0, 0.01, 0)],
+    ['algaeTeal', new THREE.SphereGeometry(0.078, 28, 18).scale(1, 1.05, 1).translate(0, 0.085, 0)],
+    ['bottle', new THREE.SphereGeometry(0.09, 28, 18).translate(0, 0.092, 0)],
+    ['bottle', new THREE.CylinderGeometry(0.028, 0.034, 0.09, 20).translate(0, 0.21, 0)],
+    ['foamWhite', new THREE.CylinderGeometry(0.032, 0.032, 0.035, 18).translate(0, 0.27, 0)],
+    ['suitTeal', new THREE.TorusGeometry(0.033, 0.007, 8, 20).rotateX(Math.PI / 2).translate(0, 0.19, 0)],
+  ],
+  swim_fins: () => {
+    const out: [string, THREE.BufferGeometry][] = [];
+    // a pair of long blade fins, crossed a little
+    for (const side of [-1, 1]) {
+      const blade = new THREE.Shape();
+      blade.moveTo(-0.035, 0);
+      blade.lineTo(0.035, 0);
+      blade.quadraticCurveTo(0.09, 0.19, 0.085, 0.3);
+      blade.quadraticCurveTo(0, 0.25, -0.085, 0.3);
+      blade.quadraticCurveTo(-0.09, 0.19, -0.035, 0);
+      const flat = new THREE.ExtrudeGeometry(blade, {
+        depth: 0.012,
+        bevelEnabled: true,
+        bevelSize: 0.008,
+        bevelThickness: 0.008,
+        bevelSegments: 2,
+        curveSegments: 20,
+      })
+        .rotateX(Math.PI / 2)
+        .translate(0, 0.02, -0.06);
+      const place = (g: THREE.BufferGeometry) =>
+        xf(g, [side * 0.09, side > 0 ? 0.004 : 0.024, 0], [0, side * 0.22, 0]);
+      out.push(['finYellow', place(flat)]);
+      for (const x of [-0.045, 0, 0.045])
+        out.push([
+          'suitNavy',
+          place(new THREE.BoxGeometry(0.008, 0.012, 0.19).translate(x * 1.1, 0.034, 0.09)),
+        ]);
+      out.push([
+        'rubber',
+        place(
+          new THREE.CapsuleGeometry(0.038, 0.09, 6, 16)
+            .rotateX(Math.PI / 2)
+            .scale(1.15, 0.75, 1)
+            .translate(0, 0.035, -0.09),
+        ),
+      ]);
+      out.push([
+        'rubber',
+        place(new THREE.TorusGeometry(0.046, 0.008, 8, 20, Math.PI).translate(0, 0.035, -0.17)),
+      ]);
+    }
+    return out;
+  },
+  drysuit_mk1: () => suitParts(1),
+  drysuit_mk2: () => suitParts(2),
+  dive_tank: () => {
+    const out: [string, THREE.BufferGeometry][] = [];
+    for (const x of [-0.075, 0.075]) {
+      out.push(['tankPaint', new THREE.CapsuleGeometry(0.066, 0.24, 8, 24).translate(x, 0.19, 0)]);
+      out.push(['suitTeal', new THREE.CylinderGeometry(0.068, 0.068, 0.05, 24).translate(x, 0.27, 0)]);
+      out.push(['rubber', new THREE.CylinderGeometry(0.07, 0.07, 0.05, 24).translate(x, 0.055, 0)]);
+      out.push(['brass', new THREE.CylinderGeometry(0.022, 0.028, 0.04, 12).translate(x, 0.39, 0)]);
+    }
+    out.push(['darkMetal', new THREE.BoxGeometry(0.2, 0.035, 0.03).translate(0, 0.12, 0.052)]);
+    out.push(['darkMetal', new THREE.BoxGeometry(0.2, 0.035, 0.03).translate(0, 0.22, 0.052)]);
+    out.push([
+      'brass',
+      new THREE.CylinderGeometry(0.012, 0.012, 0.15, 10).rotateZ(Math.PI / 2).translate(0, 0.4, 0),
+    ]);
+    out.push([
+      'brass',
+      new THREE.CylinderGeometry(0.03, 0.03, 0.022, 18).rotateX(Math.PI / 2).translate(0, 0.43, 0),
+    ]);
+    out.push([
+      'dial',
+      new THREE.CylinderGeometry(0.022, 0.022, 0.026, 18).rotateX(Math.PI / 2).translate(0, 0.43, 0),
+    ]);
+    const hose = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.02, 0.41, 0.01),
+      new THREE.Vector3(0.14, 0.45, 0.08),
+      new THREE.Vector3(0.17, 0.25, 0.12),
+      new THREE.Vector3(0.1, 0.06, 0.13),
+    ]);
+    out.push(['rubber', new THREE.TubeGeometry(hose, 28, 0.012, 8)]);
+    out.push([
+      'finYellow',
+      new THREE.SphereGeometry(0.03, 16, 12).scale(1.2, 1, 0.8).translate(0.1, 0.05, 0.13),
+    ]);
+    return out;
+  },
   compass: () => [
     // a wrist compass lying flat on its strap
     [
@@ -981,6 +1225,63 @@ function breatherParts(can: string): [string, THREE.BufferGeometry][] {
 }
 
 /** The Thermal Lining: a quilted vest with a high collar; Mk2 adds a silver weave and a warm cell. */
+/** A dry suit, standing as if on a hanger: teal and navy for the first, navy with violet Memory Core lines for Mk2. */
+function suitParts(tier: number): [string, THREE.BufferGeometry][] {
+  const body = tier === 2 ? 'suitNavy' : 'suitTeal';
+  const trim = tier === 2 ? 'suitViolet' : 'suitNavy';
+  const out: [string, THREE.BufferGeometry][] = [
+    [body, new THREE.CapsuleGeometry(0.085, 0.11, 8, 20).scale(1.1, 1, 0.62).translate(0, 0.29, 0)],
+    [body, new THREE.SphereGeometry(0.082, 22, 14).scale(1.08, 0.7, 0.66).translate(0, 0.205, 0)],
+    ['rubber', new THREE.TorusGeometry(0.045, 0.016, 10, 24).rotateX(Math.PI / 2).translate(0, 0.43, 0)],
+    [
+      trim,
+      new THREE.TorusGeometry(0.083, 0.012, 8, 32)
+        .rotateX(Math.PI / 2)
+        .scale(1.1, 1, 0.66)
+        .translate(0, 0.225, 0),
+    ],
+    ['steel', new THREE.BoxGeometry(0.01, 0.17, 0.012).rotateZ(-0.5).translate(0, 0.32, 0.057)],
+    [trim, new THREE.BoxGeometry(0.075, 0.05, 0.02).translate(-0.035, 0.35, 0.05)],
+  ];
+  for (const side of [-1, 1]) {
+    // sleeves and legs, with sealed cuffs and boots
+    out.push([
+      body,
+      xf(new THREE.CapsuleGeometry(0.033, 0.18, 6, 14), [side * 0.135, 0.285, 0], [0, 0, side * 0.42]),
+    ]);
+    out.push([
+      'rubber',
+      xf(new THREE.CylinderGeometry(0.031, 0.027, 0.045, 14), [side * 0.187, 0.17, 0], [0, 0, side * 0.42]),
+    ]);
+    out.push([
+      trim,
+      xf(
+        new THREE.TorusGeometry(0.038, 0.009, 8, 20),
+        [side * 0.115, 0.33, 0],
+        [Math.PI / 2, side * 0.42, 0],
+      ),
+    ]);
+    out.push([
+      body,
+      xf(new THREE.CapsuleGeometry(0.042, 0.14, 6, 14), [side * 0.052, 0.12, 0], [0, 0, side * 0.08]),
+    ]);
+    out.push([trim, new THREE.BoxGeometry(0.06, 0.055, 0.02).translate(side * 0.055, 0.12, 0.038)]);
+    out.push([
+      'rubber',
+      new THREE.CapsuleGeometry(0.032, 0.05, 6, 14)
+        .rotateX(Math.PI / 2)
+        .translate(side * 0.066, 0.032, 0.022),
+    ]);
+  }
+  if (tier === 2)
+    out.push(
+      ['memoryGlow', new THREE.BoxGeometry(0.035, 0.035, 0.014).translate(0.04, 0.34, 0.056)],
+      ['memoryGlow', new THREE.BoxGeometry(0.008, 0.1, 0.008).translate(0.072, 0.25, 0.047)],
+      ['memoryGlow', new THREE.BoxGeometry(0.008, 0.1, 0.008).translate(-0.072, 0.25, 0.047)],
+    );
+  return out;
+}
+
 function liningParts(tier: number): [string, THREE.BufferGeometry][] {
   const body = tier >= 3 ? 'liningWool' : tier === 2 ? 'liningSilver' : 'liningOrange';
   const trim = tier >= 2 ? 'liningOrange' : 'canvasDark';
