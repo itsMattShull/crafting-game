@@ -36,6 +36,12 @@ type Drawable = THREE.Object3D & {
   customDistanceMaterial?: THREE.Material;
 };
 
+/** Drawn in place of a shape that has no vertices yet (the ground rings, until first shown). */
+const placeholder = new THREE.BufferGeometry().setAttribute(
+  'position',
+  new THREE.Float32BufferAttribute(new Float32Array(9), 3),
+);
+
 /** A layer nothing else uses, to draw a handful of objects with the scene's own lights. */
 const LAYER = 30;
 
@@ -120,6 +126,15 @@ function exposed(objects: Drawable[], layer: number | null, draw: () => void): v
     if (o.isInstancedMesh && o.count === 0) {
       o.count = 1;
       undo.push(() => (o.count = 0));
+    }
+    // a draw of nothing is skipped, and its shader would then be finished on first sight
+    const geometry = o.geometry!;
+    if (!geometry.getAttribute('position')) {
+      o.geometry = placeholder;
+      undo.push(() => (o.geometry = geometry));
+    } else if (geometry.drawRange.count === 0) {
+      geometry.drawRange.count = Infinity;
+      undo.push(() => (geometry.drawRange.count = 0));
     }
     if (layer !== null) {
       o.layers.enable(layer);

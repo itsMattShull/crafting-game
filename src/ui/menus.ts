@@ -305,7 +305,7 @@ export function createPauseMenu(hooks: PauseHooks) {
     toastTimer = window.setTimeout(() => toast.classList.remove('on'), 2200);
   };
 
-  const main = () => {
+  const pauseCard = () => {
     const card = el('div', 'rg-card');
     card.append(el('h2', '', 'Paused'));
     const save = btn('Save', async () => {
@@ -335,8 +335,9 @@ export function createPauseMenu(hooks: PauseHooks) {
       save,
       quit,
     );
-    screen!.replaceChildren(card);
+    return card;
   };
+  const main = () => screen!.replaceChildren(pauseCard());
 
   return {
     open() {
@@ -351,5 +352,12 @@ export function createPauseMenu(hooks: PauseHooks) {
     },
     isOpen: () => !!screen,
     say,
+    /** Paint it unseen during loading (ui/prepaint.ts). */
+    prepaint() {
+      const faint = el('div', 'rg-screen pause rg-prepaint');
+      faint.append(pauseCard());
+      document.body.append(faint);
+      return () => faint.remove();
+    },
   };
 }

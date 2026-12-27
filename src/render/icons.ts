@@ -72,21 +72,27 @@ export async function recipeIcon(kind: 'piece' | 'machine', type: string): Promi
   const key = `${kind}:${type}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  let url: string;
-  if (kind === 'piece') {
-    url = snap(
-      type === 'door'
+  const obj =
+    kind === 'machine'
+      ? (await loadMachineTemplate(MACHINE_DATA[type].glb)).root.clone(true)
+      : type === 'door'
         ? buildDoor().group
         : type === 'window'
           ? buildWindow()
-          : buildPiece(type as StructureType),
-    );
-  } else {
-    const t = await loadMachineTemplate(MACHINE_DATA[type].glb);
-    url = snap(t.root.clone(true));
-  }
+          : buildPiece(type as StructureType);
+  // the shaders are built in the background first, so the picture itself is quick to draw
+  setup();
+  await compile(obj);
+  const url = snap(obj);
   cache.set(key, url);
   return url;
+}
+
+/** Fetches the models the build menu pictures, all at once, so they can then be drawn one after another. */
+export async function loadRecipeModels(recipes: { kind: 'piece' | 'machine'; type: string }[]) {
+  await Promise.allSettled(
+    recipes.filter((r) => r.kind === 'machine').map((r) => loadMachineTemplate(MACHINE_DATA[r.type].glb)),
+  );
 }
 
 /**
