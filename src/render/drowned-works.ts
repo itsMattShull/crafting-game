@@ -1062,5 +1062,11 @@ export function buildDrownedWorks(
   };
   glass(glows, new THREE.MeshStandardMaterial({ color: 0x3a4648, roughness: 0.15, metalness: 0.4 }));
   glass(lit, new THREE.MeshStandardMaterial({ color: 0x2a1a08, emissive: 0xffc56a, emissiveIntensity: 3.2 }));
+  // and it lights the crate, so the landing can be found at night
+  for (const p of lit) {
+    const light = new THREE.PointLight(0xffb45a, 40, 22, 2);
+    light.position.set(p[0], p[1] - 0.25, p[2]);
+    group.add(light);
+  }
   return group;
 }

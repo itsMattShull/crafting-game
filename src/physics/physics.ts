@@ -76,6 +76,26 @@ export class Physics {
     this.colliders.set(this.key(cx, cz), this.world.createCollider(desc));
   }
 
+  /**
+   * Height of the ground overhead at (x, y, z), or null when nothing of it is above that point. The ground is a single
+   * surface, so a player who has it overhead is under the map.
+   */
+  groundAbove(x: number, y: number, z: number): number | null {
+    // a ray running exactly along a seam between triangles can slip through, so it is nudged off the 1 m grid
+    for (const [dx, dz] of [
+      [0.013, 0.007],
+      [-0.009, -0.017],
+    ]) {
+      const cx = Math.floor((x + dx) / CHUNK_SIZE);
+      const cz = Math.floor((z + dz) / CHUNK_SIZE);
+      if (!this.colliders.has(this.key(cx, cz))) this.buildCollider(cx, cz);
+      const ray = new RAPIER.Ray({ x: x + dx, y, z: z + dz }, { x: 0, y: 1, z: 0 });
+      const t = this.colliders.get(this.key(cx, cz))!.castRay(ray, 1e6, false);
+      if (t >= 0) return y + t;
+    }
+    return null;
+  }
+
   /** Rebuild loaded terrain colliders overlapping the rectangle (building pads changed the ground). */
   reshapeRect(x0: number, z0: number, x1: number, z1: number) {
     for (const [k, c] of [...this.colliders]) {

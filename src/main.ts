@@ -671,6 +671,8 @@ physics.builtChunk = (cx, cz) => terrain.dataOf(cx, cz);
 
 let builtKey = '';
 let machineKey = '';
+/** set once there is a player to keep on top of ground that a building change reshapes */
+let onGroundReshaped = () => {};
 const coverTypes = new Map<number, string>();
 let footprints = new Map<number, (typeof world.structures)[number]>();
 const invalidate = (st: (typeof world.structures)[number]) => {
@@ -745,12 +747,15 @@ function syncStructures() {
   const field = terrainHeight(world);
   terrain.field = field;
   physics.field = field;
-  for (const r of dirty.splice(0)) {
+  const reshaped = dirty.splice(0);
+  for (const r of reshaped) {
     terrain.reshapeRect(...r);
     physics.reshapeRect(...r);
   }
   buildings.sync(world.structures, world.doors);
   physics.syncStructures(world.structures, world.doors);
+  // taking a building away brings the old ground back, which may be higher than the floor the player stood on
+  if (reshaped.length) onGroundReshaped();
 }
 syncStructures();
 
@@ -760,6 +765,7 @@ for (let i = 0; i < 30; i++) {
 }
 city?.settle(spawnX, spawnZ);
 const player = new PlayerBody(physics, spawnX, spawnY(), spawnZ);
+onGroundReshaped = () => player.liftOntoGround();
 
 let yaw = spawn.yawRad;
 let pitch = 0;
@@ -806,6 +812,27 @@ const arkScene = new ArkScene(
   import.meta.env.BASE_URL,
   veil,
 );
+/** Somehow under the map: back to Vault Nine (the Seed Ark, or its landing site, in the other zones). */
+function rescue() {
+  const aboard = !basin && arkScene.wakeAboard();
+  if (!aboard) {
+    terrain.update(spawnX, spawnZ, 100);
+    physics.update(spawnX, spawnZ, 9);
+    player.teleport(spawnX, spawnY(), spawnZ);
+    yaw = spawn.yawRad;
+  }
+  pitch = 0;
+  const where = aboard ? 'aboard the Seed Ark' : basin ? 'in Vault Nine' : 'at the landing site';
+  toast(`You fell through the ground. You are back ${where}`, 'warn');
+}
+if (loadedSave) {
+  // a bag dropped while falling lies deep under the map: bring it up to where it can be reached
+  for (const b of world.bags ?? [])
+    if (physics.groundAbove(b.x, b.y + 1.5, b.z) !== null) b.y = physics.groundAbove(b.x, b.y, b.z)!;
+  // a save made while falling: don't carry on falling
+  physics.update(player.pos.x, player.pos.z, 9);
+  if (player.fellThrough) rescue();
+}
 let arkTarget: ArkTarget | null = null;
 const keys = new Set<string>();
 const noInput = (): PlayerInput => ({ moveX: 0, moveZ: 0, jump: false, sprint: false, yaw: 0 });
@@ -823,6 +850,8 @@ const input = (): PlayerInput =>
 // ---- build mode -------------------------------------------------------------------------------
 type BuildTab = 'structures' | 'machines';
 let buildMode = params.get('build') === '1';
+/** build mode with nothing to place: F in the construction menu, just for taking things apart */
+let takingApart = false;
 let buildTab: BuildTab = params.get('tab') === 'machines' ? 'machines' : 'structures';
 let selected: PieceType = (params.get('piece') as PieceType) ?? 'room';
 let variant = Number(params.get('variant') ?? 0);
@@ -846,7 +875,9 @@ function renderHotbar() {
   // while placing, no item list: just the build ghost and a one-line reminder
   hotbar.style.display = buildMode ? 'flex' : 'none';
   const name = buildTab === 'machines' ? MACHINE_DATA[machineType()].label : PIECES[selected].label;
-  hotbar.innerHTML = `<div class="hint">${name} · Click place · R rotate · F take apart · Right-click stop building · Esc back to the construction menu</div>`;
+  hotbar.innerHTML = takingApart
+    ? '<div class="hint">Take apart · Aim and press F · Right-click stop · Esc back to the construction menu</div>'
+    : `<div class="hint">${name} · Click place · R rotate · F take apart · Right-click stop building · Esc back to the construction menu</div>`;
 }
 renderHotbar();
 /** Grab the mouse again after a menu closes. Browsers refuse this after Esc (it is not a user gesture), in which
@@ -893,6 +924,7 @@ const buildMenu = createBuildMenu({
   relock,
   onSelect: (r) => {
     buildMode = true;
+    takingApart = false;
     if (r.kind === 'piece') {
       buildTab = 'structures';
       selected = r.type as PieceType;
@@ -1893,6 +1925,7 @@ document.body.appendChild(blackout);
 function blackOut() {
   // where the feet were: the bag lies on whatever the player stood on (ground, a floor, a landmark deck)
   const at = { x: player.pos.x, y: player.feetY, z: player.pos.z };
+  if (player.fellThrough) at.y = physics.groundAbove(at.x, at.y, at.z) ?? at.y;
   const before = (world.bags ?? []).length;
   applyCommand(world, { type: 'die', ...at });
   const dropped = (world.bags ?? []).length > before;
@@ -2082,6 +2115,12 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyQ') {
     if (buildMenu.isOpen() || !isMenuOpen()) buildMenu.toggle();
   } else if (e.code === 'Escape' && buildMenu.isOpen() && escClosesMenus()) buildMenu.close();
+  else if (e.code === 'KeyF' && buildMenu.isOpen()) {
+    e.stopImmediatePropagation(); // this press opens the mode; it takes nothing apart yet
+    buildMode = takingApart = true;
+    renderHotbar();
+    buildMenu.close();
+  }
 });
 addEventListener('keydown', (e) => {
   if (isPaused()) return;
@@ -2118,6 +2157,7 @@ addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'KeyB') {
     buildMode = !buildMode;
+    takingApart = false;
     renderHotbar();
   }
   if (!buildMode && /^Digit[1-6]$/.test(e.code) && !e.repeat) {
@@ -2318,6 +2358,9 @@ function deconstruct(aim: ReturnType<typeof currentAim>, door: ReturnType<typeof
 const groundItems = new GroundItems(world.seed);
 scene.add(groundItems.group);
 groundItems.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
+// items spilled inside a building lie on its floor, not on the ground just under it
+groundItems.dropHeight = (d) =>
+  structureAt(world.structures, d.x, d.y, d.z, 0)?.y ?? groundItems.height(d.x, d.z);
 let mouseHeld = false;
 let reclaimT = 0;
 let reclaimOn: GroundTarget | null = null;
@@ -2568,7 +2611,7 @@ addEventListener('mousedown', (e) => {
     renderHotbar();
     return;
   }
-  if (e.button !== 0) return;
+  if (e.button !== 0 || takingApart) return;
   const ray = currentAim();
   if (buildTab === 'machines') {
     if (machinePlacement) {
@@ -3448,6 +3491,7 @@ function frame(now: number) {
     listenForDestroyers();
     if (isPaused() || arkScene.busy) return;
     player.step(step, isMenuOpen() || grapple?.active ? noInput() : input());
+    if (!grapple?.active && player.fellThrough) rescue();
     const px = player.pos.x;
     const pz = player.pos.z;
     const surge = zoneSurge(world.coldClock ?? 0, worldVi(world), zoneFullVi());
@@ -3751,14 +3795,14 @@ function frame(now: number) {
 
   // build ghost
   const aim = buildMode || document.pointerLockElement === canvas ? currentAim() : null;
-  if (buildMode && aim && buildTab === 'structures') {
+  if (buildMode && !takingApart && aim && buildTab === 'structures') {
     placement = findPlacement(world, selected, aim.aimX, aim.aimZ, variant, freeRot);
     buildings.showGhost(placement);
   } else {
     placement = null;
     buildings.showGhost(null);
   }
-  if (buildMode && aim && buildTab === 'machines') {
+  if (buildMode && !takingApart && aim && buildTab === 'machines') {
     machinePlacement = findMachinePlacement(world, machineType(), aim.aimX, aim.aimZ, machineRot);
     machines.showGhost(machinePlacement);
   } else {
@@ -3901,6 +3945,7 @@ void getReady()
   env,
   terrain,
   farTerrain,
+  city,
   profiler,
   heightAt: (x: number, z: number) => heightAt(x, z, world.seed),
   containerUI,
@@ -3941,6 +3986,7 @@ void getReady()
   /** tests: enter build mode holding this machine's ghost */
   pickMachine: (type: string) => {
     buildMode = true;
+    takingApart = false;
     buildTab = 'machines';
     famIdx = Math.max(
       0,

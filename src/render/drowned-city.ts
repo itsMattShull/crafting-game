@@ -848,7 +848,7 @@ interface Cell {
   z0: number;
   z1: number;
   far: THREE.Mesh;
-  near: THREE.Mesh | null;
+  near: THREE.Group | null;
   solid: boolean;
 }
 
@@ -862,7 +862,7 @@ export class DrownedCity {
   readonly group = new THREE.Group();
   private readonly cells: Cell[] = [];
   private readonly material: THREE.MeshStandardMaterial;
-  private job: { cell: Cell; steps: Generator<void, THREE.Mesh> } | null = null;
+  private job: { cell: Cell; steps: Generator<void, THREE.Group> } | null = null;
   /** metres from a block's edge within which it is drawn in detail */
   nearRadius = 80;
 
@@ -888,6 +888,7 @@ export class DrownedCity {
       for (const s of c.shells) farShell(s, seed, mesher);
       for (const k of c.planks) plankMesh(k, mesher);
       const far = this.mesh(mesher, false);
+      this.group.add(far);
       let x0 = Infinity;
       let x1 = -Infinity;
       let z0 = Infinity;
@@ -914,21 +915,32 @@ export class DrownedCity {
     mesh.castShadow = near;
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
-    this.group.add(mesh);
     return mesh;
   }
 
-  private *buildNear(cell: Cell): Generator<void, THREE.Mesh> {
-    const mesher = new Mesher();
+  /** A block in detail: several meshes, so that no one step (nor its upload to the GPU) is long. */
+  private *buildNear(cell: Cell): Generator<void, THREE.Group> {
+    const near = new THREE.Group();
+    let mesher = new Mesher();
+    const flush = () => {
+      if (!mesher.empty) near.add(this.mesh(mesher, true));
+      mesher = new Mesher();
+    };
     for (const s of cell.shells) {
       nearShell(s, this.seed, mesher);
       yield;
+      if (mesher.triangles > 24_000) {
+        flush();
+        yield;
+      }
     }
     for (const k of cell.planks) plankMesh(k, mesher);
-    return this.mesh(mesher, true);
+    flush();
+    return near;
   }
 
-  private swap(cell: Cell, near: THREE.Mesh) {
+  private swap(cell: Cell, near: THREE.Group) {
+    this.group.add(near);
     cell.near = near;
     cell.far.visible = false;
   }
@@ -947,7 +959,7 @@ export class DrownedCity {
       }
       if (c.near && d > this.nearRadius + 30) {
         this.group.remove(c.near);
-        c.near.geometry.dispose();
+        for (const m of c.near.children as THREE.Mesh[]) m.geometry.dispose();
         c.near = null;
         c.far.visible = true;
       } else if (!c.near && d < this.nearRadius && d < nextD) {
