@@ -25,6 +25,8 @@ export interface PlayerInput {
   pitch?: number;
   /** swim down (C) */
   down?: boolean;
+  /** share of walking speed left underfoot (deep silt) */
+  slow?: number;
 }
 
 /** The water the player is in (the Drowned City; sim/foul-water.ts has the rules). */
@@ -82,11 +84,12 @@ export class PlayerBody {
     this.atLimit = false;
     if (this.haul) return this.stepHaul(dt);
     const depth = water ? water.level - this.feetY : 0;
-    if (water && depth > (this.swimming ? FOOTING_DEPTH : FLOAT_DEPTH)) return this.stepSwim(dt, input, water);
+    if (water && depth > (this.swimming ? FOOTING_DEPTH : FLOAT_DEPTH))
+      return this.stepSwim(dt, input, water);
     this.swimming = false;
     // wading pushes back a little
     const drag = depth > 0.45 ? 0.75 : 1;
-    const speed = (input.sprint ? 8.5 : WALK) * drag;
+    const speed = (input.sprint ? 8.5 : WALK) * drag * (input.slow ?? 1);
     const s = Math.sin(input.yaw);
     const c = Math.cos(input.yaw);
     // forward vector for yaw (camera looks down -Z at yaw 0)

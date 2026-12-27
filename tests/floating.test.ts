@@ -4,6 +4,9 @@ import { createWorld, applyCommand, stepWorld, type WorldState } from '../src/si
 import { BOATS, aimFloating, helmAt, hullBlocked, standingOn, stepBoat, topOf } from '../src/sim/floating';
 import { waterLevelOf } from '../src/sim/drowned-water';
 import { heightAt } from '../src/sim/terrain';
+import { drownedCity } from '../src/sim/drowned-city';
+import { onPlank, rustyPlanks } from '../src/sim/rusty';
+import { inSilt } from '../src/sim/silt';
 
 const WATER = { x: -38, z: 90 };
 
@@ -101,5 +104,37 @@ describe('boats and Float Decks', () => {
     w.free = true;
     setActiveZone('basin');
     expect(place(w, 'raft', 30, 30)).toBe(false);
+  });
+});
+
+describe('rusted roof bridges and silt', () => {
+  beforeEach(() => setActiveZone('drowned'));
+
+  it('are never the only way between two roofs', () => {
+    const { planks } = drownedCity(1337);
+    const rusty = rustyPlanks(1337);
+    expect(rusty.length).toBeGreaterThan(5);
+    // extra short cuts: no sound bridge is one of them, or lies along one
+    for (const r of rusty)
+      for (const k of planks)
+        expect(Math.hypot(k.ax + k.bx - r.ax - r.bx, k.az + k.bz - r.az - r.bz) / 2).toBeGreaterThan(6.9);
+    const k = rusty[0];
+    const mid = [(k.ax + k.bx) / 2, (k.ay + k.by) / 2 + 0.31, (k.az + k.bz) / 2] as const;
+    expect(onPlank(k, ...mid)).toBe(true);
+    expect(onPlank(k, mid[0], mid[1] + 2, mid[2])).toBe(false);
+  });
+
+  it('slows the walker on ground the sea has left, until grass covers it', () => {
+    const w = drowned();
+    let at: [number, number, number] | null = null;
+    for (let x = -100; x > -400 && !at; x -= 5)
+      if (heightAt(x, 0, w.seed) < -3) at = [x, heightAt(x, 0, w.seed), 0];
+    expect(at).not.toBeNull();
+    const [x, y, z] = at!;
+    expect(inSilt(x, y, z, 0, w.seed, [])).toBe(false); // still under water
+    expect(inSilt(x, y, z, y - 1, w.seed, [])).toBe(true);
+    expect(inSilt(0, heightAt(0, 0, w.seed), 0, -20, w.seed, [])).toBe(false);
+    const grass = { id: 1, type: 'grass_2', x, y, z, rot: 0 as const, working: true };
+    expect(inSilt(x, y, z, y - 1, w.seed, [grass])).toBe(false);
   });
 });

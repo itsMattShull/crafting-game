@@ -36,6 +36,8 @@ import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
 import { createBoating } from './boating';
+import { RustyPlanks } from './render/rusty-planks';
+import { SILT_SPEED, inSilt } from './sim/silt';
 import { aimFloating, isBoatType, standingOn } from './sim/floating';
 import { EYE_HEIGHT, PlayerBody, type PlayerInput, type SwimWater } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
@@ -782,6 +784,11 @@ const boating = drowned
       sustain: (id, volume, rate) => audio.sustain(id, volume > 0.01 && !isPaused(), { volume, rate }),
     })
   : null;
+/** The rusted roof bridges that give way (render/rusty-planks.ts). */
+const bridges = drowned ? new RustyPlanks(world.seed, physics) : null;
+if (bridges) scene.add(bridges.group);
+let bridgeTold = false;
+let siltTold = false;
 /** The boat whose helm E would take: the one aimed at, else the one underfoot. */
 function helmTarget(aimed: Machine | null): Machine | null {
   if (!boating) return null;
@@ -3507,6 +3514,7 @@ async function getReady(): Promise<void> {
           ...(drowned ? drownedPropStandIns(terrain.terraform) : []),
           ...itemStandIns(),
           ...(underwater?.standIns() ?? []),
+          ...(bridges?.standIns() ?? []),
         ],
         // the crossing has to stay smooth; behind the loading cover nothing moves
         budget: arriving ? 6 : 40,
@@ -3559,7 +3567,15 @@ function frame(now: number) {
     if (isPaused() || arkScene.busy) return;
     const swim = swimWater();
     const fall = (player.prev.y - player.pos.y) / step;
-    const controls = isMenuOpen() || grapple?.active ? { ...noInput(), yaw, pitch } : input();
+    const controls: PlayerInput = isMenuOpen() || grapple?.active ? { ...noInput(), yaw, pitch } : input();
+    if (
+      boating &&
+      inSilt(player.pos.x, player.feetY, player.pos.z, waterLevel.value, world.seed, world.machines)
+    ) {
+      controls.slow = SILT_SPEED;
+      if (!siltTold) toast('Deep silt drags at your boots. A Grass Spreader covers it');
+      siltTold = true;
+    }
     // at a helm the keys drive the boat (and the view turns with it); otherwise the player takes a step
     const turned = boating?.step(step, controls) ?? null;
     if (turned === null) player.step(step, controls, swim);
@@ -3597,6 +3613,14 @@ function frame(now: number) {
           })
         : undefined,
     });
+    const bridge = bridges?.step(step, player.pos.x, player.feetY, player.pos.z, waterLevel.value);
+    if (bridge) {
+      audio.play(bridge.kind === 'creak' ? 'floor-creak' : 'floor-collapse', { pos: bridge.at, volume: 0.9 });
+      if (bridge.kind === 'creak' && !bridgeTold) {
+        toast('Rusted iron: it will not hold you. Move!');
+        bridgeTold = true;
+      }
+    }
     if (world.player.dead) blackOut();
   });
   updateGrapple(dt);
