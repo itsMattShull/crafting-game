@@ -548,6 +548,8 @@ def apply(pose):
         turn = qarm(d.get("r", (0, 0, 0))) @ d.get("q", I3)
         pb.rotation_quaternion = (R.inverted() @ turn @ R).to_quaternion()
         pb.location = R.inverted() @ Vector(d.get("w", (0, 0, 0)))
+        k = d.get("s", 1.0)  # a bone may shrink what hangs on it (a sail folded away)
+        pb.scale = (k, k, k)
 
 
 def paw(pose, kind, s, dy=0.0, dz=0.0, dx=0.0, tilt=0.0, yaw=0.0):
@@ -611,6 +613,7 @@ def make(name, N, fn, loop=True):
             worst[g] = min(worst.get(g, 9), z)
     LOW[name] = ({g: round(z * 1000) for g, z in worst.items() if z < -0.006}, round(over * 1000))
     last = {}
+    scaled = {bn for pose in poses for bn, d in pose.items() if isinstance(d, dict) and "s" in d}
     for i, pose in enumerate(poses):
         RIG[0].animation_data.action = act
         apply(pose)
@@ -622,6 +625,8 @@ def make(name, N, fn, loop=True):
             last[pb.name] = q
             pb.keyframe_insert("rotation_quaternion", frame=i + 1)
             pb.keyframe_insert("location", frame=i + 1)
+            if pb.name in scaled:
+                pb.keyframe_insert("scale", frame=i + 1)
     CLIPS[name] = N
 
 
@@ -691,3 +696,22 @@ def reach_nose(build, z, bone="neck"):
         else:
             hi = m
     return (lo + hi) / 2
+
+
+def limb(pose, up, low, end, wrist, hint, R=None):
+    """Two bones reaching from their parent for `wrist` (world), the elbow bent toward `hint`, and the end bone turned
+    to R (world) if given. For limbs that are posed, not stood on: see leg() for planted feet."""
+    top = fk(pose, PARENT[up])
+    A = top @ HEADS[up]
+    la, lb = (HEADS[low] - HEADS[up]).length, (HEADS[end] - HEADS[low]).length
+    d = Vector(wrist) - A
+    length = max(abs(la - lb) + 0.004, min(d.length, (la + lb) * 0.997))
+    dn = d.normalized()
+    pole = Vector(hint)
+    pole = (pole - dn * pole.dot(dn)).normalized()
+    x = (la * la - lb * lb + length * length) / (2 * length)
+    elbow = A + dn * x + pole * math.sqrt(max(0.0, la * la - x * x))
+    point(pose, up, HEADS[low] - HEADS[up], elbow - A)
+    point(pose, low, HEADS[end] - HEADS[low], A + dn * length - elbow)
+    if R is not None:
+        face(pose, end, R)

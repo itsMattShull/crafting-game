@@ -39,6 +39,8 @@ import { createBoating } from './boating';
 import { RustyPlanks } from './render/rusty-planks';
 import { SILT_SPEED, inSilt } from './sim/silt';
 import { aimFloating, isBoatType, standingOn } from './sim/floating';
+import { createCompanions } from './companions';
+import { isHaulOut, isRoost } from './sim/companions';
 import { EYE_HEIGHT, PlayerBody, type PlayerInput, type SwimWater } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
 import { MachineRenderer, machineGlow, machineStandIns, type MachineInstance } from './render/machines';
@@ -806,6 +808,28 @@ const boating = drowned
 /** The rusted roof bridges that give way (render/rusty-planks.ts). */
 const bridges = drowned ? new RustyPlanks(world.seed, physics) : null;
 if (bridges) scene.add(bridges.group);
+/** Drowned City: the Skerry and the Skimsail (companions.ts). */
+const companions = drowned
+  ? createCompanions({
+      world,
+      player,
+      camera,
+      toast,
+      vi: () => worldVi(world),
+      fullVi: () => zoneFullVi(),
+      atHelm: () => !!boating?.helm,
+      indoors: () =>
+        !!structureAt(world.structures, player.pos.x, player.pos.y, player.pos.z) ||
+        inArkCabin(world, player.pos.x, player.pos.y, player.pos.z),
+      open: (key, title) => containerUI.open(key, title),
+      openKey: () => containerUI.key,
+      clear: (along) => {
+        fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+        return nothingBefore(along);
+      },
+    })
+  : null;
+if (companions) scene.add(companions.fx.group);
 let bridgeTold = false;
 let siltTold = false;
 /** The boat whose helm E would take: the one aimed at, else the one underfoot. */
@@ -1205,8 +1229,11 @@ function touchPet() {
 }
 function whistle() {
   const p = world.pet;
-  if (!p || !nestOf(world)) return;
+  const dog = p && nestOf(world);
+  if (!dog && !companions?.any()) return;
   audio.play('glimmer-whistle', { volume: 0.6 });
+  companions?.whistle();
+  if (!dog) return;
   if (Math.hypot(p.x - player.pos.x, p.z - player.pos.z) > 70)
     toast(`${petName(world)} is too far away to hear you`);
   else applyCommand(world, { type: 'petWhistle' });
@@ -1484,6 +1511,8 @@ const containerUI = createContainerUI(document.body, {
     if (k.startsWith('bag:')) return 'Nothing goes back in: take your things out of the bag';
     const m = machineOfKey(k);
     if (m && isPetNest(m.type)) return `${petName(world)} fills its nest: take things out`;
+    const theirs = m && companions?.refuse(m);
+    if (theirs) return theirs;
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
     if (m && isHive(m)) return 'The bees fill the Hive with Seeds and Honey: take them out';
@@ -1504,7 +1533,10 @@ const containerUI = createContainerUI(document.body, {
             : `Your backpack is full · ${n} item${n === 1 ? '' : 's'} still in the bag`,
       };
     }
+    if (k.startsWith('satchel:') && companions) return { status: companions.satchelStatus() };
     const m = machineOfKey(k);
+    const theirs = m && companions?.machineStatus(m);
+    if (theirs) return { status: theirs };
     if (m && isPetNest(m.type))
       return {
         status: nestStatus(m),
@@ -1623,7 +1655,10 @@ const containerUI = createContainerUI(document.body, {
     mouseHeld = false;
     document.exitPointerLock();
   },
-  onClose: relock,
+  onClose: () => {
+    relock();
+    companions?.screenClosed();
+  },
 });
 /** Once a dropped bag has been emptied (the sim removes it), the transfer screen closes. */
 function bagEmptied(k: string) {
@@ -1649,7 +1684,9 @@ const opensSlots = (m: Machine) =>
   isCondenser(m) ||
   isDestroyer(m) ||
   isAssembler(m) ||
-  isPetNest(m.type);
+  isPetNest(m.type) ||
+  isHaulOut(m.type) ||
+  isRoost(m.type);
 /** Items each Destroyer had destroyed when last looked at: a rise means it just shredded something. */
 const destroyedSeen = new Map<number, number>();
 function listenForDestroyers() {
@@ -2265,6 +2302,10 @@ addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyE' && !buildMode && aimingAtPet()) return touchPet();
   if ((e.code === 'KeyE' || e.code === 'KeyG') && !buildMode) {
+    const pal = companions?.aimed();
+    if (pal) return e.code === 'KeyE' ? companions!.use(pal) : companions!.stroke(pal);
+  }
+  if ((e.code === 'KeyE' || e.code === 'KeyG') && !buildMode) {
     const puff = aimedPuff();
     if (puff) return e.code === 'KeyE' ? touchPuff(puff, false) : feedPuff(puff);
   }
@@ -2341,8 +2382,9 @@ addEventListener('keydown', (e) => {
               world.blueprints,
             )
           : null;
-      if (next && isPetNest(next.type)) toast('The Glimmer Nest is built new, from the construction menu');
-      else if (isPetNest(m.type)) toast('The Shearing Shed is built new, from the construction menu');
+      const own = (t: Machine['type']) => isPetNest(t) || isShed({ type: t }) || isHaulOut(t) || isRoost(t);
+      if (next && next.type !== m.type && own(next.type))
+        toast(`The ${MACHINE_DATA[next.type].label} is built new, from the construction menu`);
       else if (why) toast(`Level ${next!.level}: ${why}`);
       else if (
         next &&
@@ -2647,6 +2689,8 @@ addEventListener('mousedown', (e) => {
   if (!buildMode) {
     // a click on Glimmer strokes it, as E does (and does not open the nest it may be lying in)
     if (e.button === 0 && viewmodel.held !== 'grapple' && aimingAtPet()) return touchPet();
+    const pal = e.button === 0 && viewmodel.held !== 'grapple' ? companions?.aimed() : null;
+    if (pal) return companions!.use(pal);
     const puff = e.button === 0 && viewmodel.held !== 'grapple' ? aimedPuff() : null;
     if (puff) {
       shearClick = true;
@@ -3092,6 +3136,8 @@ function machineText(m: Machine | null): string {
   if (isAlgae(m)) parts.push(algaeStatus(m));
   if (isHabitat(m)) parts.push(habitatStatus(m));
   if (isPetNest(m.type)) parts.push(nestStatus(m));
+  const pals = companions?.machineStatus(m);
+  if (pals) parts.push(pals);
   if (isCoop(m)) parts.push(coopStatus(m));
   if (isShed(m)) parts.push(shedStatus(m));
   if (d.family === 'grass' || d.family === 'flower' || d.family === 'storage' || d.family === 'extractor')
@@ -3576,7 +3622,7 @@ async function getReady(): Promise<void> {
   // landmarks, the Ark and models already on their way; a slow download is not waited out behind the loading cover
   // (the crossing loops as long as it takes, and the five-minute backstop is only for one that never ends)
   await Promise.race([
-    Promise.allSettled([landmarksLoaded, arkScene.ark.load()]).then(assetsIdle),
+    Promise.allSettled([landmarksLoaded, arkScene.ark.load(), companions?.ready]).then(assetsIdle),
     sleep(arriving ? 300_000 : 15_000),
   ]);
   // the sky's reflections are baked a few frames in; every lit shader is built around them. (Never wait for ever:
@@ -3601,6 +3647,7 @@ async function getReady(): Promise<void> {
           ...habitatFx.standIns(),
           ...coopFx.standIns(),
           ...glimmerFx.standIns(),
+          ...(companions?.fx.standIns() ?? []),
           ...pufframFx.standIns(),
           ...beaconLights.standIns(),
           ...(frozenTags?.standIns() ?? []),
@@ -3661,6 +3708,7 @@ function frame(now: number) {
     boating?.before();
     stepWorld(world, !freezeTime);
     stepPet(world, { player: player.pos, time: world.time }, step);
+    if (!arkScene.busy) companions?.step(step);
     listenForDestroyers();
     if (isPaused() || arkScene.busy) return;
     const swim = swimWater();
@@ -3793,6 +3841,7 @@ function frame(now: number) {
   updateAlgae(dt);
   updateHabitats(dt);
   updateGlimmer(dt);
+  companions?.update(isPaused() ? 0 : dt, isPetDark(world.time));
   updateColdSounds(dt);
   frozenTags?.update(world.machines, camera.position);
   if (grove.solidsKey !== groveSolids) {
@@ -4067,20 +4116,23 @@ function frame(now: number) {
     // "F take apart" only while building; doors open by themselves
     const aimPiece = aim && !aim.machine && !aimDoor && buildMode ? aim.hit?.structure : null;
     const aimPuff = aim && !buildMode ? aimedPuff() : null;
+    const aimPal = aim && !buildMode ? companions?.aimed() : null;
     const prompt =
       aim && !buildMode && aimingAtPet()
         ? petText()
-        : aimPuff
-          ? puffText(aimPuff)
-          : aimDoor
-            ? buildMode
-              ? `${isWindow(aimDoor) ? 'Window' : 'Door'} · F take apart`
-              : ''
-            : aim?.machine
-              ? machineText(aim.machine)
-              : aimPiece && Math.hypot(aim!.aimX - camera.position.x, aim!.aimZ - camera.position.z) < 9
-                ? `${PIECES[aimPiece.type].label} · F take apart`
-                : '';
+        : aimPal
+          ? companions!.prompt(aimPal)
+          : aimPuff
+            ? puffText(aimPuff)
+            : aimDoor
+              ? buildMode
+                ? `${isWindow(aimDoor) ? 'Window' : 'Door'} · F take apart`
+                : ''
+              : aim?.machine
+                ? machineText(aim.machine)
+                : aimPiece && Math.hypot(aim!.aimX - camera.position.x, aim!.aimZ - camera.position.z) < 9
+                  ? `${PIECES[aimPiece.type].label} · F take apart`
+                  : '';
     const k = text + '|' + prompt;
     if (k !== hudKey) {
       hudKey = k;
@@ -4200,6 +4252,7 @@ void getReady()
   coopFx,
   glimmerFx,
   pufframFx,
+  companions,
   algaeFx,
   isMenuOpen,
   boating,

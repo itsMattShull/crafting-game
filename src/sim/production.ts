@@ -26,6 +26,7 @@ import {
   type Machine,
 } from './machines';
 import { isShed, stepShed } from './puffram';
+import { HAUL_SLOTS, ROOST_SLOTS, isHaulOut, isRoost } from './companions';
 import { hash2 } from './rng';
 import { inCobaltZone, inSeaGlassZone } from './resources';
 import { inEmberGround, inLichenGround, inTitaniumGround } from './frost-resources';
@@ -222,6 +223,8 @@ export function producerSlots(m: Pick<Machine, 'type'>): number {
   if (isHive(m)) return HIVE_SLOTS;
   if (isCoop(m)) return COOP_SLOTS;
   if (isPetNest(m.type)) return NEST_SLOTS;
+  if (isHaulOut(m.type)) return HAUL_SLOTS;
+  if (isRoost(m.type)) return ROOST_SLOTS;
   if (isAlgae(m)) return ALGAE_SLOTS;
   if (isAssembler(m)) return ASSEMBLER_SLOTS;
   return 0;

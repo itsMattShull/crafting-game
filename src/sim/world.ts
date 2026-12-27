@@ -84,6 +84,18 @@ import { BEACON_COLORS, BEACON_TYPE, cleanBeaconName, isBeacon, nextBeaconColor 
 import { nearbyStorage, usesNearby } from './nearby';
 import { SNACK_SECONDS, WOOL_PER_FLEECE, WOOL_SECONDS, isShed, puffsOf, readyToShear } from './puffram';
 import { cleanPetName, nestOf, strokePet, treatPet, whistlePet, type PetState } from './pet';
+import { SATCHEL_SLOTS, isHaulOut, isRoost } from './companions';
+import { haulOutOf, strokeSkerry, whistleSkerry, type SkerryState } from './skerry';
+import {
+  roostOf,
+  sailCarrying,
+  sailLockers,
+  satchelKey,
+  sendSail,
+  strokeSail,
+  whistleSail,
+  type SailState,
+} from './skimsail';
 import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from './lore';
 import { BED_TYPE, currentBed, isBed } from './bed';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
@@ -179,6 +191,9 @@ export interface WorldState {
   bed?: number;
   /** Glimmer (sim/pet.ts): its name and where it is. Travels with the player; its nest belongs to a zone. */
   pet?: PetState;
+  /** The Skerry and the Skimsail (sim/skerry.ts, sim/skimsail.ts): where they are. They stay in the Drowned City. */
+  skerry?: SkerryState;
+  skimsail?: SailState;
   /** Trees Sapling Nurseries planted (sim/grove.ts); grown ones outlive their Nursery. Optional: older saves lack it. */
   trees?: GroveTree[];
   /** Seconds spent in the Frost Spine since first landing (sim/frost.ts): times the Deep Cold surges. */
@@ -223,6 +238,8 @@ export const ZONE_KEYS = [
   'drain',
   'boats',
   'decks',
+  'skerry',
+  'skimsail',
 ] as const;
 export type ZoneState = Partial<Pick<WorldState, (typeof ZONE_KEYS)[number]>>;
 
@@ -430,6 +447,12 @@ export type Command =
   | { type: 'feedPuff'; id: number; index: number }
   | { type: 'petStroke' }
   | { type: 'petWhistle' }
+  | { type: 'skerryStroke' }
+  | { type: 'skerryWhistle' }
+  | { type: 'sailWhistle' }
+  | { type: 'sailStroke' }
+  | { type: 'sailSend' }
+  | { type: 'sailUnload' }
   /** One Berry from the food in the pack. */
   | { type: 'petTreat' }
   | { type: 'petName'; name: string };
@@ -473,6 +496,10 @@ export function containerSlots(state: WorldState, key: string): number {
     return Math.max(1, slotsUsed(state.containers[key] ?? {}));
   }
   if (key === ARK_HOLD) return arkHere(state) ? ARK_HOLD_SLOTS : 0;
+  if (key.startsWith('satchel:')) {
+    const id = Number(key.slice(8));
+    return state.machines.some((m) => m.id === id && isRoost(m.type)) ? SATCHEL_SLOTS : 0;
+  }
   if (key.startsWith('cache:')) return state.collected.includes(Number(key.slice(6))) ? CACHE_SLOTS : 0;
   if (key.startsWith('machine:')) {
     const m = state.machines.find((x) => x.id === Number(key.slice(8)));
@@ -505,6 +532,50 @@ export function linkedSources(state: WorldState, id: number): Machine[] {
     : nearbyStorage(m, state.machines, state.structures);
 }
 const lockerKey = (m: Machine) => `machine:${m.id}`;
+/** What the Skimsail may fill, in this zone: the Storage lockers round its roost, or the basket at its roost if there are none. */
+function sailBoxes(state: WorldState): Machine[] {
+  const lockers = sailLockers(state);
+  const roost = lockers.length ? null : roostOf(state);
+  return roost ? [roost] : lockers;
+}
+/** Is there room at home for anything in the Skimsail's satchel? */
+export function sailRoom(state: WorldState): boolean {
+  const satchel = state.containers[satchelKey(state.skimsail?.home ?? -1)] ?? {};
+  return sailBoxes(state).some((m) => {
+    const key = lockerKey(m);
+    return Object.keys(satchel).some(
+      (id) => satchel[id] > 0 && roomFor(id, containerSlots(state, key), state.containers[key] ?? {}) > 0,
+    );
+  });
+}
+/**
+ * The Skimsail empties its satchel. Each thing goes in with others of its kind if a locker with some has room, or else
+ * in the first free slot, nearest the roost first. What fits nowhere stays in the satchel, and it carries that until
+ * there is room. Returns how many items it put down.
+ */
+export function unloadSatchel(state: WorldState): number {
+  const satchel = state.skimsail && state.containers[satchelKey(state.skimsail.home)];
+  if (!satchel) return 0;
+  const boxes = sailBoxes(state).map((m) => (state.containers[lockerKey(m)] ??= {}));
+  const slots = sailBoxes(state).map((m) => containerSlots(state, lockerKey(m)));
+  let moved = 0;
+  const fill = (id: string, only: (box: Items) => boolean) =>
+    boxes.forEach((box, i) => {
+      if (!only(box)) return;
+      const take = Math.min(satchel[id] ?? 0, roomFor(id, slots[i], box));
+      if (take <= 0) return;
+      addTo(box, id, take);
+      takeFrom(satchel, id, take);
+      moved += take;
+    });
+  const ids = Object.keys(satchel);
+  // all the matching first, so nothing new takes a slot that something already there could use
+  for (const id of ids) fill(id, (box) => (box[id] ?? 0) > 0);
+  for (const id of ids) fill(id, () => true);
+  if (sailCarrying(state)) state.skimsail!.full = true;
+  else delete state.skimsail!.full;
+  return moved;
+}
 /** Everything in the lockers next to machine `id`, added up by item. */
 export function nearbyItems(state: WorldState, id: number): Items {
   const out: Items = {};
@@ -1246,6 +1317,31 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       state.pet.met = true;
       return true;
     }
+    case 'skerryStroke': {
+      const p = state.skerry;
+      if (!p || !haulOutOf(state)) return false;
+      if (p.carry) {
+        if (giveToPack(state, p.carry, 1) < 1) return false;
+        delete p.carry;
+        return true;
+      }
+      return strokeSkerry(p);
+    }
+    case 'skerryWhistle':
+      return !!state.skerry && !!haulOutOf(state) && whistleSkerry(state.skerry);
+    case 'sailWhistle':
+      return !!state.skimsail && whistleSail(state.skimsail);
+    case 'sailStroke':
+      return !!state.skimsail && strokeSail(state.skimsail);
+    case 'sailSend':
+      if (!state.skimsail) return false;
+      if (sailCarrying(state) && !sailRoom(state)) {
+        state.skimsail.full = true;
+        return false;
+      }
+      return sendSail(state.skimsail);
+    case 'sailUnload':
+      return unloadSatchel(state) > 0;
     case 'setBed': {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m || !isBed(m)) return false;
@@ -1300,6 +1396,17 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         refundOrDrop(state, box, m.x, m.y, m.z);
         delete state.containers[`machine:${m.id}`];
       }
+      // so does the Skimsail's satchel, and the animals leave with their homes
+      const satchel = state.containers[satchelKey(m.id)];
+      if (satchel) {
+        refundOrDrop(state, satchel, m.x, m.y, m.z);
+        delete state.containers[satchelKey(m.id)];
+      }
+      if (state.skerry?.home === m.id) {
+        if (state.skerry.carry) refundOrDrop(state, { [state.skerry.carry]: 1 }, m.x, m.y, m.z);
+        delete state.skerry;
+      }
+      if (state.skimsail?.home === m.id) delete state.skimsail;
       state.machines.splice(i, 1);
       if (state.bed === m.id) delete state.bed;
       // its saplings go with it; grown trees stay
@@ -1312,7 +1419,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       const next = levelOf(m.type, cmd.delta);
       if (next === m.type) return false;
       // a nest is its own build: nothing turns into one, or out of one
-      if (isPetNest(next) || isPetNest(m.type)) return false;
+      const own = (t: string) => isPetNest(t) || isHaulOut(t) || isRoost(t);
+      if (own(next) || own(m.type)) return false;
       if (!state.free) {
         // pay the new level, get the old one back
         refund(state.items, machineCost(m.type));
