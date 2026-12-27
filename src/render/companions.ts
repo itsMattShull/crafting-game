@@ -4,11 +4,12 @@
  */
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { Creature, angleTo, clamp, loadCreature, rng, type CreatureModel } from './creature';
+import { Creature, Spring, angleTo, clamp, loadCreature, rng, type CreatureModel } from './creature';
 import { addCoatGlow, furShells, shadeMesh } from './fur';
 import { itemObject } from './itemmodels';
 import type { SkerryMode } from '../sim/skerry';
-import type { SailMode } from '../sim/skimsail';
+import { SAIL_LOOP_SECONDS, SAIL_TAKEOFF, type SailMode } from '../sim/skimsail';
+import { SkimsailRig } from './skimsail-rig';
 
 export type CompanionSoundId =
   | 'skerry-bark'
@@ -46,6 +47,13 @@ export interface SailView {
   mode: SailMode;
   t: number;
   climb: number;
+  /** on foot, metres a second */
+  speed?: number;
+  dest?: 'player' | 'home';
+  /** how long this flight takes */
+  dur: number;
+  /** height of what it walks on at a point */
+  ground: (x: number, z: number) => number;
   carrying: boolean;
   /** what is left in the roost's basket, and where that is */
   basket: { x: number; y: number; z: number; finds: string[] };
@@ -55,8 +63,15 @@ export interface SailView {
 const FUR_RANGE = 26;
 const HIDE_BEYOND = 130;
 const UP = new THREE.Vector3(0, 1, 0);
+/** The Skimsail's gaits: the speed each clip covers the ground at (art/tools/creature_skimsail.py). */
+const GAITS = { walk: 0.38, trot: 1.38, run: 2.5 };
 /** The seal's mouth, in the model's own space at rest (+z forward). */
 const MOUTH = new THREE.Vector3(0, 0.33, 0.45);
+
+/** Play a clip through once and hold its end; asking again while it plays leaves it be. */
+function playOnce(b: Creature, name: string, fade: number) {
+  if (b.clip !== name) b.play(name, { once: true, fade });
+}
 
 /** Fur as shells (as render/glimmer.ts), with `fine` hair cells to the metre. */
 function furMaterial(shells: number, fine: number, roughness: number): THREE.MeshStandardMaterial {
@@ -363,10 +378,20 @@ export class CompanionFx {
     mode: '' as SailMode | '',
     idle: 'perch',
     left: 6,
-    greet: 0,
+    /** seconds left of a clip that plays through before anything else: greeting, stretching, sitting down */
+    busy: 0,
+    /** it has just flown to you: it says hello once it has sat down */
+    came: false,
+    /** its haunches are down */
+    sat: true,
+    rig: null as SkimsailRig | null,
     roll: 0,
+    pitch: new Spring(70, 14),
+    /** the ground under it, eased */
+    rise: 0,
     gaze: 0,
-    turned: 0,
+    turn: 0,
+    pace: 0,
   };
 
   constructor() {
@@ -458,20 +483,20 @@ export class CompanionFx {
     let lift = 0;
     const moving = v.speed > 0.05;
     if (v.mode === 'dive') {
-      b.play('dive', { once: true, fade: 0.3 });
+      playOnce(b, 'dive', 0.3);
       lift = -Math.min(1.6, Math.max(0, v.t - 0.5) * 1.1);
     } else if (v.mode === 'slap') {
       b.play('slap', { fade: 0.35, at: v.t % b.duration('slap') });
       lift = 0.02;
     } else if (v.mode === 'pet') {
       if (v.wet) b.play('bob', { fade: 0.35 });
-      else b.play('pet', { once: true, fade: 0.3 });
+      else playOnce(b, 'pet', 0.3);
     } else if (v.mode === 'call') b.play(v.wet ? 'bob' : 'call', { fade: 0.25 });
     else if (moving) {
       if (v.wet) b.play('swim', { rate: clamp(v.speed / 2, 2.2), fade: 0.35 });
       else b.play('slide', { rate: v.speed / 0.5, fade: 0.25 });
     } else if (v.wet) b.play('bob', { fade: 0.45 });
-    else if (s.shake > 0) b.play('shake', { once: true, fade: 0.2 });
+    else if (s.shake > 0) playOnce(b, 'shake', 0.2);
     else {
       s.left -= dt;
       if (s.left <= 0 || (entered && v.mode !== 'rest')) {
@@ -559,6 +584,7 @@ export class CompanionFx {
     const shade = this.shades[1];
     if (!v) {
       this.sail.drop();
+      s.rig = null;
       this.basket.clear();
       this.basketKey = '';
       shade.visible = false;
@@ -572,68 +598,83 @@ export class CompanionFx {
     }
     const b = this.sail.spawn(this.group, 'perch');
     if (!b) return;
-    const flying = v.mode === 'fly' || v.mode === 'loop';
-    if (!s.placed || Math.hypot(v.x - s.pos.x, v.z - s.pos.z) > 8) {
+    const rig = (s.rig ??= new SkimsailRig(b.root));
+    const crouched = v.mode === 'takeoff' || (v.mode === 'loop' && v.t < SAIL_TAKEOFF);
+    const flying = !crouched && (v.mode === 'fly' || v.mode === 'loop');
+    const jump = Math.hypot(v.x - s.pos.x, v.z - s.pos.z) > 8;
+    if (!s.placed || jump) {
       s.placed = true;
       s.pos.set(v.x, v.y, v.z);
       s.yaw = v.yaw;
+      s.rise = 0;
+      rig.forget();
     }
+    const before = { x: s.pos.x, z: s.pos.z, yaw: s.yaw };
     const k = 1 - Math.exp(-dt * 20);
     s.pos.x += (v.x - s.pos.x) * k;
     s.pos.y += (v.y - s.pos.y) * k;
     s.pos.z += (v.z - s.pos.z) * k;
-    const turn = angleTo(s.yaw, v.yaw);
-    s.yaw += turn * (1 - Math.exp(-dt * 7));
-    // it banks into its turns
-    s.turned += (turn - s.turned) * Math.min(1, dt * 5);
-    s.roll += ((flying ? clamp(-s.turned * 1.6, 0.6) : 0) - s.roll) * Math.min(1, dt * 6);
-
-    const entered = v.mode !== s.mode;
-    const from = s.mode;
-    s.mode = v.mode;
-    if (entered && v.mode === 'pet') this.say('skimsail-coo', s.pos);
-    if (entered && v.mode === 'wait' && from === 'land') s.greet = b.duration('greet');
-    s.greet = Math.max(0, s.greet - dt);
-
-    if (v.mode === 'takeoff' || (v.mode === 'loop' && v.t < 0.6))
-      b.play('takeoff', { once: true, fade: 0.1 });
-    else if (flying) b.play(v.climb > 0.7 ? 'flap' : 'glide', { fade: 0.25 });
-    else if (v.mode === 'land') b.play('land', { once: true, fade: 0.15 });
-    else if (v.mode === 'pet') b.play('pet', { once: true, fade: 0.25 });
-    else if (s.greet > 0) b.play('greet', { once: true, fade: 0.25 });
-    else {
-      s.left -= dt;
-      if (s.left <= 0 || (entered && v.mode === 'wait')) {
-        const r = this.rand();
-        const dozy = v.mode === 'perch' && Math.hypot(player.x - s.pos.x, player.z - s.pos.z) > 6;
-        s.idle = dozy && (night || r < 0.2) ? 'sleep' : r < 0.75 ? 'perch' : 'preen';
-        s.left =
-          s.idle === 'sleep' ? 16 + this.rand() * 14 : b.duration(s.idle) * (s.idle === 'perch' ? 2 : 1);
-      }
-      if (v.mode === 'wait' && s.idle === 'sleep') s.idle = 'perch';
-      b.play(s.idle, { fade: s.idle === 'sleep' ? 0.8 : 0.3 });
+    s.yaw += angleTo(s.yaw, v.yaw) * (1 - Math.exp(-dt * 9));
+    if (dt > 0) {
+      const ease = Math.min(1, dt * 9);
+      s.turn += (clamp(angleTo(before.yaw, s.yaw) / dt, 5) - s.turn) * ease;
+      s.pace += (Math.hypot(s.pos.x - before.x, s.pos.z - before.z) / dt - s.pace) * ease;
     }
 
-    b.root.position.copy(s.pos);
-    b.root.rotation.set(flying ? clamp(-v.climb * 0.09, 0.45) : 0, s.yaw, s.roll);
+    const entered = v.mode !== s.mode;
+    s.mode = v.mode;
+    if (entered && v.mode === 'pet') this.say('skimsail-coo', s.pos);
+    this.playSail(b, v, dt, night, player, entered, crouched, flying);
+
+    // it leans into turns: a bank in the air, a cat's lean at a run
+    const lean = clamp(-s.turn * (flying ? 0.42 : 0.05 * Math.min(2.5, s.pace)), flying ? 0.75 : 0.3);
+    s.roll += (lean - s.roll) * Math.min(1, dt * 6);
+    let tilt = 0;
+    let rise = 0;
+    if (flying) {
+      // nose up a little even going down: it falls on its sails. The flare clip rears up by itself
+      tilt = b.clip === 'glide' ? clamp(-0.1 - v.climb * 0.06, 0.5) : 0;
+    } else if (!crouched || v.mode === 'takeoff') {
+      const fx = Math.sin(s.yaw) * 0.1;
+      const fz = Math.cos(s.yaw) * 0.1;
+      const front = v.ground(s.pos.x + fx, s.pos.z + fz);
+      const back = v.ground(s.pos.x - fx, s.pos.z - fz);
+      if (Math.abs(front - back) < 0.25) {
+        tilt = -Math.atan2(front - back, 0.2) * 0.85;
+        rise = clamp((front + back) / 2 - s.pos.y, 0.15);
+      }
+    }
+    s.rise += (rise - s.rise) * Math.min(1, dt * 14);
+    b.root.position.set(s.pos.x, s.pos.y + s.rise, s.pos.z);
+    b.root.rotation.set(s.pitch.step(tilt, dt), s.yaw, s.roll);
     const dist = Math.hypot(eye.x - s.pos.x, eye.z - s.pos.z);
     b.root.visible = dist < HIDE_BEYOND;
     for (const f of this.sail.shells) f.visible = dist < FUR_RANGE;
     // the parcel shows only while it is carrying something through the air
-    const inAir = flying || v.mode === 'takeoff' || v.mode === 'land';
+    const inAir = flying || crouched || v.mode === 'land';
     b.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh && (mesh.material as THREE.Material).name === 'skimsail_load')
         mesh.visible = v.carrying && inAir;
     });
+    if (dt > 0) rig.restore();
     b.update(dt);
 
     const dx = player.x - s.pos.x;
     const dz = player.z - s.pos.z;
-    const near = Math.hypot(dx, dz) < 7 && b.clip === 'perch';
-    const want = near ? clamp(angleTo(s.yaw, Math.atan2(dx, dz)), 1.1) : 0;
+    const near = Math.hypot(dx, dz) < 7 && ['perch', 'stand', 'walk', 'sitdown'].includes(b.clip);
+    const want = near ? clamp(angleTo(s.yaw, Math.atan2(dx, dz)), 1.1) : clamp(s.turn * 0.25, 0.5);
     s.gaze += (want - s.gaze) * Math.min(1, dt * 5);
     if (dt > 0 && b.root.visible) {
+      if (dist < 60)
+        rig.apply(dt, {
+          air: flying,
+          still: !flying && s.pace < 0.08,
+          turn: s.turn,
+          speed: s.pace,
+          climb: v.climb,
+          ground: v.ground,
+        });
       b.turn('neck', UP, s.gaze * 0.4);
       b.turn('head', UP, s.gaze * 0.6);
     }
@@ -644,6 +685,86 @@ export class CompanionFx {
       shade.rotation.set(0, s.yaw, 0);
       shade.scale.set(0.36, 1, 0.4);
       (shade.material as THREE.MeshBasicMaterial).opacity = 0.6;
+    }
+  }
+
+  /** What the Skimsail does with itself: which clip, and when it sits, stretches and sleeps. */
+  private playSail(
+    b: Creature,
+    v: SailView,
+    dt: number,
+    night: boolean,
+    player: THREE.Vector3,
+    entered: boolean,
+    crouched: boolean,
+    flying: boolean,
+  ) {
+    const s = this.bird;
+    s.busy = Math.max(0, s.busy - dt);
+    if (crouched || flying || v.mode === 'land' || v.mode === 'walk') {
+      s.busy = 0;
+      s.sat = false;
+      s.left = 0;
+    }
+    if (v.dest === 'player' && flying) s.came = true;
+    if (crouched) playOnce(b, 'launch', 0.12);
+    else if (flying) {
+      const t = v.mode === 'loop' ? v.t - SAIL_TAKEOFF : v.t;
+      const left = (v.mode === 'loop' ? SAIL_LOOP_SECONDS : v.dur) - t;
+      if (left < 0.42 && t > 0.3) {
+        playOnce(b, 'flare', 0.14);
+      } else if (t < b.duration('leap')) {
+        playOnce(b, 'leap', 0.05);
+      } else b.play('glide', { fade: 0.12 });
+    } else if (v.mode === 'land') {
+      playOnce(b, 'land', 0.08);
+    } else if (v.mode === 'walk') {
+      const pace = v.speed ?? 0;
+      // it does not dither between gaits at the change
+      const over = (clip: string, at: number) => pace > at * (b.clip === clip ? 0.85 : 1.1);
+      const gait = over('run', 2.3) ? 'run' : over('trot', 0.8) ? 'trot' : pace > 0.06 ? 'walk' : 'stand';
+      if (gait === 'stand') b.play('stand', { fade: 0.25 });
+      else {
+        // the same foot carries on from one gait into the next
+        const at = b.clip in GAITS ? b.phase * b.duration(gait) : 0;
+        b.play(gait, { rate: Math.max(0.45, pace / GAITS[gait]), fade: 0.2, at });
+      }
+    } else if (v.mode === 'pet') {
+      s.busy = 0;
+      s.sat = true;
+      if (entered) b.play('pet', { once: true, fade: 0.3 });
+    } else if (s.busy > 0) {
+      // let it finish
+    } else if (!s.sat) {
+      s.sat = true;
+      s.busy = b.duration('sitdown');
+      b.play('sitdown', { once: true, fade: 0.2 });
+      s.left = 0;
+      s.idle = v.mode === 'wait' && s.came ? 'greet' : 'perch';
+      s.came = false;
+    } else {
+      s.left -= dt;
+      if (s.idle === 'greet') {
+        s.idle = 'perch';
+        s.left = 4 + this.rand() * 4;
+        s.busy = b.duration('greet');
+        b.play('greet', { once: true, fade: 0.25 });
+        return;
+      }
+      if (s.left <= 0) {
+        const r = this.rand();
+        const dozy = v.mode === 'perch' && Math.hypot(player.x - s.pos.x, player.z - s.pos.z) > 6;
+        s.idle = dozy && (night || r < 0.2) ? 'sleep' : r < 0.62 ? 'perch' : r < 0.86 ? 'preen' : 'stretch';
+        s.left =
+          s.idle === 'sleep' ? 16 + this.rand() * 14 : b.duration(s.idle) * (s.idle === 'perch' ? 2 : 1);
+      }
+      if (v.mode === 'wait' && s.idle === 'sleep') s.idle = 'perch';
+      if (s.idle === 'stretch') {
+        // up, a long stretch, and down again
+        s.busy = b.duration('stretch');
+        s.sat = false;
+        b.play('stretch', { once: true, fade: 0.45 });
+      } else b.play(s.idle, { fade: s.idle === 'sleep' ? 0.9 : 0.35 });
     }
   }
 
@@ -661,6 +782,10 @@ export class CompanionFx {
             visible: a.body.root.visible,
           }
         : null;
-    return { skerry: of(this.skerry), skimsail: of(this.sail) };
+    return {
+      skerry: of(this.skerry),
+      skimsail: of(this.sail),
+      paws: (ground: (x: number, z: number) => number) => this.bird.rig?.paws(ground),
+    };
   }
 }

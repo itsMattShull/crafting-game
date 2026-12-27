@@ -548,6 +548,8 @@ def apply(pose):
         turn = qarm(d.get("r", (0, 0, 0))) @ d.get("q", I3)
         pb.rotation_quaternion = (R.inverted() @ turn @ R).to_quaternion()
         pb.location = R.inverted() @ Vector(d.get("w", (0, 0, 0)))
+        k = d.get("s", 1.0)  # a bone may shrink what hangs on it (a sail folded away)
+        pb.scale = (k, k, k)
 
 
 def paw(pose, kind, s, dy=0.0, dz=0.0, dx=0.0, tilt=0.0, yaw=0.0):
@@ -611,6 +613,7 @@ def make(name, N, fn, loop=True):
             worst[g] = min(worst.get(g, 9), z)
     LOW[name] = ({g: round(z * 1000) for g, z in worst.items() if z < -0.006}, round(over * 1000))
     last = {}
+    scaled = {bn for pose in poses for bn, d in pose.items() if isinstance(d, dict) and "s" in d}
     for i, pose in enumerate(poses):
         RIG[0].animation_data.action = act
         apply(pose)
@@ -622,6 +625,8 @@ def make(name, N, fn, loop=True):
             last[pb.name] = q
             pb.keyframe_insert("rotation_quaternion", frame=i + 1)
             pb.keyframe_insert("location", frame=i + 1)
+            if pb.name in scaled:
+                pb.keyframe_insert("scale", frame=i + 1)
     CLIPS[name] = N
 
 

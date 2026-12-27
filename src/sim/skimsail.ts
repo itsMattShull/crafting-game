@@ -1,13 +1,15 @@
 /**
  * The Skimsail: a glider about as big as a cat that lives on its roost (Animal Habitat level 6, Drowned City). Whistle
  * and it glides to you wherever you are; load its satchel from your pack and it carries the lot home into the Storage
- * lockers by the roost. One only. Pure: main.ts steps it, and world.ts unloads it.
+ * lockers by the roost. In the air it goes like a flying squirrel: one great leap, a long glide, a swoop up to land and
+ * never a wingbeat. On the ground it is a cat, and follows you about on foot. One only. Pure: main.ts steps it, and
+ * world.ts unloads it.
  */
 import { isRoost, onMachine, shellAt, surfaceAt, type CompanionWorld } from './companions';
 import type { Items } from './items';
-import type { Machine } from './machines';
+import { machineAt, type Machine } from './machines';
 
-export type SailMode = 'perch' | 'loop' | 'takeoff' | 'fly' | 'land' | 'wait' | 'pet';
+export type SailMode = 'perch' | 'loop' | 'takeoff' | 'fly' | 'land' | 'walk' | 'wait' | 'pet';
 
 interface Spot {
   x: number;
@@ -27,11 +29,25 @@ export interface SailState extends Spot {
   dest?: 'player' | 'home';
   from?: Spot;
   to?: Spot;
-  /** length of this flight, seconds, and how high it climbs over the straight line */
+  /** length of this flight, seconds, how high over both its ends the leap takes it, and how far it bows to one side */
   dur: number;
   arc: number;
+  bow?: number;
   /** metres a second up (+) or down, for the animation */
   climb: number;
+  /** on foot: metres a second, where to, and how long it has got no nearer */
+  speed?: number;
+  goal?: { x: number; z: number };
+  /** the goal is you, wherever you go */
+  after?: boolean;
+  stuck?: number;
+  /** just landed to a whistle: it chirps when it has come up to you */
+  hail?: boolean;
+  /** pottering about on the ground by its roost: walks still to take before it hops back up */
+  rounds?: number;
+  /** seconds since you last had anything to do with it, and strolls taken so far */
+  idle?: number;
+  strolls?: number;
   /** asked for: whistled, or sent home */
   call?: boolean;
   send?: boolean;
@@ -56,6 +72,8 @@ export interface SailInput {
   time: number;
   /** its satchel is open on screen */
   busy: boolean;
+  /** height of the water now */
+  level?: number;
 }
 
 export type SailEvent =
@@ -64,11 +82,24 @@ export type SailEvent =
   | { type: 'nowhere' };
 
 export const SAIL_PERCH = 1.25;
-const TAKEOFF = 0.6;
-const LAND = 0.8;
-const LOOP_EVERY = 90;
-const LOOP_SECONDS = 9;
+/** Crouch, judge the distance, spring: the launch clip. */
+export const SAIL_TAKEOFF = 0.6;
+const LAND = 0.67;
+const LOOP_EVERY = 75;
+export const SAIL_LOOP_SECONDS = 9;
 const WAIT_SECONDS = 60;
+/** It comes down this far from you and walks the rest. */
+const LAND_OFF = 3.2;
+/** Close enough to sit down by you; further than FOLLOW it gets up and comes along; past FLY it glides instead. */
+const SIT = 1.5;
+const FOLLOW = 3.6;
+const FLY = 22;
+/** On foot, metres a second. */
+export const SAIL_WALK = 0.5;
+export const SAIL_TROT = 1.5;
+export const SAIL_RUN = 4.4;
+/** The highest step it takes without a leap. */
+const STEP = 0.4;
 
 export const roostOf = (w: Pick<SailWorld, 'machines'>): Machine | null =>
   w.machines.find((m) => isRoost(m.type)) ?? null;
@@ -80,18 +111,38 @@ export const sailPerch = (home: Machine): Spot => onMachine(home, 0, SAIL_PERCH,
 
 const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
-/** Height of the highest roof along the way, so it clears the city. */
-function roofsBetween(seed: number, a: Spot, b: Spot): number {
-  let top = -Infinity;
-  const n = Math.ceil(dist(a, b) / 6);
-  for (let i = 1; i < n; i++) {
-    const s = shellAt(a.x + ((b.x - a.x) * i) / n, a.z + ((b.z - a.z) * i) / n, seed);
-    if (s) top = Math.max(top, s.roofY);
-  }
-  return top;
+/** How far along a flight it is at `u` of its time: it holds its speed, then the flare takes it off. */
+const along = (u: number) => (u < 0.85 ? u : u - (0.65 * (u - 0.85) ** 2) / 0.3) / 0.95125;
+
+/** From 0 to 1 with a soft start and finish and a dead straight middle: the glide itself. */
+function slope(w: number): number {
+  const r = 0.22;
+  const v = 1 / (1 - r);
+  if (w < r) return (v * w * w) / (2 * r);
+  if (w > 1 - r) return 1 - (v * (1 - w) ** 2) / (2 * r);
+  return v * (w - r / 2);
 }
 
-function flyTo(w: SailWorld, p: SailState, to: Spot, dest: 'player' | 'home', hop = false) {
+/** Where a flight is at `u` (0..1) of its time: leap, then glide down, and a swoop up onto anything raised. */
+function flightAt(from: Spot, to: Spot, arc: number, bow: number, swoop: number, u: number): Spot {
+  const e = along(u);
+  const d = dist(from, to) || 1;
+  const apex = Math.max(from.y, to.y) + arc;
+  const top = Math.max(0.2, Math.min(0.42, (arc * 1.7) / d));
+  const w = (e - top) / (1 - top);
+  const y =
+    e < top
+      ? from.y + (apex - from.y) * (1 - (1 - e / top) ** 2)
+      : to.y + (apex - to.y) * (1 - slope(w)) - swoop * Math.sin(Math.PI * Math.max(0, (w - 0.6) / 0.4));
+  const side = (bow * Math.sin(Math.PI * e)) / d;
+  return {
+    x: from.x + (to.x - from.x) * e + (to.z - from.z) * side,
+    y,
+    z: from.z + (to.z - from.z) * e - (to.x - from.x) * side,
+  };
+}
+
+function flyTo(w: SailWorld, p: SailState, to: Spot, dest: 'player' | 'home') {
   const d = dist(p, to);
   // from far off it arrives from a little way out: nobody waits half a minute
   if (d > 160) {
@@ -99,29 +150,143 @@ function flyTo(w: SailWorld, p: SailState, to: Spot, dest: 'player' | 'home', ho
     p.z = to.z + ((p.z - to.z) / d) * 160;
     p.y = Math.max(p.y, to.y + 12);
   }
-  p.from = { x: p.x, y: p.y, z: p.z };
+  const from = { x: p.x, y: p.y, z: p.z };
+  const far = Math.min(160, d);
+  // long glides bow a little to one side, so it steers and banks its way in
+  p.bow = far < 8 ? 0 : Math.min(7, far * 0.09) * (hash(w.seed, Math.round(far * 7)) < 0.5 ? -1 : 1);
+  p.arc = Math.min(11, 0.35 + far * 0.13);
+  const swoop = dest === 'home' ? Math.min(0.6, far * 0.06) : 0;
+  // leap as high as it takes to clear the roofs on the way
+  const n = Math.ceil(far / 4);
+  const clears = () => {
+    for (let i = 1; i < n; i++) {
+      const at = flightAt(from, to, p.arc, p.bow!, swoop, i / n);
+      const s = shellAt(at.x, at.z, w.seed);
+      if (s && at.y < s.roofY + 1.2) return false;
+    }
+    return true;
+  };
+  while (p.arc < 28 && !clears()) p.arc += 1.5;
+  p.from = from;
   p.to = { ...to };
   p.dest = dest;
-  const far = Math.min(160, d);
-  p.dur = Math.max(hop ? 0.8 : 1.6, far / 11);
-  const over = roofsBetween(w.seed, p.from, to) + 2.5 - (p.from.y + to.y) / 2;
-  p.arc = Math.max(hop ? 0.7 : Math.min(9, 1.5 + far * 0.1), over);
+  p.dur = Math.max(0.75, far / Math.min(10.5, 4.6 + far * 0.08));
   p.mode = 'takeoff';
   p.t = 0;
+  p.speed = 0;
+  delete p.goal;
+  delete p.rounds;
 }
 
-/** A dry, level place to land by the player, in front of them for choice. */
+/** 0..1 from two numbers. */
+function hash(a: number, b: number): number {
+  let h = (a ^ Math.imul(b + 1, 0x9e3779b1)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Can it put its paws down at (x, z), coming from height y? Gives the height there. */
+function footing(w: SailWorld, x: number, z: number, y: number, level?: number, step = STEP): number | null {
+  const s = surfaceAt(w, x, z);
+  if (s.solid || Math.abs(s.y - y) > step || (level !== undefined && !s.deck && s.y < level)) return null;
+  if (machineAt(w.machines, x, y, z, 0.12)) return null;
+  return s.y;
+}
+
+/** A dry, level place to land by the player, in front of them for choice, a few steps off if there is room. */
 function landingBy(w: SailWorld, input: SailInput): Spot {
-  const { player, ahead, boating } = input;
+  const { player, ahead, boating, level } = input;
   if (boating) return { x: player.x + ahead.x * 0.9, y: player.y, z: player.z + ahead.z * 0.9 };
   const base = Math.atan2(ahead.x, ahead.z);
-  for (const turn of [0, 0.7, -0.7, 1.5, -1.5, 2.4, -2.4, Math.PI]) {
-    const x = player.x + Math.sin(base + turn) * 1.5;
-    const z = player.z + Math.cos(base + turn) * 1.5;
-    const s = surfaceAt(w, x, z);
-    if (Math.abs(s.y - player.y) < 0.5) return { x, y: s.y, z };
-  }
+  for (const off of [LAND_OFF, 1.5])
+    for (const turn of [0.35, -0.35, 0.9, -0.9, 1.5, -1.5, 2.4, -2.4, Math.PI]) {
+      const at = (r: number) => ({
+        x: player.x + Math.sin(base + turn) * r,
+        z: player.z + Math.cos(base + turn) * r,
+      });
+      const { x, z } = at(off);
+      const y = footing(w, x, z, player.y, level, 0.3 + off * 0.35);
+      const mid = at(off * 0.6);
+      if (y !== null && footing(w, mid.x, mid.z, y, level, 0.9) !== null) return { x, y, z };
+    }
   return { x: player.x + ahead.x * 0.6, y: player.y, z: player.z + ahead.z * 0.6 };
+}
+
+/** On foot toward its goal, turning as it goes and edging round what is in the way. False when there is no way on. */
+function stepOnFoot(w: SailWorld, p: SailState, pace: number, dt: number, level?: number): boolean {
+  const g = p.goal!;
+  const d = dist(p, g);
+  const want = Math.atan2(g.x - p.x, g.z - p.z);
+  let way: number | null = null;
+  for (const turn of [0, 0.5, -0.5, 1, -1, 1.6, -1.6]) {
+    const x = p.x + Math.sin(want + turn) * 0.45;
+    const z = p.z + Math.cos(want + turn) * 0.45;
+    if (footing(w, x, z, p.y, level) !== null) {
+      way = want + turn;
+      break;
+    }
+  }
+  const was = p.speed ?? 0;
+  if (way === null) {
+    p.speed = Math.max(0, was - dt * 8);
+    p.stuck = (p.stuck ?? 0) + dt;
+    return false;
+  }
+  const off = Math.atan2(Math.sin(way - p.yaw), Math.cos(way - p.yaw));
+  const rate = 3.2 + was * 1.1;
+  p.yaw += Math.max(-rate * dt, Math.min(rate * dt, off));
+  // it slows to turn, and as it comes up to where it is going
+  const target = pace * Math.max(0.25, Math.cos(off)) * (pace > SAIL_WALK ? Math.min(1, 0.3 + d * 0.5) : 1);
+  p.speed = was + Math.max(-dt * 7, Math.min(dt * 5, target - was));
+  const step = Math.min(d, p.speed * dt);
+  const x = p.x + Math.sin(p.yaw) * step;
+  const z = p.z + Math.cos(p.yaw) * step;
+  const y = footing(w, x, z, p.y, level);
+  if (y !== null) {
+    p.x = x;
+    p.z = z;
+    p.y += Math.max(-dt * 2.5, Math.min(dt * 2.5, y - p.y));
+  }
+  p.stuck = y !== null && dist(p, g) < d - step * 0.2 ? 0 : (p.stuck ?? 0) + dt;
+  return true;
+}
+
+function sit(p: SailState) {
+  p.mode = 'wait';
+  p.t = 0;
+  p.speed = 0;
+  p.stuck = 0;
+  delete p.goal;
+}
+function walkTo(p: SailState, goal: { x: number; z: number }, after = false) {
+  if (p.mode !== 'walk') p.t = 0;
+  p.mode = 'walk';
+  p.stuck = 0;
+  p.goal = { x: goal.x, z: goal.z };
+  p.after = after;
+}
+
+/** Somewhere to stroll to, `near`..`far` metres round a point, that it can walk to. */
+function strollSpot(
+  w: SailWorld,
+  p: SailState,
+  round: { x: number; z: number },
+  near: number,
+  far: number,
+  level?: number,
+) {
+  for (let i = 0; i < 6; i++) {
+    const n = (p.strolls = (p.strolls ?? 0) + 1);
+    const a = hash(w.seed, n * 2) * Math.PI * 2;
+    const r = near + (far - near) * hash(w.seed, n * 2 + 1);
+    const g = { x: round.x + Math.sin(a) * r, z: round.z + Math.cos(a) * r };
+    if (dist(p, g) < 0.8) continue;
+    let y: number | null = p.y;
+    for (let k = 1; k <= 5 && y !== null; k++)
+      y = footing(w, p.x + ((g.x - p.x) * k) / 5, p.z + ((g.z - p.z) * k) / 5, y, level);
+    if (y !== null) return g;
+  }
+  return null;
 }
 
 function faceTo(p: SailState, at: { x: number; z: number }, dt: number, rate = 4) {
@@ -161,9 +326,11 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
     delete p.call;
     delete p.send;
     if (!input.open) events.push({ type: 'nowhere' });
-    else if ((p.mode === 'wait' || p.mode === 'pet') && dist(p, player) < 4) {
+    else if ((p.mode === 'wait' || p.mode === 'pet' || p.mode === 'walk') && dist(p, player) < 8) {
       events.push({ type: 'chirp', ...at() });
-      p.t = 0;
+      delete p.rounds;
+      p.idle = 0;
+      walkTo(p, player, true);
     } else if (!((p.mode === 'fly' || p.mode === 'takeoff') && p.dest === 'player')) {
       events.push({ type: 'chirp', ...at() });
       flyTo(w, p, landingBy(w, input), 'player');
@@ -179,6 +346,7 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
   }
 
   p.climb = 0;
+  if (p.mode !== 'walk') p.speed = 0;
   switch (p.mode) {
     case 'perch': {
       Object.assign(p, perch);
@@ -193,31 +361,36 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       break;
     }
     case 'loop': {
-      // once round: out from the perch and back onto it
-      if (p.t < TAKEOFF) break;
-      const u = Math.min(1, (p.t - TAKEOFF) / LOOP_SECONDS);
-      const a = u * Math.PI * 2;
-      const heading = (home.rot * Math.PI) / 2;
-      const fwd = Math.sin(a) * 7;
-      const side = (1 - Math.cos(a)) * 6;
-      const x = perch.x + Math.sin(heading) * fwd + Math.cos(heading) * side;
-      const z = perch.z + Math.cos(heading) * fwd - Math.sin(heading) * side;
-      const y = perch.y + Math.sin(Math.PI * u) * 2.4;
+      // off the perch, once round, and down onto the ground in front of its roost to potter about
+      if (p.t < SAIL_TAKEOFF) break;
+      const u = Math.min(1, (p.t - SAIL_TAKEOFF) / SAIL_LOOP_SECONDS);
+      const spot = onMachine(home, 0, 0, 3.4);
+      const down = footing(w, spot.x, spot.z, home.y, input.level);
+      const a = along(u) * Math.PI * 2;
+      const out = down === null ? 0 : 3.4 * u;
+      const { x, z } = onMachine(home, (1 - Math.cos(a)) * 7, 0, Math.sin(a) * 8 + out);
+      const end = down ?? perch.y;
+      const top = perch.y + 2.4;
+      const y =
+        u < 0.16
+          ? perch.y + (top - perch.y) * (1 - (1 - u / 0.16) ** 2)
+          : top + (end - top) * slope((u - 0.16) / 0.84);
       if (u < 1) p.yaw = Math.atan2(x - p.x, z - p.z);
       p.climb = (y - p.y) / dt;
       Object.assign(p, { x, y, z });
       if (u >= 1) {
         p.mode = 'land';
-        p.dest = 'home';
+        p.dest = down === null ? 'home' : undefined;
+        p.rounds = down === null ? undefined : 3;
         p.t = 0;
-        p.to = { ...perch };
+        p.to = { x, y: end, z };
         events.push({ type: 'land', ...at() });
       }
       break;
     }
     case 'takeoff': {
       faceTo(p, p.to!, dt, 10);
-      if (p.t >= TAKEOFF) {
+      if (p.t >= SAIL_TAKEOFF) {
         p.mode = 'fly';
         p.t = 0;
       }
@@ -225,14 +398,15 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
     }
     case 'fly': {
       // you keep walking: it keeps its eye on you
-      if (p.dest === 'player' && input.open) p.to = landingBy(w, input);
-      const from = p.from!;
-      const to = p.to!;
+      if (p.dest === 'player' && input.open && p.t < p.dur * 0.8) {
+        const to = landingBy(w, input);
+        const k = Math.min(1, dt * 3);
+        const o = p.to!;
+        p.to = { x: o.x + (to.x - o.x) * k, y: o.y + (to.y - o.y) * k, z: o.z + (to.z - o.z) * k };
+      }
       const u = Math.min(1, p.t / p.dur);
-      const e = u * u * (3 - 2 * u) * 0.45 + u * 0.55;
-      const x = from.x + (to.x - from.x) * e;
-      const z = from.z + (to.z - from.z) * e;
-      const y = from.y + (to.y - from.y) * e + p.arc * Math.min(1, 1.7 * Math.sin(Math.PI * u));
+      const swoop = p.dest === 'home' ? Math.min(0.6, dist(p.from!, p.to!) * 0.06) : 0;
+      const { x, y, z } = flightAt(p.from!, p.to!, p.arc, p.bow ?? 0, swoop, u);
       if (dist(p, { x, z }) > 0.002) p.yaw = Math.atan2(x - p.x, z - p.z);
       p.climb = (y - p.y) / dt;
       Object.assign(p, { x, y, z });
@@ -249,33 +423,84 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       if (p.dest === 'home') {
         p.mode = 'perch';
         events.push({ type: 'home' });
-      } else {
-        p.mode = 'wait';
+      } else if (p.rounds) sit(p);
+      else if (input.boating || dist(p, player) <= SIT + 0.2) {
+        sit(p);
+        p.idle = 0;
         events.push({ type: 'chirp', ...at() });
+      } else {
+        p.hail = true;
+        p.idle = 0;
+        walkTo(p, player, true);
+      }
+      break;
+    }
+    case 'walk': {
+      const d = dist(p, player);
+      const own = !p.after;
+      if (!own) p.goal = { x: player.x, z: player.z };
+      else if (p.rounds === undefined && d > FOLLOW) walkTo(p, player, true);
+      const toGo = dist(p, p.goal!);
+      const near = own ? 0.12 : SIT;
+      if (toGo <= near) {
+        // up to you: it sits, and says so if you whistled for it
+        sit(p);
+        if (p.hail) events.push({ type: 'chirp', ...at() });
+        delete p.hail;
+        break;
+      }
+      const pace = own || toGo < 2.4 ? SAIL_WALK : toGo < 7 ? SAIL_TROT : SAIL_RUN;
+      stepOnFoot(w, p, pace, dt, input.level);
+      if ((p.stuck ?? 0) > 1 || (!own && (d > FLY || Math.abs(p.y - player.y) > 2.2))) {
+        if (own) sit(p);
+        else if (input.open) {
+          flyTo(w, p, landingBy(w, input), 'player');
+          events.push({ type: 'takeoff', ...at() });
+        } else sit(p);
       }
       break;
     }
     case 'wait':
     case 'pet': {
-      faceTo(p, player, dt);
+      const d = dist(p, player);
+      p.idle = (p.idle ?? 0) + dt;
+      if (d < 7) faceTo(p, player, dt, p.t < 1 ? 3 : 1.2);
       // aboard, it rides along with you
-      if (input.boating) Object.assign(p, landingBy(w, input));
+      if (input.boating && p.rounds === undefined) {
+        const { player: you, ahead } = input;
+        Object.assign(p, { x: you.x + ahead.x * 0.9, y: you.y, z: you.z + ahead.z * 0.9 });
+      }
       if (p.mode === 'pet' && p.t > 2.2) {
         p.mode = 'wait';
         p.t = 0;
+        p.idle = 0;
       }
       if (input.busy) {
-        p.t = 0;
+        p.t = p.idle = 0;
         break;
       }
-      const d = dist(p, player);
-      if (d > 45 || (p.mode === 'wait' && p.t > WAIT_SECONDS)) {
+      if (p.mode === 'pet') break;
+      if (p.rounds !== undefined) {
+        // its own time: a stroll, a sit, another stroll, and back up
+        if (p.t < 6) break;
+        const g = p.rounds-- > 0 ? strollSpot(w, p, onMachine(home, 0, 0, 3.4), 0.6, 2.6, input.level) : null;
+        if (g) walkTo(p, g);
+        else {
+          flyTo(w, p, perch, 'home');
+          events.push({ type: 'takeoff', ...at() });
+        }
+      } else if (d > 45 || p.idle > WAIT_SECONDS) {
         flyTo(w, p, perch, 'home');
         events.push({ type: 'takeoff', ...at() });
-      } else if (input.open && (d > 4.5 || Math.abs(p.y - player.y) > 1.5)) {
-        // it hops after you
-        flyTo(w, p, landingBy(w, input), 'player', true);
+      } else if (input.open && !input.boating && (d > FLY || Math.abs(p.y - player.y) > 1.5)) {
+        flyTo(w, p, landingBy(w, input), 'player');
         events.push({ type: 'takeoff', ...at() });
+      } else if (!input.boating && d > FOLLOW && p.t > 0.25) walkTo(p, player, true);
+      else if (!input.boating && p.t > 11) {
+        // round you once in a while, to see what there is
+        const g = strollSpot(w, p, player, 1.2, 2.4, input.level);
+        if (g) walkTo(p, g);
+        else p.t = 0;
       }
       break;
     }

@@ -8,7 +8,7 @@ import type { PlayerBody } from './physics/player';
 import { CompanionFx, type CompanionSound, type SailView, type SkerryView } from './render/companions';
 import { waterLevel } from './render/terrain';
 import { cacheSites } from './sim/caches';
-import { HAUL_SLOTS, ROOST_SLOTS, isHaulOut, isRoost, onMachine } from './sim/companions';
+import { HAUL_SLOTS, ROOST_SLOTS, isHaulOut, isRoost, onMachine, surfaceAt } from './sim/companions';
 import { waterLevelOf } from './sim/drowned-water';
 import { standingOn } from './sim/floating';
 import type { Machine } from './sim/machines';
@@ -139,6 +139,7 @@ export function createCompanions(d: CompanionDeps) {
         open: !player.swimming && !d.indoors(),
         time: world.time,
         busy: !!d.openKey()?.startsWith('satchel:'),
+        level: water,
       },
       dt,
     )) {
@@ -161,6 +162,13 @@ export function createCompanions(d: CompanionDeps) {
     };
   }
 
+  /** What the Skimsail's paws find at a point: its own footing where that is a perch or a boat. */
+  function sailGround(x: number, z: number): number {
+    const p = world.skimsail!;
+    const y = p.mode === 'perch' || p.dest === 'home' ? p.y : surfaceAt(world, x, z).y;
+    return Math.abs(y - p.y) < 0.3 ? y : p.y;
+  }
+
   function sailView(): SailView | null {
     const p = world.skimsail;
     const home = roostOf(world);
@@ -169,6 +177,7 @@ export function createCompanions(d: CompanionDeps) {
     return {
       ...p,
       carrying: sailCarrying(world),
+      ground: sailGround,
       basket: { ...basket, finds: listed(world.containers[`machine:${home.id}`], ROOST_SLOTS) },
     };
   }
@@ -196,7 +205,7 @@ export function createCompanions(d: CompanionDeps) {
     if (
       b &&
       roostOf(world) &&
-      (b.mode === 'wait' || b.mode === 'pet') &&
+      (b.mode === 'wait' || b.mode === 'pet' || b.mode === 'walk') &&
       aimingAt(b.x, b.y + 0.14, b.z, 0.28, 3.2)
     )
       return 'skimsail';
