@@ -848,9 +848,9 @@ const arkScene = new ArkScene(
   import.meta.env.BASE_URL,
   veil,
 );
-/** Somehow under the map: back to Vault Nine (the Seed Ark, or its landing site, in the Frost Spine). */
+/** Somehow under the map: back to Vault Nine (the Seed Ark, or its landing site, in the other zones). */
 function rescue() {
-  const aboard = frost && arkScene.wakeAboard();
+  const aboard = !basin && arkScene.wakeAboard();
   if (!aboard) {
     terrain.update(spawnX, spawnZ, 100);
     physics.update(spawnX, spawnZ, 9);
@@ -858,7 +858,7 @@ function rescue() {
     yaw = spawn.yawRad;
   }
   pitch = 0;
-  const where = aboard ? 'aboard the Seed Ark' : frost || drowned ? 'at the landing site' : 'in Vault Nine';
+  const where = aboard ? 'aboard the Seed Ark' : basin ? 'in Vault Nine' : 'at the landing site';
   toast(`You fell through the ground. You are back ${where}`, 'warn');
 }
 if (loadedSave) {
