@@ -4066,6 +4066,7 @@ void getReady()
   pufframFx,
   algaeFx,
   isMenuOpen,
+  boating,
   /** false while the game is still getting ready behind the cover or the crossing */
   isReady: () => !booting && !holdRender,
   isPaused,

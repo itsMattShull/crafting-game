@@ -32,7 +32,7 @@ export interface BoatSpec {
   /** hull size (x, z), for what it bumps into */
   w: number;
   d: number;
-  /** where the one steering stands or sits (local x, z) and the top of the deck there */
+  /** where the one steering has their feet, in the boat's own frame: x, height of the deck there, z */
   helm: [number, number, number];
   /** eye height over the helm's deck while steering (the Skiff has a seat) */
   eye: number;
@@ -47,7 +47,7 @@ export const BOATS: Record<BoatType, BoatSpec> = {
     turn: 0.85,
     w: 2.5,
     d: 3.8,
-    helm: [0, -1.45, 0.27],
+    helm: [0, 0.27, -1.45],
     eye: 1.62,
     draught: 0.5,
     boxes: [[0, -0.1, 2.6, 3.7, -0.45, 0.27]],
@@ -58,7 +58,7 @@ export const BOATS: Record<BoatType, BoatSpec> = {
     turn: 1.15,
     w: 2,
     d: 4.8,
-    helm: [0, -0.45, 0.07],
+    helm: [0, 0.07, -0.45],
     eye: 1.18,
     draught: 0.5,
     boxes: [
