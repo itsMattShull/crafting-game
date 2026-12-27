@@ -236,6 +236,7 @@ import {
   MEADOW_SECONDS,
   isDestroyer,
   breatherAt,
+  airBellAt,
   cuttableGrassAt,
   grassFullness,
   extractorOutput,
@@ -3581,7 +3582,10 @@ function frame(now: number) {
       indoors,
       under: immersed === 'diving',
       foul: drowned ? foulRate(immersed, indoors) : undefined,
-      oxygen: !!breatherAt(world.machines, px, pz) || inArkCabin(world, px, player.pos.y, pz),
+      oxygen:
+        !!breatherAt(world.machines, px, pz) ||
+        !!airBellAt(world.machines, px, player.pos.y, pz) ||
+        inArkCabin(world, px, player.pos.y, pz),
       terraform: world.terraform,
       cold: frost
         ? coldRate({
@@ -3821,10 +3825,11 @@ function frame(now: number) {
       post.grade.uniforms as unknown as { uUnder: { value: number }; uUnderColor: { value: THREE.Color } },
     );
     const tide = tideChip!.update(world.tideClock ?? 0, worldVi(world) >= zoneFullVi());
-    if (tide === 'rising') {
+    if (tide === 'warning') {
       audio.play('tide-horn', { volume: 0.9 });
-      toast('The flood horn: the tide is rising. High water in 2 minutes', 'warn');
-    } else if (tide === 'falling') toast('The tide is falling', 'good');
+      toast('The flood horn: the tide rises in 2 minutes. Get to high ground or a boat', 'warn');
+    } else if (tide === 'rising') toast('The tide is coming in', 'warn');
+    else if (tide === 'falling') toast('The tide is falling', 'good');
   }
   river?.update(shown, gameClock);
   snowfall?.update(
@@ -3916,7 +3921,7 @@ function frame(now: number) {
     const src = machinePlacement ?? aim?.machine ?? null;
     const r = src ? groundRadius(src.type) : 0;
     if (src && r > 0) {
-      const breather = MACHINE_DATA[src.type].family === 'breather';
+      const breather = ['breather', 'air_bell'].includes(MACHINE_DATA[src.type].family);
       const bad = machinePlacement && !machinePlacement.valid;
       radiusRing.show(src.x, src.z, r, bad ? 0xff7a6a : breather ? 0x8fe8ff : 0xa6f08a, now / 1000);
     } else radiusRing.hide();
