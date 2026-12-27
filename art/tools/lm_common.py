@@ -321,6 +321,8 @@ def _aged_graph(m, color, rough, metal, mode, seed=0, style=None):
     edge = math_('SUBTRACT', 1.0, vd.outputs["Value"]); edge = math_('MULTIPLY', edge, 9.0)
     edge = math_('MINIMUM', edge, 1.0)
     kd, kr, ks = (0.38, 0.12, 0.16) if style == 'clean' else (0.85, 0.8, 0.45)
+    if style in ('drowned', 'drowned_in'):
+        kd, kr, ks = (0.48, 0.34, 0.42)
     if style in ('frost', 'frost_in'):
         kd, kr, ks = (0.55, 0.38, 0.30)
     c1 = mix(math_('MULTIPLY', dirt, kd), tuple(color), (0.05, 0.04, 0.032))
@@ -385,6 +387,8 @@ def _aged_graph(m, color, rough, metal, mode, seed=0, style=None):
         rime = math_('MULTIPLY', rime, math_('ADD', math_('MULTIPLY', grain, 0.75), 0.25))
         c4 = mix(rime, c4, (0.62, 0.70, 0.80))
         rf = math_('ADD', math_('MULTIPLY', rf, math_('SUBTRACT', 1.0, rime)), math_('MULTIPLY', rime, 0.45))
+    if style in ('drowned', 'drowned_in'):
+        c4, rf = _drowned_graph(m, n, L, tc, gn, c4, rf, noise, ramp, math_, mix)
     if style == 'gloss':
         c4 = mix(math_('MULTIPLY', cav, 0.3), tuple(color), (0.015, 0.015, 0.018))
         c4 = mix(math_('MULTIPLY', edge, 0.12), c4, (0.9, 0.9, 0.9))
@@ -402,6 +406,60 @@ def _aged_graph(m, color, rough, metal, mode, seed=0, style=None):
         fine = noise(45.0, 6, (1, 1, 1), 20.0, 0.6); L.new(fine, bump.inputs["Height"])
         L.new(bump.outputs["Normal"], bsdf.inputs["Normal"]); L.new(bsdf.outputs[0], out.inputs["Surface"])
     return n
+
+# The Drowned City's old high water, in the model's own metres (dc_common.py sets it per building). Everything
+# below it carries algae, silt and barnacles; a pale crust marks the line itself.
+ALGAE_Z = -1e9
+
+
+def _drowned_graph(m, n, L, tc, gn, c4, rf, noise, ramp, math_, mix):
+    sp = n.new("ShaderNodeSeparateXYZ"); L.new(tc.outputs["Object"], sp.inputs["Vector"])
+    nz = n.new("ShaderNodeSeparateXYZ"); L.new(gn.outputs["Normal"], nz.inputs["Vector"])
+    x, y, z = sp.outputs["X"], sp.outputs["Y"], sp.outputs["Z"]
+    if m.name.startswith(("dc_brick", "dc_tile", "dc_slate")):
+        # coursed brick, glazed tile or slate, laid along whichever way the wall runs
+        cb = n.new("ShaderNodeCombineXYZ")
+        L.new(math_('ADD', x, y), cb.inputs["X"])
+        if m.name.startswith("dc_slate"):
+            L.new(math_('ADD', z, math_('MULTIPLY', y, 0.6)), cb.inputs["Y"])
+        else:
+            L.new(z, cb.inputs["Y"])
+        bt = n.new("ShaderNodeTexBrick")
+        tile = m.name.startswith("dc_tile")
+        bt.inputs["Scale"].default_value = 1.0
+        bt.inputs["Brick Width"].default_value = 0.3 if tile else 0.46
+        bt.inputs["Row Height"].default_value = 0.3 if tile else 0.17
+        bt.offset = 0.0 if tile else 0.5
+        bt.inputs["Mortar Size"].default_value = 0.012 if tile else 0.016
+        bt.inputs["Color1"].default_value = (1, 1, 1, 1)
+        bt.inputs["Color2"].default_value = (0.62, 0.62, 0.62, 1)
+        bt.inputs["Mortar"].default_value = (0, 0, 0, 1)
+        L.new(cb.outputs["Vector"], bt.inputs["Vector"])
+        vary = n.new("ShaderNodeSeparateColor"); L.new(bt.outputs["Color"], vary.inputs["Color"])
+        wall = ramp(nz.outputs["Z"], 0.9, 0.5) if not m.name.startswith("dc_slate") else 1.0
+        dark = math_('MULTIPLY', math_('SUBTRACT', 1.0, vary.outputs["Red"]), 0.45)
+        c4 = mix(math_('MULTIPLY', dark, wall), c4, (0.04, 0.03, 0.025))
+        c4 = mix(math_('MULTIPLY', math_('MULTIPLY', bt.outputs["Fac"], 0.75), wall), c4,
+                 (0.55, 0.53, 0.48) if tile else (0.30, 0.27, 0.22))
+    wob = math_('MULTIPLY', math_('SUBTRACT', noise(1.3, 4, (1, 1, 0.2), 41.0), 0.5), 0.55)
+    zz = math_('ADD', z, wob)
+    under = ramp(zz, ALGAE_Z + 0.12, ALGAE_Z - 0.18)
+    patch = ramp(noise(0.9, 8, (1, 1, 0.55), 47.0, 0.65), 0.36, 0.62)
+    weed = mix(ramp(noise(3.1, 6, (1, 1, 1), 53.0), 0.4, 0.62), (0.030, 0.060, 0.018), (0.075, 0.060, 0.028))
+    c4 = mix(math_('MULTIPLY', under, math_('ADD', math_('MULTIPLY', patch, 0.62), 0.16)), c4, weed)
+    # silt settled on the flats below the line
+    flat = math_('MULTIPLY', under, ramp(nz.outputs["Z"], 0.6, 0.95))
+    c4 = mix(math_('MULTIPLY', flat, ramp(noise(0.6, 7, (1, 1, 1), 59.0), 0.3, 0.7)), c4, (0.14, 0.115, 0.08))
+    # barnacles just under it, and the salt crust on the line
+    near = math_('MULTIPLY', under, ramp(zz, ALGAE_Z - 2.2, ALGAE_Z - 0.3))
+    barn = ramp(noise(17.0, 3, (1, 1, 1), 61.0, 0.5), 0.62, 0.70)
+    c4 = mix(math_('MULTIPLY', math_('MULTIPLY', barn, near), 0.8), c4, (0.42, 0.40, 0.33))
+    band = math_('MULTIPLY', ramp(zz, ALGAE_Z - 0.04, ALGAE_Z + 0.03), ramp(zz, ALGAE_Z + 0.34, ALGAE_Z + 0.12))
+    c4 = mix(math_('MULTIPLY', band, ramp(noise(5.0, 6, (1, 1, 2), 67.0), 0.3, 0.6)), c4, (0.46, 0.43, 0.34))
+    rf = math_('ADD', math_('MULTIPLY', rf, math_('SUBTRACT', 1.0, math_('MULTIPLY', under, 0.6))),
+               math_('MULTIPLY', under, 0.33))
+    return c4, rf
+
 
 def aged_bake(k, obj, tag, size=2048, samples=40, style=None):
     sc = k.sc

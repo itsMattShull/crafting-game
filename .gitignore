@@ -6,3 +6,5 @@ art/src/
 art/previews/frost/
 __pycache__/
 art/export/fs_*.glb
+art/previews/city/
+art/export/dc_*.glb
