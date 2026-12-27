@@ -20,6 +20,8 @@ export interface AudioFrame {
   hour: number;
   surface: Surface;
   indoors: boolean;
+  /** head under water (the Drowned City) */
+  under?: boolean;
   /** Frost Spine has its own ambience until it is well thawed. */
   frost?: boolean;
   /** Optional: true while a menu is open. Omit to leave pausing to audio.setPaused / the 'game-pause' event. */
@@ -137,11 +139,14 @@ export class GameAudio {
     else bed = night ? 'amb-restored-night' : dusk ? 'amb-restored-dusk' : 'amb-restored-day';
     // only push a new mix when the level has moved noticeably (each call schedules gain ramps)
     const level = Math.round((f.indoors ? 0.25 : wind) * 50) / 50;
-    const key = `${bed}|${f.indoors ? 1 : 0}|${level}`;
+    const key = `${bed}|${f.indoors ? 1 : 0}|${level}|${f.under ? 1 : 0}`;
     if (key === this.ambKey) return;
     this.ambKey = key;
+    audio.setSubmerged(!!f.under);
     audio.setAmbience(
-      f.indoors
+      f.under
+        ? [{ id: 'amb-underwater', level: 1.2 }]
+        : f.indoors
         ? [
             { id: bed, level: 0.25 },
             { id: 'amb-habitat', level: 0.9 },

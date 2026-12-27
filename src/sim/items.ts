@@ -1,5 +1,5 @@
 /** Resource items the player carries and spends. Pure data. */
-import { isFrost } from './zone';
+import { isDrowned, isFrost } from './zone';
 export type ItemId =
   | 'scrap'
   | 'alloy'
@@ -24,7 +24,11 @@ export type ItemId =
   | 'emberstone'
   | 'frost_lichen'
   | 'ice_core'
-  | 'titanium';
+  | 'titanium'
+  | 'float_foam'
+  | 'copper_cable'
+  | 'latex'
+  | 'memory_core';
 
 export interface ItemDef {
   label: string;
@@ -66,6 +70,11 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   frost_lichen: { label: 'Frost Lichen', color: '#63c4b4', glyph: 'Fl' },
   ice_core: { label: 'Ice Core', color: '#9fd4ff', glyph: 'Ic' },
   titanium: { label: 'Titanium Ore', color: '#b7a9e6', glyph: 'Ti' },
+  // the Drowned City's four (Matt approved the plan, 2026-12-26)
+  float_foam: { label: 'Float Foam', color: '#ff7a3c', glyph: 'Ff' },
+  copper_cable: { label: 'Copper Cable', color: '#d98a4e', glyph: 'Cu' },
+  latex: { label: 'Latex', color: '#efe6c9', glyph: 'Lx' },
+  memory_core: { label: 'Memory Core', color: '#8d7cf0', glyph: 'Mc' },
 };
 export const ITEM_ORDER = Object.keys(ITEMS) as ItemId[];
 
@@ -178,6 +187,10 @@ export interface CraftRecipe {
   upgrade?: true;
   /** made of Frost Spine finds: not listed until the player has been there */
   frostOnly?: true;
+  /** Drowned City recipes: listed there, and afterwards in later zones */
+  drownedOnly?: true;
+  /** a Warden log (world.logs) that carries the pattern: it must be found first */
+  pattern?: string;
 }
 
 /**
@@ -278,6 +291,32 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
     frostOnly: true,
   },
   { id: 'lichen_broth', cost: { frost_lichen: 2, water_flask: 1 }, station: 'kitchen', frostOnly: true },
+  // the Drowned City (Matt approved the plan, 2026-12-26): swimming and diving gear, and the tonic that rinses you out.
+  // Tiers count the zone's own Vi: about 1 hour, 4 hours and 8 hours in
+  { id: 'swim_fins', cost: { latex: 2, polymer: 1 }, station: 'workbench', unlock: 10_000, drownedOnly: true },
+  {
+    id: 'drysuit_mk1',
+    cost: { latex: 3, fiber: 2, alloy: 1 },
+    station: 'workbench',
+    unlock: 10_000,
+    drownedOnly: true,
+  },
+  {
+    id: 'dive_tank',
+    cost: { alloy: 3, cell: 1, latex: 2, circuit: 1 },
+    station: 'workbench',
+    pattern: 'drowned_locks',
+    drownedOnly: true,
+  },
+  {
+    id: 'drysuit_mk2',
+    cost: { latex: 3, memory_core: 2, polymer: 2, circuit: 1 },
+    station: 'menders_bench',
+    unlock: 1_500_000,
+    from: 'drysuit_mk1',
+    drownedOnly: true,
+  },
+  { id: 'rinse_tonic', cost: { algae: 1, water_flask: 1 }, station: 'science_bench', drownedOnly: true },
   // the Science Bench (Matt, 2026-12-24): Algae + water grow a Bacteria Culture; Bacteria, fiber and compost make
   // Fertilizer, which the Grow Cell Mk2 and the Farm Plot plant with instead of compost
   { id: 'bacteria', cost: { algae: 1, water_flask: 1 }, station: 'science_bench' },
@@ -297,7 +336,11 @@ export const SCIENCE_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.stat
 export function craftsUnlockedBetween(from: number, to: number): CraftRecipe[] {
   if (!(to > from)) return [];
   return CRAFT_RECIPES.filter(
-    (r) => (!r.frostOnly || isFrost()) && (r.unlock ?? 0) > from + 1e-9 && (r.unlock ?? 0) <= to + 1e-9,
+    (r) =>
+      (!r.frostOnly || isFrost()) &&
+      (!r.drownedOnly || isDrowned()) &&
+      (r.unlock ?? 0) > from + 1e-9 &&
+      (r.unlock ?? 0) <= to + 1e-9,
   ).sort((a, b) => a.unlock! - b.unlock!);
 }
 

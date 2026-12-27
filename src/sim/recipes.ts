@@ -3,7 +3,7 @@
  * Pure data. Machine costs are derived from a per-family base cost scaled by level.
  */
 import { MACHINE_DATA } from './machine-defs';
-import { isFrost } from './zone';
+import { isDrowned, isFrost } from './zone';
 import { PIECE_ORDER, PIECES, type PieceType } from './build';
 import type { Items } from './items';
 import { GENERATOR_LEVEL, BASIN_GENERATOR_LEVELS, RETIRED_MACHINES } from './energy';
@@ -30,6 +30,13 @@ export interface Recipe {
   requires?: string;
   /** built only in the Frost Spine: not offered in the Dust Basin menu */
   frostOnly?: boolean;
+  /** built only in the Drowned City: not offered before it */
+  drownedOnly?: boolean;
+  /**
+   * A higher level (Matt, 2026-12-27): offered from the Drowned City on, and every zone has to earn it again, so it
+   * never carries over as an unlocked blueprint
+   */
+  zoneEarned?: boolean;
   /** Frost Vi needed in the Frost Spine, where it differs from `unlock` */
   frostUnlock?: number;
   /** retired pieces that stay loadable from older saves but are not offered in the menu */
@@ -99,6 +106,10 @@ interface FamilyInfo {
   requires?: string;
   frostOnly?: boolean;
   frostUnlock?: number;
+  drownedOnly?: boolean;
+  /** levels from this one up are higher levels (Recipe.zoneEarned); their cost is in `highCost`, as written */
+  highFrom?: number;
+  highCost?: Cost[];
   /** the cost is as written: not divided by COST_DIVISOR (the Frost Spine plan gives whole counts) */
   exact?: boolean;
 }
@@ -106,13 +117,17 @@ interface FamilyInfo {
 const FAMILIES: Record<string, FamilyInfo> = {
   grass: {
     cost: { scrap: 4, silica: 2, cell: 1 },
-    unlock: [0, 2_000, 50_000, 1_200_000],
+    unlock: [0, 2_000, 50_000, 1_200_000, 6_000_000],
     text: 'Sprays a radius of ground with hardy grass. Higher levels reach further.',
+    highFrom: 5,
+    highCost: [{ alloy: 6, silica: 4, circuit: 3, cell: 2, copper_cable: 3, memory_core: 1 }],
   },
   flower: {
     cost: { scrap: 5, circuit: 1, seed: 2 },
-    unlock: [2_000, 50_000, 250_000, 4_000_000],
+    unlock: [2_000, 50_000, 250_000, 4_000_000, 10_000_000],
     text: 'Scatters flowers over its radius. Needs seeds; higher levels take rarer ones.',
+    highFrom: 5,
+    highCost: [{ alloy: 8, circuit: 4, seed: 4, latex: 3, copper_cable: 3, memory_core: 2 }],
   },
   storage: {
     cost: { scrap: 6, alloy: 1 },
@@ -134,6 +149,34 @@ const FAMILIES: Record<string, FamilyInfo> = {
     unlock: LATER_ZONE,
     frostUnlock: 10_000,
     text: 'Level 3 generator (80 kW). Power from the steady wind.',
+  },
+  // ---- the Drowned City (Matt approved the plan, 2026-12-26) ----
+  tide_wheel: {
+    cost: { alloy: 4, circuit: 2, copper_cable: 4 },
+    exact: true,
+    unlock: 10_000,
+    drownedOnly: true,
+    text: 'A floating wheel that turns the tide into 400 kW. It stands only in the canal or at the sea gates.',
+  },
+  drain_pump: {
+    cost: { alloy: 3, circuit: 1, copper_cable: 2, float_foam: 2 },
+    exact: true,
+    unlock: [10_000, 2_000_000],
+    drownedOnly: true,
+    text: 'Pumps the floodwater clean and away, raising Water and Soil. It stands at the water’s edge or on a Float Deck. Uses 6 kW.',
+    levelText: [
+      'Pumps the floodwater clean and away, raising Water and Soil. It stands at the water’s edge or on a Float Deck. Uses 6 kW.',
+      'A twin intake and a governed flywheel: half as much again as the Drain Pump. Uses 9 kW.',
+    ],
+    highFrom: 2,
+    highCost: [{ alloy: 6, circuit: 3, cell: 2, copper_cable: 4, float_foam: 3 }],
+  },
+  air_bell: {
+    cost: { alloy: 2, silica: 3, latex: 1 },
+    exact: true,
+    unlock: 10_000,
+    drownedOnly: true,
+    text: 'Sits on a drowned floor and refills your air within 6 m: an outpost for long dives. Needs no power.',
   },
   // ---- Frost Spine (Matt, 2026-12-25). Each heater warms only the ground within its reach; walls do not help ----
   ember_stove: {
@@ -288,8 +331,14 @@ const FAMILIES: Record<string, FamilyInfo> = {
   },
   algae_tower: {
     cost: { scrap: 8, silica: 10, polymer: 2 },
-    unlock: 10_000,
+    unlock: [10_000, 8_000_000],
     text: 'Spreads a damp algae crust over the ground and rocks within 14 m, clears the dust haze there, and grows Algae you can take out. Raises the air meter.',
+    levelText: [
+      'Spreads a damp algae crust over the ground and rocks within 14 m, clears the dust haze there, and grows Algae you can take out. Raises the air meter.',
+      'Three columns timed by a Memory Core: half as much again as the Algae Tower, and it grows Algae twice as fast.',
+    ],
+    highFrom: 2,
+    highCost: [{ alloy: 6, silica: 6, polymer: 3, circuit: 3, latex: 2, memory_core: 1 }],
   },
   fungal_bed: {
     cost: { clay: 8, fiber: 6, scrap: 3 },
@@ -509,15 +558,19 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
       : Array.isArray(u)
         ? (u[level - 1] ?? u[u.length - 1])
         : u;
-  const cost = fam?.exact
-    ? { ...fam.cost }
-    : fam?.levelCost
+  const high = !!fam?.highFrom && level >= fam.highFrom;
+  const cost = high
+    ? { ...fam!.highCost![level - fam!.highFrom!] }
+    : fam?.exact
+      ? { ...fam.cost }
+      : fam?.levelCost
       ? shrink(fam.levelCost[level - 1] ?? fam.cost)
       : scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
-  // Sea Glass and Cobalt are Dust Basin materials: nothing made for the Frost Spine asks for them
-  const glass = fam?.frostOnly ? 0 : seaGlassFor(d.family, unlock);
+  // Sea Glass and Cobalt are Dust Basin materials: nothing made for a later zone asks for them
+  const local = fam?.frostOnly || fam?.drownedOnly || high;
+  const glass = local ? 0 : seaGlassFor(d.family, unlock);
   if (glass > 0) cost.sea_glass = glass;
-  const ore = fam?.frostOnly ? 0 : cobaltFor(d.family, unlock);
+  const ore = local ? 0 : cobaltFor(d.family, unlock);
   if (ore > 0) cost.cobalt = ore;
   add({
     key: `machine:${id}`,
@@ -531,6 +584,8 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     requires: fam?.requires,
     frostOnly: fam?.frostOnly,
     frostUnlock: fam?.frostUnlock,
+    drownedOnly: fam?.drownedOnly,
+    zoneEarned: high,
     hidden: RETIRED_MACHINES.has(id),
     level,
     levels: levelCount[d.family],
@@ -553,7 +608,8 @@ export function refund(items: Items, cost: Cost): void {
 export const recipeUnlock = (r: Recipe): number =>
   isFrost() && r.frostUnlock !== undefined ? r.frostUnlock : r.unlock;
 /** Whether the build menu of the current zone lists it at all. */
-export const inThisZone = (r: Recipe): boolean => !r.hidden && (!r.frostOnly || isFrost());
+export const inThisZone = (r: Recipe): boolean =>
+  !r.hidden && (!r.frostOnly || isFrost()) && (!(r.drownedOnly || r.zoneEarned) || isDrowned());
 export const isUnlocked = (r: Recipe, vi: number, all = false) => all || vi + 1e-9 >= recipeUnlock(r);
 
 /** Why a recipe cannot be built yet, or null when it can (affordability aside). */
@@ -567,7 +623,8 @@ export function lockReason(
 ): string | null {
   if (all) return null;
   if (r.frostOnly && !isFrost()) return 'Only in the Frost Spine';
-  const known = !!kept?.includes(r.key);
+  if ((r.drownedOnly || r.zoneEarned) && !isDrowned()) return 'Only in the Drowned City';
+  const known = !r.zoneEarned && !!kept?.includes(r.key);
   if (recipeUnlock(r) === LATER_ZONE && !known) return 'Unlocks in a later zone';
   if (!isUnlocked(r, vi) && !known) return `Unlocks at ${formatViShort(recipeUnlock(r))}`;
   if (r.requires && !builtFamilies.has(r.requires))

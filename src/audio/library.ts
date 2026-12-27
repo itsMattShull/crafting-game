@@ -3,6 +3,7 @@ import { Rng, type Buf } from './dsp';
 import { footstepSounds } from './footsteps';
 import { music } from './music';
 import { vehicleSounds } from './vehicles';
+import { waterSounds } from './water';
 
 export type Category =
   | 'Ambience'
@@ -2220,6 +2221,7 @@ export const LIBRARY: SoundDef[] = [
   ...footstepSounds,
   ...grapple,
   ...vehicleSounds,
+  ...waterSounds,
   ...ui,
   ...moments,
   ...music,

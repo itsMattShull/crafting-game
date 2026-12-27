@@ -9,7 +9,7 @@ import { GRASS_RADIUS } from '../sim/production';
  * flowers) accept rarer seeds, which unlock rarer colours.
  */
 export type CoverKind = 'grass' | 'flower';
-export type SpreaderLevel = 1 | 2 | 3 | 4;
+export type SpreaderLevel = 1 | 2 | 3 | 4 | 5;
 
 export interface Spreader {
   id: string;
@@ -22,7 +22,7 @@ export interface Spreader {
 /** Radius in metres per level (index 0 = level 1). Placeholder numbers for the design to tune. */
 export const SPREADER_RADIUS: Record<CoverKind, readonly number[]> = {
   grass: GRASS_RADIUS,
-  flower: [5, 8, 12, 18],
+  flower: [5, 8, 12, 18, 26],
 };
 
 /** Flower colours by seed rarity; level N can use every tier up to N. */
@@ -31,6 +31,7 @@ export const FLOWER_TIERS: readonly (readonly number[])[] = [
   [0xff8fb8, 0xff7a59], // uncommon
   [0xb892ff, 0x7ad7ff], // rare
   [0xff3b5c, 0xffc83d, 0x58f0c0], // exotic
+  [0x4f7bff, 0xff4fd8, 0xeafcff], // from the old city's seed banks (level 5)
 ];
 
 const DENSITY: Record<CoverKind, number> = { grass: 1.6, flower: 0.5 }; // instances per m^2 at the centre

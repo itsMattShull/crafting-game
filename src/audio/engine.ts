@@ -100,6 +100,10 @@ interface Loop {
  * Pausing mutes and stops everything from the game world but leaves the UI bus alive, so menu clicks
  * still sound while the game is paused.
  */
+/** Cut-off of the world's sounds under water, and in the open air. */
+const MUFFLED_HZ = 620;
+const OPEN_HZ = 20000;
+
 class AudioEngine {
   ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -107,6 +111,8 @@ class AudioEngine {
   private fxBus!: GainNode;
   private worldBus!: GainNode; // sfx + ambience: muted while paused
   private ambBus!: GainNode;
+  private muffle!: BiquadFilterNode;
+  private submerged = false;
   private worker: Worker | null = null;
   private meter: AnalyserNode | null = null;
   private buffers = new Map<string, AudioBuffer>();
@@ -176,7 +182,11 @@ class AudioEngine {
       const comp = c.createDynamicsCompressor(); // safety limiter: nothing should ever get loud
       comp.threshold.value = -14;
       comp.ratio.value = 6;
-      this.worldBus.connect(this.fxBus);
+      // everything from the world goes through this filter, so ducking your head under water muffles it
+      this.muffle = c.createBiquadFilter();
+      this.muffle.type = 'lowpass';
+      this.muffle.frequency.value = this.submerged ? MUFFLED_HZ : OPEN_HZ;
+      this.worldBus.connect(this.muffle).connect(this.fxBus);
       this.ambBus.connect(this.worldBus);
       this.fxBus.connect(this.master);
       this.musicBus.connect(this.master);
@@ -194,6 +204,13 @@ class AudioEngine {
     // first unlock only: later key presses and clicks must not cut the quiet gap between tracks short
     if (this.musicWanted && !this.musicSrc && !this.paused && !this.musicTimer && !this.musicEver)
       this.scheduleMusic(45 + Math.random() * 45);
+  }
+
+  /** Head under water: the world sounds dull and close. */
+  setSubmerged(on: boolean) {
+    if (on === this.submerged) return;
+    this.submerged = on;
+    if (this.ctx) this.muffle.frequency.setTargetAtTime(on ? MUFFLED_HZ : OPEN_HZ, this.ctx.currentTime, 0.08);
   }
 
   /** Peak output level 0..1 right now (for tests and debugging). */
