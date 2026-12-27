@@ -1,0 +1,35 @@
+{
+  "outputStyle": "Sharur",
+  "autoCompactWindow": 200000,
+  "modelSettings": {
+    "claude-fable-5-2": { "autoCompactWindow": 200000 },
+    "claude-opus-5-6": { "autoCompactWindow": 200000 },
+    "claude-opus-5-5": { "autoCompactWindow": 200000 },
+    "claude-sonnet-5-6": { "autoCompactWindow": 200000 },
+    "claude-sonnet-5-5": { "autoCompactWindow": 200000 },
+    "claude-haiku-5-5": { "autoCompactWindow": 200000 }
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" != \"true\" ] || bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/rtk-cloud.sh\" install"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" != \"true\" ] || bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/rtk-cloud.sh\" hook"
+          }
+        ]
+      }
+    ]
+  }
+}

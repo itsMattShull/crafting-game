@@ -8,3 +8,5 @@ __pycache__/
 art/export/fs_*.glb
 art/previews/city/
 art/export/dc_*.glb
+.vitest/
+.claude/settings.local.json
