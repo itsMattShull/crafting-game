@@ -144,7 +144,7 @@ import { createHud } from './ui/hud';
 import { warmIcons } from './render/icons';
 import { createGuide } from './ui/guide';
 import { createVitalAlerts } from './ui/alerts';
-import { prepaint } from './ui/prepaint';
+import { playHud, prepaint } from './ui/prepaint';
 import { createUnlockPopup } from './ui/unlocks';
 import { reachedLandmarks } from './sim/objectives';
 import { viPerSecond, zoneFullVi } from './sim/vitality';
@@ -3632,6 +3632,7 @@ async function getReady(): Promise<void> {
       petPanel,
       buildMenu,
       pauseMenu,
+      ...(arriving ? [playHud] : []),
       ...(coldFx ? [coldFx] : []),
       ...(tideChip ? [tideChip] : []),
     ]),

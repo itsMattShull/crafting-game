@@ -28,3 +28,36 @@ export async function prepaint(items: Prepaintable[]): Promise<void> {
     away();
   }
 }
+
+/**
+ * The play HUD, for a load that ends a flight: the cinematic and menu rules hide it until the player walks out, so
+ * all of it was being painted for the first time right then.
+ */
+export const playHud: Prepaintable = {
+  prepaint() {
+    const body = document.body;
+    const els = [...body.children].filter(
+      (el): el is HTMLElement =>
+        el instanceof HTMLElement &&
+        !el.matches('script, #game, #crossing, #flight-veil, #approach-skip, .rg-screen, .rg-prepaint'),
+    );
+    // what each would be with no menu up (the flight counts as one), read with nothing painted in between
+    const modal = ['ui-modal', 'paused'].filter((c) => body.classList.contains(c));
+    body.classList.remove(...modal);
+    const shown = els.map((el) => getComputedStyle(el).display);
+    body.classList.add(...modal);
+    const undo = els.flatMap((el, i) => {
+      if (shown[i] === 'none') return [];
+      const display = el.style.display;
+      el.style.display = shown[i];
+      const set = el.style.display;
+      el.classList.add('rg-prepaint');
+      return () => {
+        el.classList.remove('rg-prepaint');
+        // left alone if the game has changed it meanwhile
+        if (el.style.display === set) el.style.display = display;
+      };
+    });
+    return () => undo.forEach((f) => f());
+  },
+};
