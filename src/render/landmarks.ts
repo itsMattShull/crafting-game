@@ -26,7 +26,17 @@ const FOG_SCALE: Partial<Record<LandmarkId, number>> = {
   sea_barrier: 0.5,
   icebreaker: 0.5,
   high_camp: 0.3,
+  ferry_terminal: 0.6,
+  glasshouse: 0.4,
+  exchange: 0.45,
+  central_station: 0.45,
+  twin_towers: 0.45,
+  gatehouse: 0.4,
+  signal_tower: 0.1,
 };
+
+/** The Drowned City's buildings are many and detailed: past this they are lost in the haze and not drawn. */
+const CITY_SIGHT = 650;
 
 export interface SolidMesh {
   positions: Float32Array;
@@ -68,7 +78,7 @@ export function meltAt(floorY: number, thaw: number): number {
 /** Placeholder dressing replaced by the shared rock kit. */
 const DROP_MATERIALS = /^lm_concrete_dark_sur$/;
 const NOT_SOLID =
-  /glass|lights|screen|treads|^snow|^adoor|^airlock_door|^annex_door|^lantern_door|^ph_door|lens|rime_plug_rock|bo_char|warden_key|beacons/i;
+  /glass|lights|screen|treads|^snow|^adoor|^airlock_door|^annex_door|^lantern_door|^ph_door|lens|rime_plug_rock|bo_char|warden_key|beacon/i;
 /** Snow drifts in the Frost Spine models: solid while they lie, gone (and walkable through) once thawed. */
 const DRIFT = /^drift_/i;
 /** Door leaves in the Frost Spine models, hinged at their node origin: 'l' or 'r' as seen from outside. */
@@ -158,7 +168,66 @@ export const INTERIOR_LAMPS: { landmark: LandmarkId; at: [number, number, number
   { landmark: 'high_camp', at: [5.5, 1.6, 5.5], intensity: 14 },
   { landmark: 'high_camp', at: [8.0, 1.45, -3.5], intensity: 14 },
   { landmark: 'high_camp', at: [-2.65, 1.4, -5.5], intensity: 8 },
+  // Drowned City (positions printed by art/tools/dc_*.py): the ferry hall and its office first
+  { landmark: 'ferry_terminal', at: [36, 5.2, -32], intensity: 60 },
+  { landmark: 'ferry_terminal', at: [48, 5.2, -32], intensity: 60 },
+  { landmark: 'ferry_terminal', at: [56, 5.2, -32], intensity: 60 },
+  { landmark: 'ferry_terminal', at: [63.6, 3.4, -39], intensity: 22 },
+  { landmark: 'lowmarket', at: [-23.2, 5.55, -14], intensity: 20 },
+  { landmark: 'lowmarket', at: [-5.2, 5.55, -16], intensity: 20 },
+  { landmark: 'lowmarket', at: [15.8, 5.55, -14], intensity: 20 },
+  { landmark: 'lowmarket', at: [-21.2, 5.55, 16], intensity: 20 },
+  { landmark: 'lowmarket', at: [21.8, 5.55, 14], intensity: 20 },
+  { landmark: 'lowmarket', at: [-2.6, 3.3, 12], intensity: 26 },
+  { landmark: 'lowmarket', at: [4.8, 3.3, 12], intensity: 26 },
+  { landmark: 'glasshouse', at: [-19, 3.3, 0], intensity: 30 },
+  { landmark: 'glasshouse', at: [-1, 3.3, 0], intensity: 30 },
+  { landmark: 'glasshouse', at: [26, 2.4, -4], intensity: 20 },
+  { landmark: 'exchange', at: [-13, 13.8, 1], intensity: 90 },
+  { landmark: 'exchange', at: [13, 13.8, 1], intensity: 90 },
+  { landmark: 'exchange', at: [0, 13.8, -8], intensity: 90 },
+  { landmark: 'exchange', at: [-9, 20.9, 1], intensity: 70 },
+  { landmark: 'exchange', at: [9, 20.9, 1], intensity: 70 },
+  { landmark: 'exchange', at: [0, 20.9, -12], intensity: 70 },
+  { landmark: 'exchange', at: [0, 4, -7], intensity: 40 },
+  { landmark: 'exchange', at: [0, 3.6, -12], intensity: 24 },
+  { landmark: 'exchange', at: [-12, 4.4, 8], intensity: 30 },
+  { landmark: 'central_station', at: [-28, 4.6, 7], intensity: 70 },
+  { landmark: 'central_station', at: [28, 4.6, -7], intensity: 70 },
+  { landmark: 'central_station', at: [-8, 4.6, 15], intensity: 40 },
+  { landmark: 'central_station', at: [-30, 9.6, 16], intensity: 50 },
+  { landmark: 'central_station', at: [30, 9.6, 16], intensity: 50 },
+  { landmark: 'central_station', at: [0, 8.4, 12], intensity: 60 },
+  { landmark: 'twin_towers', at: [-14, 10, 0], intensity: 45 },
+  { landmark: 'twin_towers', at: [-14, 16.6, 0], intensity: 45 },
+  { landmark: 'twin_towers', at: [16, 15, 6], intensity: 45 },
+  { landmark: 'twin_towers', at: [16, 22, 6], intensity: 45 },
+  { landmark: 'gatehouse', at: [-7, 13, 4], intensity: 45 },
+  { landmark: 'gatehouse', at: [3, 13, -1], intensity: 35 },
+  { landmark: 'gatehouse', at: [-12, 17.5, 0], intensity: 30 },
+  { landmark: 'gatehouse', at: [-4, 17.5, 0], intensity: 30 },
+  { landmark: 'signal_tower', at: [-4.04, 3.6, -3.7], intensity: 40 },
+  { landmark: 'signal_tower', at: [3.05, 19.6, -3.84], intensity: 40 },
+  { landmark: 'signal_tower', at: [-4.26, 37.6, 0], intensity: 40 },
+  { landmark: 'signal_tower', at: [3.62, 55.6, 0], intensity: 40 },
+  { landmark: 'signal_tower', at: [0, 72.4, 0], intensity: 45 },
 ];
+
+/** A soft round glow for a lamp seen from far off: a bright heart fading out ("r,g,b" colours). */
+function glowTexture(heart: string, rim: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, `rgba(${heart},1)`);
+  grd.addColorStop(0.25, `rgba(${rim},0.55)`);
+  grd.addColorStop(1, `rgba(${rim},0)`);
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function patchFog(mat: THREE.Material, scale: number) {
   const m = mat as THREE.MeshStandardMaterial;
@@ -300,6 +369,8 @@ export class Landmarks {
   onSolids: ((id: LandmarkId) => void) | null = null;
   private lens: THREE.Object3D | null = null;
   private lensMat: THREE.MeshStandardMaterial | null = null;
+  private signal: { sprite: THREE.Sprite; mat: THREE.MeshStandardMaterial } | null = null;
+  private readonly city = activeZone() === 'drowned';
 
   constructor(seed: number) {
     for (const def of landmarksOf(activeZone())) {
@@ -379,6 +450,7 @@ export class Landmarks {
       if (this.wardenKey) this.wardenKey.visible = !this.keyTaken;
     }
     if (id === 'lantern') this.setupLantern(inst);
+    if (id === 'signal_tower') this.setupSignal(inst);
     this.setupDoors(id, inst);
     inst.loaded = true;
     return inst;
@@ -526,17 +598,7 @@ export class Landmarks {
       Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
     ) as THREE.MeshStandardMaterial;
     this.lensMat = mat ?? null;
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const g = c.getContext('2d')!;
-    const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-    grd.addColorStop(0, 'rgba(255,214,140,1)');
-    grd.addColorStop(0.25, 'rgba(255,170,70,0.55)');
-    grd.addColorStop(1, 'rgba(255,140,40,0)');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, 128, 128);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = glowTexture('255,214,140', '255,170,70');
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: tex,
@@ -552,6 +614,31 @@ export class Landmarks {
     sprite.scale.setScalar(26);
     this.group.add(sprite);
     this.glow = sprite;
+  }
+
+  /** The Signal Tower's lamp: a cold light, seen across the whole city, beating like the pulse it answers. */
+  private setupSignal(inst: LandmarkInstance) {
+    let lens: THREE.Mesh | null = null;
+    inst.group.traverse((o) => {
+      if (!lens && /beacon/i.test(o.name) && (o as THREE.Mesh).isMesh) lens = o as THREE.Mesh;
+    });
+    if (!lens) return;
+    const mesh = lens as THREE.Mesh;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture('200,240,255', '120,200,255'),
+        fog: false,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    mesh.geometry.computeBoundingBox();
+    mesh.geometry.boundingBox!.getCenter(sprite.position);
+    mesh.localToWorld(sprite.position);
+    this.group.add(sprite);
+    this.signal = { sprite, mat };
   }
 
   /** Loads everything in the order a player meets it: Vault first (awaited by the caller), the rest in the background. */
@@ -626,6 +713,25 @@ export class Landmarks {
         this.lensMat.emissiveIntensity = (1.4 + night * 1.2 + pulse * 0.4) * (0.2 + 0.8 * away);
     }
     void this.lens;
+    if (this.signal) {
+      const { sprite, mat } = this.signal;
+      // two beats close together, then dark
+      const beat = time % 7;
+      const flash = Math.max(
+        Math.exp(-(((beat - 0.4) / 0.22) ** 2)),
+        Math.exp(-(((beat - 1.2) / 0.22) ** 2)),
+      );
+      const d = Math.hypot(sprite.position.x - px, sprite.position.z - pz);
+      const away = THREE.MathUtils.smoothstep(d, 10, 60);
+      sprite.material.opacity = (0.2 + night * 0.25 + flash * 0.55) * away;
+      sprite.scale.setScalar(10 + THREE.MathUtils.clamp(d * 0.05, 0, 40));
+      mat.emissiveIntensity = 0.5 + flash * 2.5;
+    }
+    if (this.city)
+      for (const [id, l] of this.items) {
+        if (!l.loaded || id === 'signal_tower') continue;
+        l.group.visible = Math.hypot(l.def.x - px, l.def.z - pz) < l.radius + CITY_SIGHT;
+      }
   }
 
   /** The doorway is blocked until the door is mostly open. */

@@ -137,25 +137,54 @@ function roofFoam(cx: number, cz: number, seed: number): ResourceNode[] {
   return out;
 }
 
+/**
+ * Clear floor in the station and then the Exchange, as in their models (art/tools/dc_*.py): x east and y north of the
+ * building's centre, z up from its floor. Platforms and tracks in one, the strong room's level in the other.
+ */
+export const CORE_SPOTS: readonly (readonly [number, number, number])[][] = [
+  [
+    [-28, -7, 0.9],
+    [-12, -6, 0.9],
+    [10, -7, 0.9],
+    [28, -6, 0.9],
+    [-30, 6, 0.9],
+    [-10, 5.5, 0.9],
+    [24, 6.5, 0.9],
+    [-6, 1.9, 0.1],
+    [8, -2, 0.1],
+  ],
+  [
+    [-13, -9, 0.15],
+    [-4, -11, 0.15],
+    [8, -10, 0.15],
+    [14, -5, 0.15],
+    [14, 7, 0.15],
+    [-13, 10, 0.15],
+    [-5, 5, 0.15],
+    [5, 5, 0.15],
+    [0, 10, 0.15],
+  ],
+];
+
 /** Memory cores on the floors of the station and the Exchange: a few to each, spread over the middle of the floor. */
 function cores(cx: number, cz: number, seed: number): ResourceNode[] {
   const out: ResourceNode[] = [];
   CORE_SITES.forEach((s, k) => {
-    for (let i = 0; i < 9; i++) {
-      const x = s.x + (hash2(k, i, seed + 111) - 0.5) * s.hx * 1.2;
-      const z = s.z + (hash2(i, k, seed + 112) - 0.5) * s.hz * 1.2;
-      if (Math.floor(x / CHUNK_SIZE) !== cx || Math.floor(z / CHUNK_SIZE) !== cz) continue;
+    CORE_SPOTS[k].forEach(([px, py, h], i) => {
+      const x = s.x + px;
+      const z = s.z - py;
+      if (Math.floor(x / CHUNK_SIZE) !== cx || Math.floor(z / CHUNK_SIZE) !== cz) return;
       const t = hash2(i, k + 5, seed + 113);
       out.push({
         key: `y${cx}_${cz}_${k * 16 + i}`,
         item: 'memory_core',
         x,
         z,
-        y: s.floor,
+        y: s.floor + h,
         rot: t * 40,
         v: t,
       });
-    }
+    });
   });
   return out;
 }

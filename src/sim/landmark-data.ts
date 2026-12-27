@@ -15,7 +15,15 @@ export type FrostLandmarkId =
   | 'road_bridge'
   | 'glacier_camp'
   | 'high_camp';
-export type DrownedLandmarkId = never;
+export type DrownedLandmarkId =
+  | 'ferry_terminal'
+  | 'lowmarket'
+  | 'glasshouse'
+  | 'exchange'
+  | 'central_station'
+  | 'twin_towers'
+  | 'gatehouse'
+  | 'signal_tower';
 export type LandmarkId = BasinLandmarkId | FrostLandmarkId | DrownedLandmarkId;
 
 export interface LandmarkDef {
@@ -229,11 +237,101 @@ export const FROST_LANDMARKS: LandmarkDef[] = [
   },
 ];
 
+/** A rectangle `hx` by `hz` either side of a model's origin. */
+const around = (hx: number, hz: number) => ({ x0: -hx, x1: hx, z0: -hz, z1: hz });
+
 /**
  * Drowned City landmarks: the walk-in buildings, owned by the buildings and lore work (footprints in
- * sim/drowned-terrain.ts `DROWNED_SITES`).
+ * sim/drowned-terrain.ts `DROWNED_SITES`, models from art/tools/dc_*.py).
  */
-export const DROWNED_LANDMARKS: LandmarkDef[] = [];
+export const DROWNED_LANDMARKS: LandmarkDef[] = [
+  {
+    // the origin is the Ark's landing; the hall stands east of it on the ferry yard
+    id: 'ferry_terminal',
+    glb: 'dc_ferry',
+    x: 0,
+    z: 0,
+    rot: 0,
+    foot: { x0: 24, x1: 72, z0: -48, z1: -18 },
+    fall: 1,
+    level: 5,
+    mark: [48, -33],
+  },
+  {
+    id: 'lowmarket',
+    glb: 'dc_lowmarket',
+    x: -262,
+    z: -22,
+    rot: 0,
+    foot: around(34, 28),
+    fall: 4,
+    level: -4,
+    // the plank walk up to the viaduct runs north out of the footprint
+    keep: [around(34, 28), { x0: -4, x1: 4, z0: -52, z1: -28 }],
+  },
+  {
+    id: 'glasshouse',
+    glb: 'dc_glasshouse',
+    x: 336,
+    z: -380,
+    rot: 0,
+    foot: around(44, 26),
+    fall: 8,
+    level: 40,
+  },
+  {
+    // the vault floor lies six metres under the street; the building carries its own street deck
+    id: 'exchange',
+    glb: 'dc_exchange',
+    x: -347,
+    z: -369,
+    rot: 0,
+    foot: around(26, 24),
+    fall: 2,
+    level: -16,
+  },
+  {
+    id: 'central_station',
+    glb: 'dc_station',
+    x: -206,
+    z: -441,
+    rot: 0,
+    foot: around(55.5, 21.5),
+    fall: 2,
+    level: -16,
+  },
+  {
+    id: 'twin_towers',
+    glb: 'dc_towers',
+    x: -440,
+    z: -455,
+    rot: 0,
+    foot: around(30, 20),
+    fall: 4,
+    level: -10,
+  },
+  {
+    // the lock pool beside the sea wall; its footbridge reaches the wall's walkway
+    id: 'gatehouse',
+    glb: 'dc_gatehouse',
+    x: -734,
+    z: 165,
+    rot: 0,
+    foot: around(26, 26),
+    fall: 4,
+    level: -8,
+  },
+  {
+    id: 'signal_tower',
+    glb: 'dc_signal',
+    x: -648,
+    z: -692,
+    rot: 0,
+    foot: around(18, 18),
+    fall: 8,
+    level: -14,
+  },
+];
 
 export const landmarksOf = (zone: ZoneId): LandmarkDef[] =>
   zone === 'frost' ? FROST_LANDMARKS : zone === 'drowned' ? DROWNED_LANDMARKS : LANDMARKS;
@@ -274,8 +372,8 @@ export function nearLandmark(x: number, z: number, zone: ZoneId = 'basin'): bool
   return landmarksOf(zone).some((l) => {
     const dx = x - l.x;
     const dz = z - l.z;
-    // Frost Spine's places are long or spread out: keep clear of the buildings themselves, not a circle round them
-    if (zone === 'frost') {
+    // the later zones' places are long or spread out: keep clear of the buildings, not a circle round them
+    if (zone !== 'basin') {
       const cos = Math.cos(l.rot);
       const sin = Math.sin(l.rot);
       const lx = dx * cos - dz * sin;

@@ -22,6 +22,7 @@ import {
   drownedHeight,
   slipY,
 } from '../sim/drowned-terrain';
+import { DROWNED_LANDMARKS } from '../sim/landmark-data';
 import { hash2 } from '../sim/rng';
 import { FACE, Frame, MAT, Mesher, Solid, cityMaterial, type Vec } from './drowned-kit';
 import type { CityPhysics } from './drowned-city';
@@ -882,6 +883,10 @@ function seaWall(m: Mesher, solid: Solid, seed: number) {
   const gateS0 = sAtZ(GATE.z1);
   const gateS1 = sAtZ(GATE.z0);
   const hw = WALL_W / 2;
+  // the city rail stops where the Gatehouse's footbridge lands on the walkway
+  const bridgeZ = DROWNED_LANDMARKS.find((l) => l.id === 'gatehouse')!.z;
+  const gapS0 = sAtZ(bridgeZ + 1.6);
+  const gapS1 = sAtZ(bridgeZ - 1.6);
   for (const [s0, s1] of [
     [0, gateS0],
     [gateS1, len],
@@ -941,6 +946,7 @@ function seaWall(m: Mesher, solid: Solid, seed: number) {
       if (hash2(k, 1, seed + 61) > 0.07)
         m.box(f, 0, WALL_TOP + 0.55, 0, 0.95, 0.55, 0.3, STONE, MAT.stone, FACE.ny);
       m.box(f, 1.3, WALL_TOP + 0.3, 0, 0.35, 0.3, 0.3, STONE, MAT.stone, FACE.ny);
+      if (s + 2.3 > gapS0 && s - 0.3 < gapS1) continue;
       const g = frameOn(line, s + 1, inner);
       m.box(g, -1.2, WALL_TOP + 0.55, 0, 0.05, 0.55, 0.05, STEEL, MAT.metal);
       m.box(g, 0, WALL_TOP + 1.05, 0, 1.3, 0.04, 0.05, STEEL, MAT.metal);
@@ -960,10 +966,15 @@ function seaWall(m: Mesher, solid: Solid, seed: number) {
       14,
     );
     const railAt = stations(line, 14).filter((s) => s > s0 && s < s1);
-    for (let i = 0; i < railAt.length - 1; i++) {
-      const [ax, az] = beside(line, railAt[i], inner);
-      const [bx, bz] = beside(line, railAt[i + 1], inner);
+    const wallRail = (from: number, to: number) => {
+      if (to - from < 0.05) return;
+      const [ax, az] = beside(line, from, inner);
+      const [bx, bz] = beside(line, to, inner);
       solid.quad([ax, WALL_TOP, az], [bx, WALL_TOP, bz], [bx, WALL_TOP + 1.1, bz], [ax, WALL_TOP + 1.1, az]);
+    };
+    for (let i = 0; i < railAt.length - 1; i++) {
+      wallRail(railAt[i], Math.min(railAt[i + 1], gapS0));
+      wallRail(Math.max(railAt[i], gapS1), railAt[i + 1]);
       const [cx, cz] = beside(line, railAt[i], sea);
       const [dx, dz] = beside(line, railAt[i + 1], sea);
       solid.quad([cx, WALL_TOP, cz], [dx, WALL_TOP, dz], [dx, WALL_TOP + 1.1, dz], [cx, WALL_TOP + 1.1, cz]);

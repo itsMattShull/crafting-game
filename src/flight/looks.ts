@@ -3,6 +3,7 @@
  * (the sky, the weather, the chart, the radio and the arrival all blend between the two), so any pair works. The
  * record is keyed by ZoneId: a new zone does not type-check until it has its look here.
  */
+import { DROWNED_CALL } from '../sim/lore';
 import type { ZoneId } from '../sim/zone';
 
 export interface ZoneLook {
@@ -78,7 +79,7 @@ export const FLIGHT_LOOKS: Record<ZoneId, ZoneLook> = {
     heading: 'Crossing to the Drowned City',
     call: {
       from: 'RECORDED CALL · WARDEN 3',
-      text: '“Nine, it’s Three. Set down on the ferry yard. It’s dry. Nothing below it is.”',
+      text: `“${DROWNED_CALL}”`,
     },
     dust: 0xdcefee,
     arrival: 'The sunken city. The water is foul: stay out of it.',

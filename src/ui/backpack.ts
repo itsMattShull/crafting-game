@@ -7,8 +7,15 @@ import { iconHtml, makeTip, slotEl } from './slots';
 import { slotDrag, tagSlot, type DragRef } from './drag';
 import type { Slot } from '../sim/layout';
 import { closeMenu, openMenu } from './uistate';
-import { FROST_LOGS, LOG_COUNT, WARDEN_LOGS, foundIn, type LogId } from '../sim/lore';
-import { activeZone } from '../sim/zone';
+import {
+  DROWNED_ARRIVAL_NOTE,
+  FROST_ARRIVAL_NOTE,
+  LOG_COUNT,
+  foundIn,
+  logsOf,
+  type LogId,
+} from '../sim/lore';
+import { ZONE_IDS, activeZone } from '../sim/zone';
 
 import { showFaintly } from './prepaint';
 
@@ -98,15 +105,17 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
   function renderLogs() {
     const found = hooks.logs();
     const zone = activeZone();
-    const here = zone === 'frost' ? FROST_LOGS : WARDEN_LOGS;
-    // logs carried from the other zone can still be read
-    const elsewhere = (zone === 'frost' ? WARDEN_LOGS : FROST_LOGS).filter((l) => found.includes(l.id));
+    const here = logsOf(zone);
+    // logs carried from other zones can still be read
+    const elsewhere = ZONE_IDS.filter((z) => z !== zone)
+      .flatMap(logsOf)
+      .filter((l) => found.includes(l.id));
     logList.innerHTML = `<span class="bp-logs-h">Warden logs <b>${foundIn(found, zone)} / ${LOG_COUNT}</b></span>`;
     if (hooks.hasCrateNote()) {
       const note = document.createElement('button');
       note.className = 'bp-log';
-      note.textContent = 'Read this first';
-      note.title = 'The note from the heater crate. Click to read';
+      note.textContent = zone === 'drowned' ? DROWNED_ARRIVAL_NOTE.title : FROST_ARRIVAL_NOTE.title;
+      note.title = 'The note from the arrival crate. Click to read';
       note.addEventListener('click', () => {
         api.close();
         hooks.readCrateNote();

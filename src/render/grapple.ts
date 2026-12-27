@@ -1,14 +1,16 @@
 /**
- * The Grapple (Frost Spine): anchor posts stand at the top of the ice cliffs (sim/frost-terrain.ts
- * GRAPPLE_ANCHORS). From below, look at a post's ring and click: the line fires, bites and reels you up. From the
+ * The Grapple: anchor posts stand at the top of Frost Spine's ice cliffs (sim/frost-terrain.ts GRAPPLE_ANCHORS)
+ * and on ledges in the Drowned City (sim/drowned-anchors.ts). From below, look at a post's ring and click: the line fires, bites and reels you up. From the
  * top, stand by the post and click to lower yourself again. This draws the posts and the line and moves the player
  * along it; the arm and tool are the viewmodel's.
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { DROWNED_ANCHORS } from '../sim/drowned-anchors';
 import { GRAPPLE_ANCHORS } from '../sim/frost-terrain';
 import { heightAt } from '../sim/terrain';
+import { activeZone } from '../sim/zone';
 
 /** Ring height above a post's foot. */
 const RING_UP = 0.6;
@@ -30,6 +32,8 @@ export interface GrapplePost {
   /** just out over the lip, so the way up and down clears it */
   lip: THREE.Vector3;
   base: THREE.Vector3;
+  /** how far below the post the line can be fired from */
+  rise?: number;
 }
 
 export interface GrappleTarget {
@@ -37,7 +41,22 @@ export interface GrappleTarget {
   down: boolean;
 }
 
+/** The Drowned City's posts are placed by hand: they stand on buildings, not on the ground. */
+function cityPosts(): GrapplePost[] {
+  const v = (p: { x: number; y: number; z: number }, up = 0) => new THREE.Vector3(p.x, p.y + up, p.z);
+  return DROWNED_ANCHORS.map((a) => ({
+    id: a.id,
+    base: v(a.base),
+    ring: v(a.base, RING_UP),
+    lip: v(a.lip),
+    top: v(a.top, BODY + 0.05),
+    foot: v(a.foot, BODY + 0.05),
+    rise: a.rise,
+  }));
+}
+
 export function buildPosts(seed: number): GrapplePost[] {
+  if (activeZone() === 'drowned') return cityPosts();
   return GRAPPLE_ANCHORS.map((a) => {
     const dir = new THREE.Vector2(a.top.x - a.foot.x, a.top.z - a.foot.z);
     const len = dir.length();
@@ -154,14 +173,19 @@ export class Grapple {
       const dist = d.length();
       if (dist > GRAPPLE_RANGE) continue;
       const angle = THREE.MathUtils.radToDeg(d.angleTo(forward));
-      const onTop = eye.y > post.base.y && Math.hypot(eye.x - post.base.x, eye.z - post.base.z) < 3.5;
+      // on top means standing by it, not a floor or more above it
+      const onTop =
+        eye.y > post.base.y &&
+        eye.y < post.base.y + 4 &&
+        Math.hypot(eye.x - post.base.x, eye.z - post.base.z) < 3.5;
       if (onTop) {
         if (angle < 55) return { post, down: true };
         continue;
       }
       // a near post is a bigger target
       const limit = Math.max(AIM_DEG, THREE.MathUtils.radToDeg(Math.atan(1.6 / dist)));
-      if (eye.y < post.base.y - 2 && angle < limit && angle < bestAngle) {
+      const near = !post.rise || post.base.y - eye.y < post.rise;
+      if (eye.y < post.base.y - 2 && near && angle < limit && angle < bestAngle) {
         best = { post, down: false };
         bestAngle = angle;
       }

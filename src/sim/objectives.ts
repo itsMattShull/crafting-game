@@ -7,13 +7,14 @@ import { STARTER_CACHE } from './caches';
 import type { Bag, WorldState } from './world';
 import { COBALT_COST, SEA_GLASS_COST } from './recipes';
 import { ICE_BY_ID, iceMelted } from './ice';
-import { ARK_VI_GATE, FROST_VI_GATE, LOG_COUNT, foundIn } from './lore';
+import { ARK_VI_GATE, DROWNED_VI_GATE, FROST_VI_GATE, LOG_COUNT, foundIn } from './lore';
 import { GEAR } from '../data/gear';
 import { formatVi } from './vitality';
 import { reachableLandmarks } from './beacons';
 import { zoneOf } from './zone';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
 import { FROST_AREAS } from './frost-terrain';
+import { DROWNED_AREAS } from './drowned-terrain';
 import { craftUnlock } from './items';
 import { arkState, canBuildArk, worldVi } from './world';
 import { MACHINE_DATA } from './machine-defs';
@@ -236,6 +237,19 @@ export const FROST_OBJECTIVES: Objective[] = [
 /** The Drowned City's to-do steps (the water and the lore work add theirs here). */
 export const DROWNED_OBJECTIVES: Objective[] = [
   {
+    id: 'drowned_crate',
+    text: 'Open the supply crate under its lamp (E)',
+    done: (w) => w.collected.includes(ARRIVAL_CRATE_ID),
+    target: () => DROWNED_AREAS.crate,
+  },
+  {
+    id: 'drowned_ferry_log',
+    text: "Find the ferry log in the Terminal's harbour office",
+    when: (w) => w.collected.includes(ARRIVAL_CRATE_ID),
+    done: (w) => (w.logs ?? []).includes('drowned_ferry'),
+    goal: lm('ferry_terminal'),
+  },
+  {
     id: 'drowned_raft',
     text: 'Put a Raft on the water (B, Water), step on and press E to steer it',
     done: (w) => w.lastBoat !== undefined || !!w.boats?.length,
@@ -245,6 +259,33 @@ export const DROWNED_OBJECTIVES: Objective[] = [
     text: 'Build a Drain Pump at the water’s edge to start draining the city',
     when: (w) => w.lastBoat !== undefined || !!w.boats?.length || worldVi(w) > 0,
     done: (w) => w.machines.some((m) => m.type.startsWith('drain_pump')),
+  },
+  {
+    id: 'drowned_locks_log',
+    text: 'Follow the river west to the Gatehouse at the Locks and read the duty book',
+    when: (w) => (w.logs ?? []).includes('drowned_ferry'),
+    done: (w) => (w.logs ?? []).includes('drowned_locks'),
+    goal: lm('gatehouse'),
+  },
+  {
+    id: 'drowned_tank',
+    text: 'Make the Dive Tank at a Workbench',
+    when: (w) => (w.logs ?? []).includes('drowned_locks'),
+    done: (w) => hasGear(w, 'dive_tank') || (w.logs ?? []).includes('drowned_signal'),
+  },
+  {
+    id: 'drowned_signal_log',
+    text: 'Dive into the Signal Tower and climb to the lamp room',
+    when: (w) => (w.logs ?? []).includes('drowned_locks'),
+    done: (w) => (w.logs ?? []).includes('drowned_signal'),
+    goal: lm('signal_tower'),
+  },
+  {
+    id: 'drowned_restore',
+    text: `Restore the city to ${formatVi(DROWNED_VI_GATE)} so the way to the Glass Flats opens`,
+    when: (w) => foundIn(w.logs ?? [], 'drowned') >= LOG_COUNT,
+    done: (w) => worldVi(w) >= DROWNED_VI_GATE,
+    progress: (w) => `${formatVi(worldVi(w))}/${formatVi(DROWNED_VI_GATE)}`,
   },
 ];
 const stepsFor = (w: WorldState): Objective[] => {
