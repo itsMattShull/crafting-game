@@ -396,7 +396,9 @@ function screenLayer() {
 function makeHud() {
   const canvas = new OffscreenCanvas(16, 16);
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  // uploaded as the bytes the canvas holds and decoded in the shader: copying into an sRGB texture cost the GPU a
+  // frame every time the overlay was redrawn
+  tex.colorSpace = THREE.NoColorSpace;
   tex.minFilter = THREE.LinearFilter;
   tex.generateMipmaps = false;
   const mesh = new THREE.Mesh(
@@ -407,7 +409,11 @@ function makeHud() {
       depthTest: false,
       depthWrite: false,
       vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
-      fragmentShader: /* glsl */ `uniform sampler2D uMap; varying vec2 vUv; void main(){ gl_FragColor = texture2D(uMap, vUv); }`,
+      fragmentShader: /* glsl */ `uniform sampler2D uMap; varying vec2 vUv; void main(){
+        vec4 c = texture2D(uMap, vUv);
+        c.rgb = mix(pow(c.rgb * 0.9478672986 + 0.0521327014, vec3(2.4)), c.rgb * 0.0773993808, vec3(lessThanEqual(c.rgb, vec3(0.04045))));
+        gl_FragColor = c;
+      }`,
     }),
   );
   mesh.frustumCulled = false;

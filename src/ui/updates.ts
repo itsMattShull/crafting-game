@@ -4,7 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
-  'Fewer freezes: opening the construction or pause menu for the first time, the first weeds in the Drowned City and your first Grass Spreader ring no longer stall the game. Loading takes a little longer.',
+  'Fewer freezes and smoother flights: first opening the construction or pause menu, the first weeds in the Drowned City, your first Grass Spreader ring and walking out after landing stall far less. Loading takes a little longer.',
   'Two new companions in the Drowned City. Build a Skerry Haul-out for a seal that dives for salvage and slaps the water over sunken crates, or a Skimsail Roost for a glider that leaps and sails like a flying squirrel, pads after you like a cat, comes to your whistle (V), puts your things away in the lockers near its roost and flies back to you.',
   'Go inside eight places in the Drowned City, from the Ferry Terminal to the Signal Tower: rooftop walks, sunken halls, finds and three new Warden logs that open the way to the Glass Flats.',
   'The Drowned City has deep, foul water you can swim and dive in, a tide every 29 minutes, a Raft and a Skiff to steer and Float Decks to build on. Look out for rusted bridges, and dive for new materials, gear and higher-level machines.',
