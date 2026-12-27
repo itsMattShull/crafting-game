@@ -5,17 +5,18 @@ import {
   chunkMeshSteps,
   chunkOrigin,
   heightAt,
-  writeSurf,
+  surfaceWriter,
   type ChunkMeshData,
   type HeightFn,
 } from '../sim/terrain';
 import { DUST_BASIN_LAYERS, makeDetailTexture, loadTerrainTextures } from './textures';
 import { makeFrostMaterial } from './frost-ground';
 import { activeZone } from '../sim/zone';
-import { frostSurface, type FrostSurface } from '../sim/frost-terrain';
+import { makeDrownedMaterial } from './drowned-ground';
 import { HAZE_MIN, HAZE_TOP_HIGH, HAZE_TOP_LOW } from './heightfog';
 import { Vegetation } from './vegetation';
 import { FrostProps } from './frost-props';
+import { DrownedProps } from './drowned-props';
 import type { PropSolid } from './rocks';
 
 export interface TerraformUniform {
@@ -249,6 +250,14 @@ function makeTerrainMaterial(
   return mat;
 }
 
+/** The current zone's ground material (`nearRect` for the far-terrain variant). */
+function groundMaterial(terraform: TerraformUniform, nearRect?: THREE.Vector4): THREE.MeshStandardMaterial {
+  const zone = activeZone();
+  if (zone === 'frost') return makeFrostMaterial(terraform, nearRect);
+  if (zone === 'drowned') return makeDrownedMaterial(terraform, nearRect);
+  return makeTerrainMaterial(terraform, nearRect);
+}
+
 /**
  * Low-detail terrain over the whole basin and its mountain rim, drawn beyond the streamed chunks so the ranges
  * stand on the skyline from anywhere in the basin. One mesh, no shadows, no AO; it skips the loaded square.
@@ -305,17 +314,13 @@ export class FarTerrain {
     g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.computeBoundingSphere();
-    const frost = activeZone() === 'frost';
-    if (frost) {
+    if (activeZone() !== 'basin') {
       const surf = new Uint8Array(n * n * 4);
-      const at: FrostSurface = { sea: 0, lead: 0, river: 0, glacier: 0 };
-      for (let k = 0; k < n * n; k++) writeSurf(surf, k, frostSurface(pos[k * 3], pos[k * 3 + 2], seed, at));
+      const paint = surfaceWriter(surf, seed);
+      for (let k = 0; k < n * n; k++) paint(k, pos[k * 3], pos[k * 3 + 1] + 1.5, pos[k * 3 + 2]);
       g.setAttribute('aSurf', new THREE.BufferAttribute(surf, 4, true));
     }
-    this.mesh = new THREE.Mesh(
-      g,
-      frost ? makeFrostMaterial(terraform, this.nearRect) : makeTerrainMaterial(terraform, this.nearRect),
-    );
+    this.mesh = new THREE.Mesh(g, groundMaterial(terraform, this.nearRect));
     this.mesh.name = 'far-terrain';
     // after everything nearer (and before the sky): hills, buildings and near ground then hide it before it is shaded
     this.mesh.renderOrder = 0.5;
@@ -341,7 +346,7 @@ export class FarTerrain {
 
 interface Chunk {
   mesh: THREE.Mesh;
-  veg: Vegetation | FrostProps | null;
+  veg: Vegetation | FrostProps | DrownedProps | null;
   /** what the mesh was built from, shared with the physics collider */
   data: ChunkMeshData;
 }
@@ -363,8 +368,7 @@ export class TerrainRenderer {
     private seed: number,
     public radius = 3,
   ) {
-    this.material =
-      activeZone() === 'frost' ? makeFrostMaterial(this.terraform) : makeTerrainMaterial(this.terraform);
+    this.material = groundMaterial(this.terraform);
     this.field = (x, z) => heightAt(x, z, seed);
   }
 
@@ -496,7 +500,8 @@ export class TerrainRenderer {
       if (c.veg || vegBudget <= 0) continue;
       const [cx, cz] = k.split(',').map(Number);
       if (Math.abs(cx - pcx) <= this.vegRadius && Math.abs(cz - pcz) <= this.vegRadius) {
-        const Props = activeZone() === 'frost' ? FrostProps : Vegetation;
+        const zone = activeZone();
+        const Props = zone === 'frost' ? FrostProps : zone === 'drowned' ? DrownedProps : Vegetation;
         c.veg = new Props(cx, cz, this.seed, this.terraform, this.blocked, this.field, this.vegDensity);
         this.group.add(c.veg.group);
         this.onProps(k, c.veg.solids);

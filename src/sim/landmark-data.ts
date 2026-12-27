@@ -15,7 +15,8 @@ export type FrostLandmarkId =
   | 'road_bridge'
   | 'glacier_camp'
   | 'high_camp';
-export type LandmarkId = BasinLandmarkId | FrostLandmarkId;
+export type DrownedLandmarkId = never;
+export type LandmarkId = BasinLandmarkId | FrostLandmarkId | DrownedLandmarkId;
 
 export interface LandmarkDef {
   id: LandmarkId;
@@ -228,10 +229,17 @@ export const FROST_LANDMARKS: LandmarkDef[] = [
   },
 ];
 
-export const landmarksOf = (zone: ZoneId): LandmarkDef[] => (zone === 'frost' ? FROST_LANDMARKS : LANDMARKS);
+/**
+ * Drowned City landmarks: the walk-in buildings, owned by the buildings and lore work (footprints in
+ * sim/drowned-terrain.ts `DROWNED_SITES`).
+ */
+export const DROWNED_LANDMARKS: LandmarkDef[] = [];
+
+export const landmarksOf = (zone: ZoneId): LandmarkDef[] =>
+  zone === 'frost' ? FROST_LANDMARKS : zone === 'drowned' ? DROWNED_LANDMARKS : LANDMARKS;
 
 export const LANDMARK_BY_ID = Object.fromEntries(
-  [...LANDMARKS, ...FROST_LANDMARKS].map((l) => [l.id, l]),
+  [...LANDMARKS, ...FROST_LANDMARKS, ...DROWNED_LANDMARKS].map((l) => [l.id, l]),
 ) as Record<LandmarkId, LandmarkDef>;
 
 /** Where the player wakes: inside the Vault, in front of cryo bay 7 (east wall, south end), facing the aisle. */

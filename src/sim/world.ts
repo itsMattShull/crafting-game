@@ -87,6 +87,7 @@ import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from 
 import { BED_TYPE, currentBed, isBed } from './bed';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
 import { stepFrost } from './frost';
+import { stepTide } from './drowned-water';
 import { setActiveZone, zoneOf, type ZoneId } from './zone';
 import {
   ARK_HOLD,
@@ -172,6 +173,10 @@ export interface WorldState {
   trees?: GroveTree[];
   /** Seconds spent in the Frost Spine since first landing (sim/frost.ts): times the Deep Cold surges. */
   coldClock?: number;
+  /** Seconds spent in the Drowned City since first landing (sim/drowned-water.ts): times the tide. */
+  tideClock?: number;
+  /** The Drowned City's high-water level now: 0, easing down as restoration drains it. */
+  drain?: number;
   /** The zone the per-zone fields above describe (sim/zone.ts). Missing: the Dust Basin. */
   zone?: ZoneId;
   /** The per-zone fields of the zones the player is not in (see `ZONE_KEYS`). */
@@ -204,6 +209,8 @@ export const ZONE_KEYS = [
   'bed',
   'trees',
   'coldClock',
+  'tideClock',
+  'drain',
 ] as const;
 export type ZoneState = Partial<Pick<WorldState, (typeof ZONE_KEYS)[number]>>;
 
@@ -1372,6 +1379,7 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   applyPower(state.machines);
   // the cold freezes what no heater reaches, and times the surges
   if (zoneOf(state) === 'frost') stepFrost(state, SIM_DT);
+  if (zoneOf(state) === 'drowned') stepTide(state, worldVi(state), SIM_DT);
   stepProduction(state.machines, state.containers, SIM_DT, state.growRate, state.seed);
   // Nursery trees inside a busy Pollinator Hive's radius grow faster
   const hives = busyHives(state.machines);

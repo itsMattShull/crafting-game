@@ -119,6 +119,8 @@ export interface Spot {
 
 /** The deck the Ark stands on in the current zone (the ground functions describe that zone). */
 export function arkSpot(w: TravelWorld): Spot {
+  // the Drowned City's ferry yard is its own landing deck
+  if (zoneOf(w) === 'drowned') return { x: 0, z: 0, y: heightAt(0, 0, w.seed) + 0.02 };
   if (zoneOf(w) === 'frost') {
     const { x, z } = travelOf(w).platform.built ? FROST_PLATFORM : { x: 0, z: 0 };
     return { x, z, y: heightAt(x, z, w.seed) + 0.02 + DECK_TOP };

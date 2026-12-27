@@ -7,11 +7,14 @@
  * the Pumphouse (see `cobaltNodes`).
  */
 import { hash2 } from './rng';
-import { CHUNK_SIZE, normalAt } from './terrain';
+import { CHUNK_SIZE, heightAt, normalAt } from './terrain';
 import { LANDMARKS, landmarksOf, nearLandmark } from './landmark-data';
 import { frostExtraNodes } from './frost-resources';
 import { FROST_AREAS, frostUnbuildable, leadAt } from './frost-terrain';
 import { activeZone } from './zone';
+import { drownedOpenGround, DROWNED_AREAS } from './drowned-terrain';
+import { insideShell } from './drowned-city';
+import { drownedExtraNodes } from './drowned-resources';
 
 export interface ResourceNode {
   key: string;
@@ -49,12 +52,21 @@ const SCRAP_PILE_CHANCE = 0.55;
 
 /** Frost Spine: the crate's starter field (the plan: scrap, clay and alloy all within 30 m of the heater crate). */
 const FROST_FIELD = { x: FROST_AREAS.crate.x, z: FROST_AREAS.crate.z, r0: 7, r1: 28, count: 26 };
-const field0 = () => (activeZone() === 'frost' ? FROST_FIELD : FIELD);
+/** Drowned City: the same round the crate on the ferry yard, which never floods. */
+const DROWNED_FIELD = { x: DROWNED_AREAS.crate.x, z: DROWNED_AREAS.crate.z, r0: 7, r1: 28, count: 24 };
+const field0 = () =>
+  activeZone() === 'frost' ? FROST_FIELD : activeZone() === 'drowned' ? DROWNED_FIELD : FIELD;
 
 function clear(x: number, z: number, seed: number): boolean {
   const zone = activeZone();
   if (zone === 'frost' && (frostUnbuildable(x, z, seed) || leadAt(x, z, seed) > 0.2)) return false;
   if (zone === 'frost' && nearLandmark(x, z, zone)) return false;
+  if (zone === 'drowned')
+    return (
+      drownedOpenGround(x, z, heightAt(x, z, seed)) &&
+      !insideShell(x, z, seed) &&
+      normalAt(x, z, seed)[1] > 0.86
+    );
   for (const l of zone === 'frost' ? [] : landmarksOf(zone)) {
     const r = Math.hypot(l.foot.x1 - l.foot.x0, l.foot.z1 - l.foot.z0) / 2 + 4;
     if (Math.hypot(x - l.x, z - l.z) < r) return false;
@@ -141,6 +153,12 @@ export function resourceNodes(cx: number, cz: number, seed: number): ResourceNod
   if (zone === 'frost')
     out.push(
       ...frostExtraNodes(cx, cz, seed).filter(
+        (n) => !out.some((o) => Math.hypot(o.x - n.x, o.z - n.z) < 1.2),
+      ),
+    );
+  else if (zone === 'drowned')
+    out.push(
+      ...drownedExtraNodes(cx, cz, seed).filter(
         (n) => !out.some((o) => Math.hypot(o.x - n.x, o.z - n.z) < 1.2),
       ),
     );

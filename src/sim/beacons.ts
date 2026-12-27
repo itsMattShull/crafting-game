@@ -102,7 +102,7 @@ export function compassMarkers(w: {
   visited?: readonly string[];
   bags?: readonly { id: number; x: number; y?: number; z: number }[];
 }): Marker[] {
-  const home = activeZone() === 'frost' ? 'Home: the Seed Ark' : 'Home: Vault Nine';
+  const home = activeZone() === 'basin' ? 'Home: Vault Nine' : 'Home: the Seed Ark';
   const out: Marker[] = [{ kind: 'home', key: 'home', x: 0, z: 0, label: home, color: '#f3d98b' }];
   for (const l of reachableLandmarks())
     if ((w.visited ?? []).includes(l.id))
