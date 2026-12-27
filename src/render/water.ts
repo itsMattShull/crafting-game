@@ -42,6 +42,8 @@ export function createWater(scene: THREE.Scene) {
       uDay: { value: 1 },
       uAlpha: { value: 0 },
       uAlgae: algaeSpots,
+      uMurk: { value: new THREE.Color(0.12, 0.1, 0.06) },
+      uDeep: { value: new THREE.Color(0.02, 0.11, 0.14) },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWP;
@@ -52,7 +54,7 @@ export function createWater(scene: THREE.Scene) {
       }`,
     fragmentShader: /* glsl */ `
       uniform float uTime, uFogDensity, uClean, uDay, uAlpha;
-      uniform vec3 uHorizon, uZenith, uSunDir, uSunColor, uFogColor;
+      uniform vec3 uHorizon, uZenith, uSunDir, uSunColor, uFogColor, uMurk, uDeep;
       varying vec3 vWP;
       uniform vec4 uAlgae[${ALGAE_SPOTS}];
       ${ALGAE_GLSL}
@@ -82,9 +84,7 @@ export function createWater(scene: THREE.Scene) {
         vec3 R = reflect(-V, n);
         vec3 refl = mix(uHorizon, uZenith, clamp(R.y * 1.4, 0.0, 1.0));
         float sp = pow(max(dot(R, uSunDir), 0.0), 350.0);
-        vec3 deepClean = vec3(0.02, 0.11, 0.14);
-        vec3 deepMurk = vec3(0.12, 0.1, 0.06);
-        vec3 body = mix(deepMurk, deepClean, uClean) * (0.25 + 0.75 * uDay);
+        vec3 body = mix(uMurk, uDeep, uClean) * (0.25 + 0.75 * uDay);
         // algae near an Algae Tower: green-teal water with floating mats that drift slowly
         // the algae runs further out over open water than over land: up to WATER_REACH past the crust's edge
         float alg = 0.0;
@@ -132,6 +132,22 @@ export function createWater(scene: THREE.Scene) {
   const listeners: ((e: WaterEvent) => void)[] = [];
   return {
     mesh,
+    /**
+     * Set the surface to a given height this frame (the Drowned City, whose tide and drain the sim owns, sim/
+     * drowned-water.ts). `clean` 0..1 is how far the foul water has cleared.
+     */
+    hold(height: number, clean: number, camera: THREE.Camera) {
+      waterLevel.value = height;
+      mesh.visible = true;
+      mesh.position.set(
+        Math.round(camera.position.x / 50) * 50,
+        height,
+        Math.round(camera.position.z / 50) * 50,
+      );
+      waterTime.value = mat.uniforms.uTime.value;
+      mat.uniforms.uAlpha.value = 0.95;
+      mat.uniforms.uClean.value = clean;
+    },
     onEvent(fn: (e: WaterEvent) => void) {
       listeners.push(fn);
     },

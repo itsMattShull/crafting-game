@@ -1,6 +1,7 @@
 import { fbm } from './noise';
 import { LANDMARK_BY_ID, landmarksOf, type LandmarkDef } from './landmark-data';
 import { frostHeight, frostSurface, type FrostSurface } from './frost-terrain';
+import { drownedHeight } from './drowned-terrain';
 import { activeZone } from './zone';
 
 export const CHUNK_SIZE = 64;
@@ -13,6 +14,7 @@ const smoothstep = (a: number, b: number, x: number) => {
 /** Natural heightfield before any landmark is placed. */
 export function rawHeight(x: number, z: number, seed: number): number {
   if (activeZone() === 'frost') return frostHeight(x, z, seed);
+  if (activeZone() === 'drowned') return drownedHeight(x, z, seed);
   const broad = fbm(x * 0.006, z * 0.006, seed, 4) * 38;
   const hills = fbm(x * 0.02, z * 0.02, seed + 7, 4) * 9;
   const ridge = 1 - Math.abs(fbm(x * 0.011, z * 0.011, seed + 19, 3));

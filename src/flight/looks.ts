@@ -57,4 +57,16 @@ export const FLIGHT_LOOKS: Record<ZoneId, ZoneLook> = {
     dust: 0xeef5ff,
     arrival: 'The old coast. Extreme cold, indoors too.',
   },
+  drowned: {
+    name: 'Drowned City',
+    sky: { zenith: 0x3d5866, horizon: 0xa9bdb4, sun: 0xfff0d8, cloudLit: 0xd8e0d6, cloudShade: 0x586a6c },
+    light: { sun: 2.3, environment: 0.75, hemisphere: 0.8, exposure: 0.92 },
+    snow: 0,
+    rime: 0,
+    chart: { x: 236, y: 36, color: '#7fd0c2' },
+    heading: 'Crossing to the Drowned City',
+    call: { from: 'RECORDED CALL', text: '' },
+    dust: 0xd8ecec,
+    arrival: 'The sunken city. The water rises and falls.',
+  },
 };
