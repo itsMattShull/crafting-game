@@ -296,7 +296,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   extractor: {
     cost: { scrap: 12, alloy: 2, circuit: 1 },
     unlock: [0, 2_000, 50_000],
-    text: "Digs basic resources out of the ground into its slots. Level 1 finds random basics, level 2 mostly the basin's commonest (scrap), level 3 lets you choose. Near the Lantern it also digs Sea Glass, near the Pumphouse Cobalt Ore.",
+    text: "Digs basic resources out of the ground into its slots. Level 1 finds random basics, level 2 mostly the basin's commonest (scrap), level 3 lets you choose. Turning the ground over also adds a little Soil. Near the Lantern it also digs Sea Glass, near the Pumphouse Cobalt Ore.",
   },
   destroyer: {
     // cobalt is not shrunk: exactly 3, found only around the Pumphouse (see COBALT_COST)
