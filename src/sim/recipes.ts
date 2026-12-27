@@ -151,6 +151,27 @@ const FAMILIES: Record<string, FamilyInfo> = {
     text: 'Level 3 generator (80 kW). Power from the steady wind.',
   },
   // ---- the Drowned City (Matt approved the plan, 2026-12-26) ----
+  raft: {
+    cost: { float_foam: 4, scrap: 3, alloy: 1 },
+    exact: true,
+    unlock: 0,
+    drownedOnly: true,
+    text: 'A paddle-wheel Raft. Place it on open water, step on and take the helm with E. It goes 3.5 m a second and rides the tide.',
+  },
+  skiff: {
+    cost: { alloy: 3, circuit: 1, cell: 1, float_foam: 2, copper_cable: 2 },
+    exact: true,
+    unlock: 300_000,
+    drownedOnly: true,
+    text: 'A quick electric boat with a seat: 10 m a second, for the far side of the city. Charged from its own cell, so it needs no power.',
+  },
+  float_deck: {
+    cost: { float_foam: 4, scrap: 2 },
+    exact: true,
+    unlock: 10_000,
+    drownedOnly: true,
+    text: 'A platform you can build your base on. It rides the tide. Decks fit edge to edge, and whatever stands on one moves with it.',
+  },
   tide_wheel: {
     cost: { alloy: 4, circuit: 2, copper_cable: 4 },
     exact: true,
@@ -564,8 +585,8 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     : fam?.exact
       ? { ...fam.cost }
       : fam?.levelCost
-      ? shrink(fam.levelCost[level - 1] ?? fam.cost)
-      : scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
+        ? shrink(fam.levelCost[level - 1] ?? fam.cost)
+        : scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
   // Sea Glass and Cobalt are Dust Basin materials: nothing made for a later zone asks for them
   const local = fam?.frostOnly || fam?.drownedOnly || high;
   const glass = local ? 0 : seaGlassFor(d.family, unlock);

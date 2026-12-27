@@ -251,9 +251,14 @@ export const DROWNED_OBJECTIVES: Objective[] = [
   },
   {
     id: 'drowned_raft',
-    text: 'Build a Raft and push off from the slipway',
-    when: (w) => w.collected.includes(ARRIVAL_CRATE_ID),
-    done: (w) => (w.boats ?? []).length > 0 || (w.logs ?? []).includes('drowned_locks'),
+    text: 'Put a Raft on the water (B, Water), step on and press E to steer it',
+    done: (w) => w.lastBoat !== undefined || !!w.boats?.length,
+  },
+  {
+    id: 'drowned_pump',
+    text: 'Build a Drain Pump at the water’s edge to start draining the city',
+    when: (w) => w.lastBoat !== undefined || !!w.boats?.length || worldVi(w) > 0,
+    done: (w) => w.machines.some((m) => m.type.startsWith('drain_pump')),
   },
   {
     id: 'drowned_locks_log',

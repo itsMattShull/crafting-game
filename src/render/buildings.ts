@@ -388,7 +388,10 @@ export function buildPiece(type: StructureType, cuts: Cuts = {}): THREE.Group {
   }
   if (type === 'airlock') box(g, accent, 0, 0.06, 0, def.w - 0.6, 0.02, def.d - 0.6, false);
   // buried skirt so pieces never float on slopes
-  box(g, hullDark, 0, -3.3, 0, def.w - 0.2, 6, def.d - 0.2, false);
+  const skirt = new THREE.Group();
+  skirt.name = 'skirt';
+  box(skirt, hullDark, 0, -3.3, 0, def.w - 0.2, 6, def.d - 0.2, false);
+  g.add(skirt);
   return g;
 }
 
@@ -511,6 +514,8 @@ export class BuildingRenderer {
       if (cur) this.group.remove(cur.g);
       const g = this.template(s.type, cutsFor(s, ctx), key).clone();
       g.position.set(s.x, s.y, s.z);
+      // a room on a Float Deck has nothing under its floor to hide
+      if (s.deck !== undefined) g.getObjectByName('skirt')?.removeFromParent();
       g.rotation.y = (s.rot * Math.PI) / 2;
       this.byId.set(s.id, { g, key });
       this.group.add(g);
@@ -532,6 +537,20 @@ export class BuildingRenderer {
         this.group.add(m.group);
       }
       if (v.leaf) v.leaf.userData.open = d.open;
+    }
+  }
+
+  /** Rooms on Float Decks ride the tide. */
+  float(structures: readonly Structure[], doors: readonly Door[] = []) {
+    for (const s of structures) {
+      if (s.deck === undefined) continue;
+      const v = this.byId.get(s.id);
+      if (v) v.g.position.y = s.y;
+    }
+    for (const d of doors) {
+      if (d.deck === undefined) continue;
+      const v = this.doorById.get(d.id);
+      if (v) v.g.position.y = d.y;
     }
   }
 

@@ -32,7 +32,7 @@ export interface BoatSpec {
   /** hull size (x, z), for what it bumps into */
   w: number;
   d: number;
-  /** where the one steering stands or sits (local x, z) and the top of the deck there */
+  /** where the one steering has their feet, in the boat's own frame: x, height of the deck there, z */
   helm: [number, number, number];
   /** eye height over the helm's deck while steering (the Skiff has a seat) */
   eye: number;
@@ -47,7 +47,7 @@ export const BOATS: Record<BoatType, BoatSpec> = {
     turn: 0.85,
     w: 2.5,
     d: 3.8,
-    helm: [0, -1.45, 0.27],
+    helm: [0, 0.27, -1.45],
     eye: 1.62,
     draught: 0.5,
     boxes: [[0, -0.1, 2.6, 3.7, -0.45, 0.27]],
@@ -58,7 +58,7 @@ export const BOATS: Record<BoatType, BoatSpec> = {
     turn: 1.15,
     w: 2,
     d: 4.8,
-    helm: [0, -0.45, 0.07],
+    helm: [0, 0.07, -0.45],
     eye: 1.18,
     draught: 0.5,
     boxes: [
@@ -352,4 +352,83 @@ export function floatPlacement(
   }
   p.valid = true;
   return p;
+}
+
+// ---- aiming and standing ------------------------------------------------------------------------
+const hullOf = (m: Pick<Machine, 'type'>): HullBox[] =>
+  isBoatType(m.type) ? BOATS[m.type].boxes : m.type === DECK_TYPE ? DECK_BOXES : [];
+
+/** Height of the walking surface over a boat's or deck's origin. */
+export const topOf = (m: Pick<Machine, 'type'>): number => (isBoatType(m.type) ? BOATS[m.type].helm[1] : 0);
+
+/** The nearest boat or deck along a ray from the eye (`dir` is a unit vector). */
+export function aimFloating(
+  things: readonly Machine[],
+  origin: readonly [number, number, number],
+  dir: readonly [number, number, number],
+  maxDist = 14,
+): { thing: Machine; dist: number } | null {
+  let best: { thing: Machine; dist: number } | null = null;
+  for (const m of things) {
+    const [ox, oz] = toLocal(m, origin[0], origin[2]);
+    const [ex, ez] = toLocal(m, origin[0] + dir[0], origin[2] + dir[2]);
+    const o = [ox, origin[1] - m.y, oz];
+    const d = [ex - ox, dir[1], ez - oz];
+    for (const [x, z, w, dp, y0, y1] of hullOf(m)) {
+      const lo = [x - w / 2, y0, z - dp / 2];
+      const hi = [x + w / 2, y1, z + dp / 2];
+      let t0 = 0;
+      let t1 = maxDist;
+      for (let k = 0; k < 3; k++) {
+        if (Math.abs(d[k]) < 1e-9) {
+          if (o[k] < lo[k] || o[k] > hi[k]) t1 = -1;
+          continue;
+        }
+        const a = (lo[k] - o[k]) / d[k];
+        const b = (hi[k] - o[k]) / d[k];
+        t0 = Math.max(t0, Math.min(a, b));
+        t1 = Math.min(t1, Math.max(a, b));
+      }
+      if (t1 >= t0 && (!best || t0 < best.dist)) best = { thing: m, dist: t0 };
+    }
+  }
+  return best;
+}
+
+/** The boat or deck under somebody's feet (rooms built on a deck count), or null. */
+export function standingOn(things: readonly Machine[], x: number, feetY: number, z: number): Machine | null {
+  for (const m of things) {
+    const [lx, lz] = toLocal(m, x, z);
+    const boat = isBoatType(m.type) ? BOATS[m.type] : null;
+    const hw = boat ? boat.w / 2 + 0.15 : DECK_SIZE / 2 + 0.1;
+    const hd = boat ? boat.d / 2 + 0.15 : DECK_SIZE / 2 + 0.1;
+    const over = feetY - (m.y + topOf(m));
+    if (Math.abs(lx) <= hw && Math.abs(lz) <= hd && over > -0.25 && over < 0.5) return m;
+  }
+  return null;
+}
+
+/** Where the one steering has their feet. */
+export function helmAt(boat: Machine): [number, number, number] {
+  const [lx, ly, lz] = BOATS[boat.type as BoatType].helm;
+  const [x, z] = toWorld(boat, lx, lz);
+  return [x, boat.y + ly, z];
+}
+
+/** The slipway below the Ferry Terminal, where a boat drifts home to. */
+export const MOORING = { x: -38, z: 100 };
+/** The nearest open water to the slipway for this boat, clear of the others. */
+export function mooringFor(state: FloatState, boat: Machine, level: number): { x: number; z: number } {
+  const others = (state.boats ?? []).filter((b) => b.id !== boat.id);
+  for (let r = 0; r < 160; r += 2)
+    for (let a = 0; a < 16; a++) {
+      const ang = (a / 16) * Math.PI * 2;
+      const probe = { ...boat, x: MOORING.x + Math.sin(ang) * r, z: MOORING.z + Math.cos(ang) * r };
+      // decks rest on the ground where the water has gone; a boat only ties up where it floats at low water
+      if (hullBlocked(probe, level, state.seed)) continue;
+      if (others.some((b) => Math.hypot(b.x - probe.x, b.z - probe.z) < 5.5)) continue;
+      if (deckAt(state.decks, probe.x, probe.z, 2.5)) continue;
+      return { x: probe.x, z: probe.z };
+    }
+  return { x: boat.x, z: boat.z };
 }

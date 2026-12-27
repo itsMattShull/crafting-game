@@ -35,6 +35,10 @@ import { setPetObstacles } from './sim/petnav';
 import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
+import { createBoating } from './boating';
+import { RustyPlanks } from './render/rusty-planks';
+import { SILT_SPEED, inSilt } from './sim/silt';
+import { aimFloating, isBoatType, standingOn } from './sim/floating';
 import { EYE_HEIGHT, PlayerBody, type PlayerInput, type SwimWater } from './physics/player';
 import { BuildingRenderer, lampMaterial } from './render/buildings';
 import { MachineRenderer, machineGlow, machineStandIns, type MachineInstance } from './render/machines';
@@ -242,6 +246,7 @@ import {
   MEADOW_SECONDS,
   isDestroyer,
   breatherAt,
+  airBellAt,
   cuttableGrassAt,
   grassFullness,
   extractorOutput,
@@ -680,6 +685,8 @@ physics.builtChunk = (cx, cz) => terrain.dataOf(cx, cz);
 
 let builtKey = '';
 let machineKey = '';
+/** set once there is a player to keep on top of ground that a building change reshapes */
+let onGroundReshaped = () => {};
 const coverTypes = new Map<number, string>();
 let footprints = new Map<number, (typeof world.structures)[number]>();
 const invalidate = (st: (typeof world.structures)[number]) => {
@@ -692,8 +699,13 @@ const invalidate = (st: (typeof world.structures)[number]) => {
 const dirty: [number, number, number, number][] = [];
 function syncMachines() {
   // cheap change signature: ids, types and working flags
-  let h = world.machines.length;
-  for (const m of world.machines)
+  // boats and Float Decks are drawn with the machines
+  const drawn =
+    world.boats?.length || world.decks?.length
+      ? [...world.machines, ...(world.boats ?? []), ...(world.decks ?? [])]
+      : world.machines;
+  let h = drawn.length;
+  for (const m of drawn)
     h =
       (Math.imul(h, 31) +
         m.id * 7 +
@@ -704,7 +716,7 @@ function syncMachines() {
   const key = String(h);
   if (key === machineKey) return;
   machineKey = key;
-  machines.sync(world.machines);
+  machines.sync(drawn);
   physics.syncMachines(world.machines);
   // grass and flower machines spread ground cover around themselves
   const live = new Set<number>();
@@ -754,12 +766,15 @@ function syncStructures() {
   const field = terrainHeight(world);
   terrain.field = field;
   physics.field = field;
-  for (const r of dirty.splice(0)) {
+  const reshaped = dirty.splice(0);
+  for (const r of reshaped) {
     terrain.reshapeRect(...r);
     physics.reshapeRect(...r);
   }
   buildings.sync(world.structures, world.doors);
   physics.syncStructures(world.structures, world.doors);
+  // taking a building away brings the old ground back, which may be higher than the floor the player stood on
+  if (reshaped.length) onGroundReshaped();
 }
 syncStructures();
 
@@ -769,6 +784,32 @@ for (let i = 0; i < 30; i++) {
 }
 city?.settle(spawnX, spawnZ);
 const player = new PlayerBody(physics, spawnX, spawnY(), spawnZ);
+onGroundReshaped = () => player.liftOntoGround();
+/** Drowned City: the helm, and being carried by boats and decks (boating.ts). */
+const boating = drowned
+  ? createBoating({
+      world,
+      player,
+      physics,
+      machines,
+      buildings,
+      level: () => waterLevelOf(world, worldVi(world), zoneFullVi()),
+      play: (id, at, volume) => audio.play(id, { pos: at, volume }),
+      sustain: (id, volume, rate) => audio.sustain(id, volume > 0.01 && !isPaused(), { volume, rate }),
+    })
+  : null;
+/** The rusted roof bridges that give way (render/rusty-planks.ts). */
+const bridges = drowned ? new RustyPlanks(world.seed, physics) : null;
+if (bridges) scene.add(bridges.group);
+let bridgeTold = false;
+let siltTold = false;
+/** The boat whose helm E would take: the one aimed at, else the one underfoot. */
+function helmTarget(aimed: Machine | null): Machine | null {
+  if (!boating) return null;
+  if (aimed && isBoatType(aimed.type) && boating.within(aimed)) return aimed;
+  const under = standingOn(world.boats ?? [], player.pos.x, player.feetY, player.pos.z);
+  return !aimed && under ? under : null;
+}
 
 let yaw = spawn.yawRad;
 let pitch = 0;
@@ -815,6 +856,27 @@ const arkScene = new ArkScene(
   import.meta.env.BASE_URL,
   veil,
 );
+/** Somehow under the map: back to Vault Nine (the Seed Ark, or its landing site, in the other zones). */
+function rescue() {
+  const aboard = !basin && arkScene.wakeAboard();
+  if (!aboard) {
+    terrain.update(spawnX, spawnZ, 100);
+    physics.update(spawnX, spawnZ, 9);
+    player.teleport(spawnX, spawnY(), spawnZ);
+    yaw = spawn.yawRad;
+  }
+  pitch = 0;
+  const where = aboard ? 'aboard the Seed Ark' : basin ? 'in Vault Nine' : 'at the landing site';
+  toast(`You fell through the ground. You are back ${where}`, 'warn');
+}
+if (loadedSave) {
+  // a bag dropped while falling lies deep under the map: bring it up to where it can be reached
+  for (const b of world.bags ?? [])
+    if (physics.groundAbove(b.x, b.y + 1.5, b.z) !== null) b.y = physics.groundAbove(b.x, b.y, b.z)!;
+  // a save made while falling: don't carry on falling
+  physics.update(player.pos.x, player.pos.z, 9);
+  if (player.fellThrough) rescue();
+}
 let arkTarget: ArkTarget | null = null;
 const keys = new Set<string>();
 const noInput = (): PlayerInput => ({ moveX: 0, moveZ: 0, jump: false, sprint: false, yaw: 0 });
@@ -834,6 +896,8 @@ const input = (): PlayerInput =>
 // ---- build mode -------------------------------------------------------------------------------
 type BuildTab = 'structures' | 'machines';
 let buildMode = params.get('build') === '1';
+/** build mode with nothing to place: F in the construction menu, just for taking things apart */
+let takingApart = false;
 let buildTab: BuildTab = params.get('tab') === 'machines' ? 'machines' : 'structures';
 let selected: PieceType = (params.get('piece') as PieceType) ?? 'room';
 let variant = Number(params.get('variant') ?? 0);
@@ -857,7 +921,9 @@ function renderHotbar() {
   // while placing, no item list: just the build ghost and a one-line reminder
   hotbar.style.display = buildMode ? 'flex' : 'none';
   const name = buildTab === 'machines' ? MACHINE_DATA[machineType()].label : PIECES[selected].label;
-  hotbar.innerHTML = `<div class="hint">${name} · Click place · R rotate · F take apart · Right-click stop building · Esc back to the construction menu</div>`;
+  hotbar.innerHTML = takingApart
+    ? '<div class="hint">Take apart · Aim and press F · Right-click stop · Esc back to the construction menu</div>'
+    : `<div class="hint">${name} · Click place · R rotate · F take apart · Right-click stop building · Esc back to the construction menu</div>`;
 }
 renderHotbar();
 /** Grab the mouse again after a menu closes. Browsers refuse this after Esc (it is not a user gesture), in which
@@ -904,6 +970,7 @@ const buildMenu = createBuildMenu({
   relock,
   onSelect: (r) => {
     buildMode = true;
+    takingApart = false;
     if (r.kind === 'piece') {
       buildTab = 'structures';
       selected = r.type as PieceType;
@@ -1908,8 +1975,11 @@ document.body.appendChild(blackout);
 function blackOut() {
   // where the feet were: the bag lies on whatever the player stood on (ground, a floor, a landmark deck)
   const at = { x: player.pos.x, y: player.feetY, z: player.pos.z };
+  if (player.fellThrough) at.y = physics.groundAbove(at.x, at.y, at.z) ?? at.y;
   const before = (world.bags ?? []).length;
+  boating?.leave();
   applyCommand(world, { type: 'die', ...at });
+  syncStructures();
   const dropped = (world.bags ?? []).length > before;
   containerUI.close();
   crafterUI.close();
@@ -2101,6 +2171,12 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyQ') {
     if (buildMenu.isOpen() || !isMenuOpen()) buildMenu.toggle();
   } else if (e.code === 'Escape' && buildMenu.isOpen() && escClosesMenus()) buildMenu.close();
+  else if (e.code === 'KeyF' && buildMenu.isOpen()) {
+    e.stopImmediatePropagation(); // this press opens the mode; it takes nothing apart yet
+    buildMode = takingApart = true;
+    renderHotbar();
+    buildMenu.close();
+  }
 });
 addEventListener('keydown', (e) => {
   if (isPaused()) return;
@@ -2137,6 +2213,7 @@ addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'KeyB') {
     buildMode = !buildMode;
+    takingApart = false;
     renderHotbar();
   }
   if (!buildMode && /^Digit[1-6]$/.test(e.code) && !e.repeat) {
@@ -2160,6 +2237,16 @@ addEventListener('keydown', (e) => {
   const m = aim.machine;
   const door = doorAtRay(world.doors, aimOrigin, aimDir);
   if (e.code === 'KeyV') return whistle();
+  if (e.code === 'KeyE' && !buildMode && boating) {
+    if (boating.helm) return boating.leave();
+    const boat = !door ? helmTarget(m) : null;
+    if (boat) {
+      yaw = boating.board(boat);
+      pitch = -0.12;
+      audio.play('boat-paddle', { volume: 0.35 });
+      return;
+    }
+  }
   if (e.code === 'KeyE' && !buildMode && aimingAtPet()) return touchPet();
   if ((e.code === 'KeyE' || e.code === 'KeyG') && !buildMode) {
     const puff = aimedPuff();
@@ -2337,6 +2424,9 @@ function deconstruct(aim: ReturnType<typeof currentAim>, door: ReturnType<typeof
 const groundItems = new GroundItems(world.seed);
 scene.add(groundItems.group);
 groundItems.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
+// items spilled inside a building lie on its floor, not on the ground just under it
+groundItems.dropHeight = (d) =>
+  structureAt(world.structures, d.x, d.y, d.z, 0)?.y ?? groundItems.height(d.x, d.z);
 let mouseHeld = false;
 let reclaimT = 0;
 let reclaimOn: GroundTarget | null = null;
@@ -2587,7 +2677,7 @@ addEventListener('mousedown', (e) => {
     renderHotbar();
     return;
   }
-  if (e.button !== 0) return;
+  if (e.button !== 0 || takingApart) return;
   const ray = currentAim();
   if (buildTab === 'machines') {
     if (machinePlacement) {
@@ -2650,9 +2740,29 @@ function currentAim(): {
         hit.point[2] - camera.position.z,
       )
     : Infinity;
-  const machine = mh && mh.dist <= hitDist + 0.3 ? mh.machine : null;
-  const aimX = hit ? hit.point[0] : camera.position.x + fwd.x * 8;
-  const aimZ = hit ? hit.point[2] : camera.position.z + fwd.z * 8;
+  let machine = mh && mh.dist <= hitDist + 0.3 ? mh.machine : null;
+  let aimX = hit ? hit.point[0] : camera.position.x + fwd.x * 8;
+  let aimZ = hit ? hit.point[2] : camera.position.z + fwd.z * 8;
+  if (boating) {
+    // boats and decks: only when really in front, so aiming at a room's floor never takes the deck under it
+    const fh = aimFloating(boating.things(), aimOrigin, aimDir);
+    let surface = Infinity;
+    if (fh && fh.dist < hitDist - 0.15 && (!machine || fh.dist < mh!.dist)) {
+      machine = fh.thing;
+      surface = fh.dist;
+    }
+    // building: aim at the water (or a deck) rather than the bed under it
+    if (buildMode) {
+      if (surface === Infinity && fwd.y < -0.01) {
+        const t = (waterLevel.value + 0.1 - camera.position.y) / fwd.y;
+        if (t > 0 && t < Math.min(hitDist, 30)) surface = t;
+      }
+      if (surface < Infinity) {
+        aimX = camera.position.x + fwd.x * surface;
+        aimZ = camera.position.z + fwd.z * surface;
+      }
+    }
+  }
   return { hit, machine, aimX, aimZ };
 }
 
@@ -3467,6 +3577,7 @@ async function getReady(): Promise<void> {
           ...(drowned ? drownedPropStandIns(terrain.terraform) : []),
           ...itemStandIns(),
           ...(underwater?.standIns() ?? []),
+          ...(bridges?.standIns() ?? []),
         ],
         // the crossing has to stay smooth; behind the loading cover nothing moves
         budget: arriving ? 6 : 40,
@@ -3512,13 +3623,27 @@ function frame(now: number) {
   if (entered) playSeconds += dt;
 
   const alpha = stepper.advance(dt, (step) => {
+    boating?.before();
     stepWorld(world, !freezeTime);
     stepPet(world, { player: player.pos, time: world.time }, step);
     listenForDestroyers();
     if (isPaused() || arkScene.busy) return;
     const swim = swimWater();
     const fall = (player.prev.y - player.pos.y) / step;
-    player.step(step, isMenuOpen() || grapple?.active ? { ...noInput(), yaw, pitch } : input(), swim);
+    const controls: PlayerInput = isMenuOpen() || grapple?.active ? { ...noInput(), yaw, pitch } : input();
+    if (
+      boating &&
+      inSilt(player.pos.x, player.feetY, player.pos.z, waterLevel.value, world.seed, world.machines)
+    ) {
+      controls.slow = SILT_SPEED;
+      if (!siltTold) toast('Deep silt drags at your boots. A Grass Spreader covers it');
+      siltTold = true;
+    }
+    // at a helm the keys drive the boat (and the view turns with it); otherwise the player takes a step
+    const turned = boating?.step(step, controls) ?? null;
+    if (turned === null) player.step(step, controls, swim);
+    else yaw += turned;
+    if (!grapple?.active && player.fellThrough) rescue();
     const px = player.pos.x;
     const pz = player.pos.z;
     const surge = zoneSurge(world.coldClock ?? 0, worldVi(world), zoneFullVi());
@@ -3537,7 +3662,10 @@ function frame(now: number) {
       indoors,
       under: immersed === 'diving',
       foul: drowned ? foulRate(immersed, indoors) : undefined,
-      oxygen: !!breatherAt(world.machines, px, pz) || inArkCabin(world, px, player.pos.y, pz),
+      oxygen:
+        !!breatherAt(world.machines, px, pz) ||
+        !!airBellAt(world.machines, px, player.pos.y, pz) ||
+        inArkCabin(world, px, player.pos.y, pz),
       terraform: world.terraform,
       cold: frost
         ? coldRate({
@@ -3549,6 +3677,14 @@ function frame(now: number) {
           })
         : undefined,
     });
+    const bridge = bridges?.step(step, player.pos.x, player.feetY, player.pos.z, waterLevel.value);
+    if (bridge) {
+      audio.play(bridge.kind === 'creak' ? 'floor-creak' : 'floor-collapse', { pos: bridge.at, volume: 0.9 });
+      if (bridge.kind === 'creak' && !bridgeTold) {
+        toast('Rusted iron: it will not hold you. Move!');
+        bridgeTold = true;
+      }
+    }
     if (world.player.dead) blackOut();
   });
   updateGrapple(dt);
@@ -3660,7 +3796,13 @@ function frame(now: number) {
         ice = sealedAt(x + fwd.x * d, z + fwd.z * d, worldVi(world), 1.2);
       }
     }
-    if (ice)
+    const boat =
+      world.boats?.length && !boating?.helm && !isMenuOpen() && !buildMode && !bag && !c && !g
+        ? helmTarget(currentAim().machine)
+        : null;
+    if (boating?.helm) text = isMenuOpen() ? '' : 'E  Let go of the helm  ·  W/S drive  ·  A/D steer';
+    else if (boat) text = `E  Take the helm of the ${MACHINE_DATA[boat.type].label}`;
+    else if (ice)
       text = `Sealed in ice · melts at ${formatViShort(ice.vi)} (Frost Spine is at ${formatViShort(Math.floor(worldVi(world)))})`;
     else if (arkTarget) text = arkScene.prompt(arkTarget);
     else if (bag) text = 'E  Open your dropped bag';
@@ -3725,7 +3867,9 @@ function frame(now: number) {
 
   shown += (world.terraform - shown) * Math.min(1, dt * 4);
   terrain.terraform.value = shown;
+  boating?.frame(isPaused());
   const eye = player.eye(alpha);
+  eye[1] -= boating?.eyeDrop() ?? 0;
   camera.position.set(eye[0], eye[1], eye[2]);
   euler.set(pitch + (coldFx?.shiver.x ?? 0), yaw + (coldFx?.shiver.y ?? 0), 0);
   camera.quaternion.setFromEuler(euler);
@@ -3740,7 +3884,11 @@ function frame(now: number) {
     y: eye[1],
     z: player.pos.z,
     grounded: player.grounded,
-    moving: !player.swimming && !isMenuOpen() && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => keys.has(k)),
+    moving:
+      !player.swimming &&
+      !boating?.helm &&
+      !isMenuOpen() &&
+      ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => keys.has(k)),
     sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
     fwd: fwdTmp,
     terraform: shown,
@@ -3765,10 +3913,11 @@ function frame(now: number) {
       post.grade.uniforms as unknown as { uUnder: { value: number }; uUnderColor: { value: THREE.Color } },
     );
     const tide = tideChip!.update(world.tideClock ?? 0, worldVi(world) >= zoneFullVi());
-    if (tide === 'rising') {
+    if (tide === 'warning') {
       audio.play('tide-horn', { volume: 0.9 });
-      toast('The flood horn: the tide is rising. High water in 2 minutes', 'warn');
-    } else if (tide === 'falling') toast('The tide is falling', 'good');
+      toast('The flood horn: the tide rises in 2 minutes. Get to high ground or a boat', 'warn');
+    } else if (tide === 'rising') toast('The tide is coming in', 'warn');
+    else if (tide === 'falling') toast('The tide is falling', 'good');
   }
   river?.update(shown, gameClock);
   snowfall?.update(
@@ -3840,14 +3989,14 @@ function frame(now: number) {
 
   // build ghost
   const aim = buildMode || document.pointerLockElement === canvas ? currentAim() : null;
-  if (buildMode && aim && buildTab === 'structures') {
+  if (buildMode && !takingApart && aim && buildTab === 'structures') {
     placement = findPlacement(world, selected, aim.aimX, aim.aimZ, variant, freeRot);
     buildings.showGhost(placement);
   } else {
     placement = null;
     buildings.showGhost(null);
   }
-  if (buildMode && aim && buildTab === 'machines') {
+  if (buildMode && !takingApart && aim && buildTab === 'machines') {
     machinePlacement = findMachinePlacement(world, machineType(), aim.aimX, aim.aimZ, machineRot);
     machines.showGhost(machinePlacement);
   } else {
@@ -3860,7 +4009,7 @@ function frame(now: number) {
     const src = machinePlacement ?? aim?.machine ?? null;
     const r = src ? groundRadius(src.type) : 0;
     if (src && r > 0) {
-      const breather = MACHINE_DATA[src.type].family === 'breather';
+      const breather = ['breather', 'air_bell'].includes(MACHINE_DATA[src.type].family);
       const bad = machinePlacement && !machinePlacement.valid;
       radiusRing.show(src.x, src.z, r, bad ? 0xff7a6a : breather ? 0x8fe8ff : 0xa6f08a, now / 1000);
     } else radiusRing.hide();
@@ -3995,6 +4144,7 @@ void getReady()
   env,
   terrain,
   farTerrain,
+  city,
   profiler,
   heightAt: (x: number, z: number) => heightAt(x, z, world.seed),
   containerUI,
@@ -4015,6 +4165,7 @@ void getReady()
   pufframFx,
   algaeFx,
   isMenuOpen,
+  boating,
   /** false while the game is still getting ready behind the cover or the crossing */
   isReady: () => !booting && !holdRender,
   isPaused,
@@ -4035,6 +4186,7 @@ void getReady()
   /** tests: enter build mode holding this machine's ghost */
   pickMachine: (type: string) => {
     buildMode = true;
+    takingApart = false;
     buildTab = 'machines';
     famIdx = Math.max(
       0,

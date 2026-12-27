@@ -14,6 +14,8 @@ const FOOTING: [number, number][] = [
 ];
 const HALF = 0.55; // capsule half-height of the cylindrical part => 1.8m tall
 export const EYE_HEIGHT = 1.62;
+/** how far under the ground the feet must be to count as fallen through it */
+const FELL_DEPTH = 1;
 
 export interface PlayerInput {
   moveX: number; // strafe right +
@@ -25,6 +27,8 @@ export interface PlayerInput {
   pitch?: number;
   /** swim down (C) */
   down?: boolean;
+  /** share of walking speed left underfoot (deep silt) */
+  slow?: number;
 }
 
 /** The water the player is in (the Drowned City; sim/foul-water.ts has the rules). */
@@ -82,11 +86,12 @@ export class PlayerBody {
     this.atLimit = false;
     if (this.haul) return this.stepHaul(dt);
     const depth = water ? water.level - this.feetY : 0;
-    if (water && depth > (this.swimming ? FOOTING_DEPTH : FLOAT_DEPTH)) return this.stepSwim(dt, input, water);
+    if (water && depth > (this.swimming ? FOOTING_DEPTH : FLOAT_DEPTH))
+      return this.stepSwim(dt, input, water);
     this.swimming = false;
     // wading pushes back a little
     const drag = depth > 0.45 ? 0.75 : 1;
-    const speed = (input.sprint ? 8.5 : WALK) * drag;
+    const speed = (input.sprint ? 8.5 : WALK) * drag * (input.slow ?? 1);
     const s = Math.sin(input.yaw);
     const c = Math.cos(input.yaw);
     // forward vector for yaw (camera looks down -Z at yaw 0)
@@ -262,6 +267,22 @@ export class PlayerBody {
     return this.pos.y - (HALF + RADIUS);
   }
 
+  /** True once the feet are well under the ground: nothing walkable is that deep, so the player has fallen through. */
+  get fellThrough(): boolean {
+    if (!Number.isFinite(this.pos.x + this.pos.y + this.pos.z)) return true;
+    return this.phys.groundAbove(this.pos.x, this.feetY + FELL_DEPTH, this.pos.z) !== null;
+  }
+
+  /** The ground was reshaped (a building came or went): stand on top of it if it now covers the feet. */
+  liftOntoGround() {
+    let top: number | null = null;
+    for (const [dx, dz] of FOOTING) {
+      const g = this.phys.groundAbove(this.pos.x + dx, this.feetY - 0.05, this.pos.z + dz);
+      if (g !== null && (top === null || g > top)) top = g;
+    }
+    if (top !== null) this.teleport(this.pos.x, top + HALF + RADIUS + 0.05, this.pos.z);
+  }
+
   /** Eye position, interpolated between fixed steps. */
   eye(alpha: number): [number, number, number] {
     const k = (a: number, b: number) => a + (b - a) * alpha;
@@ -270,6 +291,31 @@ export class PlayerBody {
       k(this.prev.y, this.pos.y) - (HALF + RADIUS) + EYE_HEIGHT,
       k(this.prev.z, this.pos.z),
     ];
+  }
+
+  get colliderHandle(): number {
+    return this.collider.handle;
+  }
+
+  /** Held on a helm: put the feet here this step (the boat moves, the player with it). */
+  place(x: number, feetY: number, z: number) {
+    Object.assign(this.prev, this.pos);
+    const y = feetY + HALF + RADIUS;
+    this.body.setNextKinematicTranslation({ x, y, z });
+    this.phys.step();
+    Object.assign(this.pos, { x, y, z });
+    this.vy = 0;
+    this.grounded = true;
+    this.swimming = false;
+    this.haul = null;
+  }
+
+  /** The floor under the feet rose or fell (the tide under a boat or a deck). */
+  lift(dy: number) {
+    const t = this.body.translation();
+    this.body.setTranslation({ x: t.x, y: t.y + dy, z: t.z }, true);
+    this.body.setNextKinematicTranslation({ x: t.x, y: t.y + dy, z: t.z });
+    this.pos.y += dy;
   }
 
   teleport(x: number, y: number, z: number) {

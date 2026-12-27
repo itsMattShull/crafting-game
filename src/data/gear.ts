@@ -5,15 +5,7 @@
  * a time, like Planet Crafter's backpack and oxygen tank: equipping a better tier swaps the old one into the pack.
  */
 export type GearGroup =
-  | 'breather'
-  | 'filter'
-  | 'canteen'
-  | 'pack'
-  | 'compass'
-  | 'lining'
-  | 'suit'
-  | 'fins'
-  | 'tank';
+  'breather' | 'filter' | 'canteen' | 'pack' | 'compass' | 'lining' | 'suit' | 'fins' | 'tank';
 
 export interface GearDef {
   id: string;

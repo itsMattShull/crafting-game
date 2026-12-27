@@ -4,11 +4,11 @@
  */
 import * as THREE from 'three';
 
-/** Fog density under water: foul, then clear. About 18 m and 40 m of sight. */
-const FOUL_DENSITY = 0.11;
+/** Fog density under water: foul, then clear. About 20 m and 40 m of sight. */
+const FOUL_DENSITY = 0.095;
 const CLEAR_DENSITY = 0.05;
-const FOUL = new THREE.Color(0.026, 0.036, 0.016);
-const CLEAR = new THREE.Color(0.012, 0.075, 0.085);
+const FOUL = new THREE.Color(0.05, 0.078, 0.036);
+const CLEAR = new THREE.Color(0.02, 0.12, 0.14);
 
 export function createUnderwater(scene: THREE.Scene) {
   // beyond this the fog is total anyway; the dome hides the sky, the far ground and the horizon behind it
@@ -41,7 +41,7 @@ export function createUnderwater(scene: THREE.Scene) {
       grade.uUnder.value = under ? 1 : 0;
       if (!under) return;
       // the light fades with depth and at night, never quite to black
-      const light = (0.22 + 0.78 * day) * (0.35 + 0.65 * Math.exp(-depth / 11));
+      const light = (0.22 + 0.78 * day) * (0.45 + 0.55 * Math.exp(-depth / 11));
       color.copy(FOUL).lerp(CLEAR, clean).multiplyScalar(light);
       fog.color.copy(color);
       fog.density = THREE.MathUtils.lerp(FOUL_DENSITY, CLEAR_DENSITY, clean);
