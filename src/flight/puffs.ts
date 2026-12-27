@@ -1,7 +1,21 @@
-/** The ring of dust (or snow) the Ark's fans throw off a deck as it lifts or sets down. */
+/** The ring of dust (or snow) the Ark's fans throw off a deck as it lifts or sets down, and the spray off a wet one. */
 import * as THREE from 'three';
 
 const COUNT = 420;
+
+export interface PuffStyle {
+  /** metres a second squared: 0 for dust that hangs, more for water that falls back */
+  gravity: number;
+  /** upward speed thrown with each puff, up to this much more than the least */
+  lift: number;
+  /** metres across at birth, and how much it grows */
+  size: number;
+  grow: number;
+  alpha: number;
+  /** multiplies how long each lasts */
+  life: number;
+}
+const DUST: PuffStyle = { gravity: 0, lift: 1.5, size: 0.7, grow: 3.2, alpha: 0.42, life: 1 };
 
 export class Puffs {
   readonly points: THREE.Points;
@@ -12,7 +26,7 @@ export class Puffs {
   private uniforms = { uColor: { value: new THREE.Color() }, uScale: { value: 800 } };
   private carry = 0;
 
-  constructor() {
+  constructor(private style: PuffStyle = DUST) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(COUNT * 3), 3));
     geo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(COUNT), 1));
@@ -63,9 +77,9 @@ export class Puffs {
       const rr = r * (0.5 + Math.random() * 0.6);
       pos.setXYZ(k, x + Math.cos(a) * rr, y + Math.random() * 0.5, z + Math.sin(a) * rr);
       const s = speed * (0.4 + Math.random() * 0.8);
-      this.vel.set([Math.cos(a) * s, 0.3 + Math.random() * 1.5, Math.sin(a) * s], k * 3);
+      this.vel.set([Math.cos(a) * s, 0.3 + Math.random() * this.style.lift, Math.sin(a) * s], k * 3);
       this.age[k] = 0;
-      this.life[k] = 1.6 + Math.random() * 1.8;
+      this.life[k] = (1.6 + Math.random() * 1.8) * this.style.life;
     }
     this.points.visible = true;
   }
@@ -98,14 +112,15 @@ export class Puffs {
       const drag = Math.exp(-dt * 1.3);
       this.vel[j] *= drag;
       this.vel[j + 2] *= drag;
+      this.vel[j + 1] -= this.style.gravity * dt;
       pos.setXYZ(
         i,
         pos.getX(i) + this.vel[j] * dt,
         pos.getY(i) + this.vel[j + 1] * dt,
         pos.getZ(i) + this.vel[j + 2] * dt,
       );
-      size.setX(i, 0.7 + Math.sqrt(f) * 3.2);
-      alpha.setX(i, 0.42 * Math.min(1, f * 8) * (1 - f) * (1 - f));
+      size.setX(i, this.style.size + Math.sqrt(f) * this.style.grow);
+      alpha.setX(i, this.style.alpha * Math.min(1, f * 8) * (1 - f) * (1 - f));
     }
     pos.needsUpdate = size.needsUpdate = alpha.needsUpdate = true;
     if (!live) this.points.visible = false;

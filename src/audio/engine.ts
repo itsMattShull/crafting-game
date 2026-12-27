@@ -22,6 +22,8 @@ const PRELOAD = [
   'ark-land',
   'ark-ramp',
   'ark-creak',
+  'ark-rain',
+  'ark-splash',
   'radio-call',
   'ui-click',
   'ui-notify',
