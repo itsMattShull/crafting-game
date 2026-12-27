@@ -172,6 +172,7 @@ import {
 import {
   ARK_COST,
   DROWNED_ARRIVAL_NOTE,
+  drownedExitOpen,
   FROST_ARRIVAL_NOTE,
   LOG_COUNT,
   WARDEN_KEY,
@@ -2116,7 +2117,8 @@ function updateGrapple(dt: number) {
 // ---- hand tools: hotbar at the bottom (number keys or mouse wheel) ---------------------------------------
 const TOOL_ORDER: ToolId[] = ['reclaimer', 'shovel', 'grapple'];
 /** The Grapple's slot shows once it can matter: where there are anchors, or once it is owned. */
-const toolSlots = () => TOOL_ORDER.filter((t) => t !== 'grapple' || frost || drowned || world.tools.includes(t));
+const toolSlots = () =>
+  TOOL_ORDER.filter((t) => t !== 'grapple' || frost || drowned || world.tools.includes(t));
 const ownedTools = () => TOOL_ORDER.filter((t) => world.tools.includes(t));
 const toolKey = (t: ToolId) => String(TOOL_ORDER.indexOf(t) + 1);
 const TOOL_SVG: Record<ToolId, string> = {
@@ -3342,6 +3344,7 @@ function atAnnexDoor(): boolean {
 let arkWasUnlocked: boolean | null = null;
 /** Once a second or so: unseal the Annex when the key holder walks up, and announce the Seed Ark unlocking. */
 function checkLore() {
+  if (drowned) return checkDrownedExit();
   if (!basin) return;
   if (!world.annexOpen && hasKey(world, WARDEN_KEY) && atAnnexDoor()) {
     if (applyCommand(world, { type: 'openAnnex' })) {
@@ -3359,6 +3362,19 @@ function checkLore() {
     );
   }
   arkWasUnlocked = unlocked;
+}
+let drownedWasOpen: boolean | null = null;
+/** The Drowned City's way on: say so once, when the last log or the last of the Vi comes in. */
+function checkDrownedExit() {
+  const open = drownedExitOpen(world.logs ?? [], worldVi(world));
+  if (drownedWasOpen === false && open) {
+    audio.play('stage-up', { volume: 0.9 });
+    toast(
+      'All three logs found and the city is coming back: the way to the Glass Flats is open. The flight there comes in a later update',
+      'good',
+    );
+  }
+  drownedWasOpen = open;
 }
 // the Annex blast door: closed it fills the doorway; swung open the slab lies along the Annex's east side
 const annexDoorBox = vaultBox([ANNEX_DOOR[0], 1.35, ANNEX_DOOR[1]], 1.2, 1.35, 0.18);

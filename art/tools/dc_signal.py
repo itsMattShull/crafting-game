@@ -74,6 +74,8 @@ for i, (z0, z1) in enumerate(zip(BANDS, BANDS[1:])):
     S.lathe("ext", [(rout(z1) - 0.05, -0.25), (rout(z1) + 0.3, -0.18), (rout(z1) + 0.3, 0.12), (rout(z1) - 0.05, 0.2)], "stone_pale", (0, 0, z1), SEG)
 
 # the door arch and the footing of rock and dressed stone
+# three steps up onto the footing, for when the water has gone
+S.stairs((0, -11.2, 0.0), (0, -8.55, BASE), 2.6, mat="stone_pale", rails=(False, False), solid_under="stone_pale")
 S.arch("S", (0, -rout(2.0) - 0.05), BASE, 2.6, 3.6, group="ext", r=0.2)
 S.cyl("ext", 8.6, 1.7, (0, 0, -0.7), "concrete_dark", SEG, bevel=0.2)
 for i in range(46):

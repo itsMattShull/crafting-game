@@ -43,11 +43,11 @@ const N = 0;
  */
 const INSIDE: [DrownedLandmarkId, number, number, number, number, CacheKind, Items][] = [
   // the ticket hall
-  ['ferry_terminal', 33.0, 40.0, 0.15, N, 'salvage_crate_a', { float_foam: 3, scrap: 2 }],
+  ['ferry_terminal', 30.0, 40.6, 0.15, N, 'salvage_crate_a', { float_foam: 3, scrap: 2 }],
   ['ferry_terminal', 63.0, 24.6, 0.15, S, 'salvage_crate_b', { float_foam: 2, water_flask: 1, berry: 2 }],
   // Lowmarket: two homes upstairs, the covered market and a flooded shop
-  ['lowmarket', -21.4, 10.4, 3.3, S, 'field_locker', { float_foam: 2, copper_cable: 2 }],
-  ['lowmarket', 23.6, -17.6, 3.3, S, 'field_locker', { copper_cable: 3, circuit: 1 }],
+  ['lowmarket', -24.2, 17.6, 3.3, S, 'field_locker', { float_foam: 2, copper_cable: 2 }],
+  ['lowmarket', 20.8, -17.6, 3.3, S, 'field_locker', { copper_cable: 3, circuit: 1 }],
   ['lowmarket', 7.0, -12.0, 0.0, W, 'salvage_crate_c', { float_foam: 3, fiber: 2 }],
   ['lowmarket', -19.4, -18.4, 0.15, W, 'salvage_crate_a', { copper_cable: 2, scrap: 2 }],
   // the potting shed and the glasshouse itself
