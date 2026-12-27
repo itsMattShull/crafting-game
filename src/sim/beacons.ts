@@ -86,6 +86,14 @@ export const LANDMARK_LABELS: Record<LandmarkId, string> = {
   road_bridge: 'The Road Bridge',
   glacier_camp: 'The Glacier Camp',
   high_camp: 'High Camp',
+  ferry_terminal: 'The Ferry Terminal',
+  lowmarket: 'Lowmarket',
+  glasshouse: 'Glasshouse Hill',
+  exchange: 'The Exchange',
+  central_station: 'Central Station',
+  twin_towers: 'The Twin Towers',
+  gatehouse: 'The Gatehouse at the Locks',
+  signal_tower: 'The Signal Tower',
 };
 
 /** Dust Basin landmarks that count as places to reach (the Annex is part of the Vault). */

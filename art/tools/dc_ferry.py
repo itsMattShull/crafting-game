@@ -240,24 +240,12 @@ S.lamp(63.6, CY + 6, 3.4, 22)
 # water stains and wrack the old floods left in the hall
 S.rubble(62.5, SO + 1.8, FZ, 2.2, 0.9, 12, mats=("stone_pale", "brick_ochre", "wood"), group="props")
 
-# ------------------------------------------------------------------ the yard: stranded cars, the crate lamp
-for x, y, rot, m in ((24.0, -2.0, 0.05, "car_blue"), (30.5, -6.4, -0.04, "car_red"), (40.0, -12.0, 0.12, "car_blue"),
-                     (52.0, -4.4, 0.0, "car_green"), (60.0, -20.0, -0.5, "car_yellow"), (34.0, -26.0, 0.02, "car_red")):
-    S.car(x, y, 0.0, rot, m)
-# the lamp over the arrival crate (sim/drowned-caches.ts stands the crate at game (5, 7))
-S.lathe("ext", [(0, 0), (0.24, 0), (0.2, 0.12), (0.08, 0.2), (0.06, 2.6), (0, 2.62)], "steel_dark", (6.9, -7.9, 0.0), 14)
-S.tube("ext", [(6.9, -7.9, 2.5), (6.5, -7.7, 2.85), (5.6, -7.25, 2.75)], 0.038, "steel_dark", 8)
-S.lathe("ext", [(0.02, 0.14), (0.27, 0.0), (0.25, -0.03), (0.02, 0.09)], "brass_bright", (5.55, -7.2, 2.6), 18)
-S.ico("lights", 0.13, (5.55, -7.2, 2.5), "amber", scale=(1, 1, 1.2), sub=2)
-S.box("col", (0.2, 0.2, 2.0), (6.9, -7.9, 1.0), "col")
-S.lamp(5.55, -7.2, 2.35, 18)
-
 # ------------------------------------------------------------------ bake, export, look
 S.finish(
     "dc_ferry.glb",
     {"ext": (2048, "drowned"), "int": (1024, "drowned_in"), "props": (1024, "drowned_in")},
     preview=(
-        ("ferry_hero.png", (6, -22, 14), (47, 30, 3), 30),
+        ("ferry_hero.png", (10, -10, 16), (47, 30, 3), 30),
         ("ferry_front.png", (47, 2, 3.0), (46, 30, 3.5), 24),
         ("ferry_hall.png", (30.5, 25, 2.6), (52, 36, 2.4), 16),
         ("ferry_office.png", (60.6, 34.4, 2.2), (66, 43, 1.0), 18),

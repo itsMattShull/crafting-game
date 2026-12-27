@@ -162,7 +162,15 @@ import {
   launchChecks,
   travelOf,
 } from './sim/travel';
-import { ARK_COST, FROST_ARRIVAL_NOTE, LOG_COUNT, WARDEN_KEY, foundIn, type LogId } from './sim/lore';
+import {
+  ARK_COST,
+  DROWNED_ARRIVAL_NOTE,
+  FROST_ARRIVAL_NOTE,
+  LOG_COUNT,
+  WARDEN_KEY,
+  foundIn,
+  type LogId,
+} from './sim/lore';
 import { ARRIVAL_CRATE_ID } from './sim/frost-crate';
 import { ANNEX_DOOR, INTERIOR_LAMPS } from './render/landmarks';
 import './ui/ui.css';
@@ -973,6 +981,14 @@ const LANDMARK_NAMES: Record<string, string> = {
   road_bridge: 'the Road Bridge',
   glacier_camp: 'Glacier Camp',
   high_camp: 'High Camp',
+  ferry_terminal: 'the Ferry Terminal',
+  lowmarket: 'Lowmarket',
+  glasshouse: 'Glasshouse Hill',
+  exchange: 'the Exchange',
+  central_station: 'Central Station',
+  twin_towers: 'the Twin Towers',
+  gatehouse: 'the Gatehouse at the Locks',
+  signal_tower: 'the Signal Tower',
 };
 /** Say so once when the Grapple's pattern turns up (it comes with a log, not with Vi). */
 let grapplePatternSeen: boolean | null = null;
@@ -1048,7 +1064,7 @@ const backpack = createBackpack(document.body, {
   logs: () => world.logs ?? [],
   keys: () => world.keys ?? [],
   readLog: (id) => logReader.show(id),
-  hasCrateNote: () => frost && world.collected.includes(ARRIVAL_CRATE_ID),
+  hasCrateNote: () => !basin && world.collected.includes(ARRIVAL_CRATE_ID),
   readCrateNote: () => showCrateNote(),
   onOpen: () => {
     keys.clear();
@@ -1064,8 +1080,8 @@ const overlayHooks = {
   onClose: relock,
 };
 const logReader = createLogReader(overlayHooks);
-const showCrateNote = () =>
-  logReader.showNote(FROST_ARRIVAL_NOTE.title, FROST_ARRIVAL_NOTE.author, FROST_ARRIVAL_NOTE.body);
+const crateNote = drowned ? DROWNED_ARRIVAL_NOTE : FROST_ARRIVAL_NOTE;
+const showCrateNote = () => logReader.showNote(crateNote.title, crateNote.author, crateNote.body);
 const beaconPanel = createBeaconPanel({
   ...overlayHooks,
   change: (id, label, color) => {
@@ -1852,8 +1868,8 @@ function openCache(site: { id: number; kind: string; x: number; y: number; z: nu
         };
         return;
       }
-      if (frost && site.id === ARRIVAL_CRATE_ID) {
-        // Warden 1's note lies on top of the stove parts
+      if (!basin && site.id === ARRIVAL_CRATE_ID) {
+        // a Warden's note lies on top of what is in the crate
         showCrateNote();
         return;
       }
@@ -1965,8 +1981,8 @@ function updateTorch(dt: number) {
   torch.intensity = TORCH_CANDELA * (0.2 + 0.8 * torchNear);
 }
 
-// ---- the Grapple (Frost Spine): anchor posts on the ice cliffs ---------------------------------------------
-const grapple = frost ? new Grapple(world.seed) : null;
+// ---- the Grapple: anchor posts on Frost Spine's ice cliffs and the Drowned City's towers ---------------------
+const grapple = frost || drowned ? new Grapple(world.seed) : null;
 if (grapple) scene.add(grapple.group);
 const grappleHand = new THREE.Vector3();
 const grappleFwd = new THREE.Vector3();
@@ -1974,7 +1990,11 @@ let grappleAim: GrappleTarget | null = null;
 function fireGrapple() {
   if (!grapple || grapple.active) return;
   if (!grappleAim) {
-    toast('The Grapple needs an anchor post: look up at one on top of an ice cliff');
+    toast(
+      frost
+        ? 'The Grapple needs an anchor post: look up at one on top of an ice cliff'
+        : 'The Grapple needs an anchor post: look for a bright ring above you',
+    );
     return;
   }
   grapple.fire(grappleAim, player.pos);
@@ -2011,8 +2031,8 @@ function updateGrapple(dt: number) {
 
 // ---- hand tools: hotbar at the bottom (number keys or mouse wheel) ---------------------------------------
 const TOOL_ORDER: ToolId[] = ['reclaimer', 'shovel', 'grapple'];
-/** The Grapple's slot shows once it can matter: in the Frost Spine, or once it is owned. */
-const toolSlots = () => TOOL_ORDER.filter((t) => t !== 'grapple' || frost || world.tools.includes(t));
+/** The Grapple's slot shows once it can matter: where there are anchors, or once it is owned. */
+const toolSlots = () => TOOL_ORDER.filter((t) => t !== 'grapple' || frost || drowned || world.tools.includes(t));
 const ownedTools = () => TOOL_ORDER.filter((t) => world.tools.includes(t));
 const toolKey = (t: ToolId) => String(TOOL_ORDER.indexOf(t) + 1);
 const TOOL_SVG: Record<ToolId, string> = {

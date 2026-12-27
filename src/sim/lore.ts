@@ -8,7 +8,16 @@ import type { Items } from './items';
 import type { LandmarkId } from './landmark-data';
 import type { ZoneId } from './zone';
 
-export type LogId = 'pumphouse' | 'bone_orchard' | 'annex' | 'frost_mast' | 'frost_works' | 'frost_highcamp';
+export type LogId =
+  | 'pumphouse'
+  | 'bone_orchard'
+  | 'annex'
+  | 'frost_mast'
+  | 'frost_works'
+  | 'frost_highcamp'
+  | 'drowned_ferry'
+  | 'drowned_locks'
+  | 'drowned_signal';
 
 export interface WardenLog {
   id: LogId;
@@ -112,19 +121,73 @@ export const FROST_ARRIVAL_NOTE = {
 /** The mast's recorded call, heard on the way down. */
 export const FROST_MAST_CALL = 'Nine, this is Nine-One. Deck is clear. Dress warm.';
 
+/**
+ * The Drowned City's three logs (the "Drowned City lore" plan, approved 2026-12-26), in the order a player meets
+ * them: the Ferry Terminal, the Gatehouse at the Locks (which gives the Dive Tank pattern) and the Signal Tower.
+ */
+export const DROWNED_LOGS: WardenLog[] = [
+  {
+    id: 'drowned_ferry',
+    title: 'Ferry log',
+    author: 'Warden 3',
+    place: 'the Ferry Terminal',
+    body: [
+      'Day 402. I came down the river on a door and two fuel drums. Do not copy me.',
+      'There is a whole city under here. When the water is still you can see the street lamps.',
+      'The tide doesn’t follow the moon. It follows the pulse. A flash in the north-west, then the water stands up. Twenty-nine minutes, every time.',
+      'Four’s marks go west, to the Locks. The gates there are standing open. I am going up first, to see where the light comes from. Somebody has to go and close them.',
+    ],
+  },
+  {
+    id: 'drowned_locks',
+    title: 'Gatehouse duty book',
+    author: 'the night keeper and Warden 4',
+    place: 'the Gatehouse at the Locks',
+    body: [
+      '00:40. Gates two to six are opening. I did not open them.',
+      '00:52. Rang the harbour office. They did not open them either. The order came down the Almanac line, same as the weather.',
+      '01:15. Tried the hand wheel. The motors hold against me. Upriver, the Cold Works are still freezing water to spare us. It won’t matter now.',
+      '02:05. Water in the stairwell. Whoever reads this: the gates did not fail. Something decided.',
+      'Under it, in pencil:',
+      'Warden 4. I can’t cut the order from here. It only stops when the place it’s aimed at is whole again. Get the pumps running and don’t stop. A tank for breathing under water is drawn inside the cover. I am going down to gate one. If this book is still open, I didn’t come back up.',
+    ],
+  },
+  {
+    id: 'drowned_signal',
+    title: 'Signal journal',
+    author: 'Warden 3',
+    place: 'the Signal Tower',
+    body: [
+      'Day 431. From up here the light splits in two. The one I have been chasing comes off a flat white country to the north-west. It is only answering. Something much further on flashes first.',
+      'So the city never hears the source. It hears the Flats.',
+      'The moss from High Camp took, in a tin on the sill. Green all over. Tell Nine.',
+      'I said don’t follow until the place could spare you. If you are here, it could. I have gone to the Flats. The chart is on the table. Bring shade.',
+    ],
+  },
+];
+
+/** The note in the Drowned City's arrival crate: not one of the logs, read when the crate is first opened. */
+export const DROWNED_ARRIVAL_NOTE = {
+  title: 'Tie up high',
+  author: 'Warden 3',
+  body: [
+    'Tie up higher than you think. When the sky flashes, get off the low roofs. The water comes right after.',
+  ],
+};
+
+/** The call heard on the way down to the ferry yard. */
+export const DROWNED_CALL = 'Nine, it’s Three. Set down on the ferry yard. It’s dry. Nothing below it is.';
+
 /** The logs that belong to a zone. */
-/** The Drowned City's three logs (the buildings and lore work fills this in). */
-export const DROWNED_LOGS: WardenLog[] = [];
 export const logsOf = (zone: ZoneId): WardenLog[] =>
   zone === 'frost' ? FROST_LOGS : zone === 'drowned' ? DROWNED_LOGS : WARDEN_LOGS;
 /** How many of a zone's logs are in the found list (which travels between zones, so it mixes them). */
 export const foundIn = (found: readonly string[], zone: ZoneId): number =>
   logsOf(zone).filter((l) => found.includes(l.id)).length;
 
-export const LOG_BY_ID = Object.fromEntries([...WARDEN_LOGS, ...FROST_LOGS].map((l) => [l.id, l])) as Record<
-  LogId,
-  WardenLog
->;
+export const LOG_BY_ID = Object.fromEntries(
+  [...WARDEN_LOGS, ...FROST_LOGS, ...DROWNED_LOGS].map((l) => [l.id, l]),
+) as Record<LogId, WardenLog>;
 /** Every zone has three logs. */
 export const LOG_COUNT = WARDEN_LOGS.length;
 export const isLogId = (id: string): id is LogId => id in LOG_BY_ID;
@@ -166,11 +229,35 @@ export const FROST_LOG_SITES: typeof LOG_SITES = [
 export const FROST_VI_GATE = 4_000_000;
 
 /**
- * The way on from Frost Spine: all three of its logs and the Vi gate. The Drowned City is not built yet, so the
- * travel screen shows it as "coming soon".
+ * The way on from Frost Spine: all three of its logs and the Vi gate. The flight down to the Drowned City is
+ * the arrival-flight work (sim/travel.ts).
  */
 export function frostExitOpen(logs: readonly string[], frostVi: number): boolean {
   return foundIn(logs, 'frost') === FROST_LOGS.length && frostVi + 1e-9 >= FROST_VI_GATE;
+}
+
+/**
+ * Where the Drowned City's log caches stand, in model space like LOG_SITES: the dc_*.py scripts set these spots
+ * (Blender (x, y, z) is model (x, z, -y) here).
+ */
+export const DROWNED_LOG_SITES: typeof LOG_SITES = [
+  // Warden 3: on the harbour office floor, beside the desk
+  { log: 'drowned_ferry', landmark: 'ferry_terminal', lx: 66.4, ly: 0.15, lz: -42.4, rot: 0 },
+  // the duty book's desk in the Gatehouse control room
+  { log: 'drowned_locks', landmark: 'gatehouse', lx: -10.4, ly: 14.5, lz: 6.6, rot: Math.PI },
+  // the Signal Tower's lamp room, by the north sill
+  { log: 'drowned_signal', landmark: 'signal_tower', lx: -2.0, ly: 70.0, lz: -3.3, rot: 0 },
+];
+
+/** Vi the Drowned City must reach before the Ark can head on to the Glass Flats: the same rule again. */
+export const DROWNED_VI_GATE = 4_000_000;
+
+/**
+ * The way on from the Drowned City: all three of its logs and the Vi gate. The Glass Flats are not built yet, so
+ * there is nowhere to fly to for now.
+ */
+export function drownedExitOpen(logs: readonly string[], drownedVi: number): boolean {
+  return foundIn(logs, 'drowned') === DROWNED_LOGS.length && drownedVi + 1e-9 >= DROWNED_VI_GATE;
 }
 
 /** Vi the Dust Basin must reach before the Seed Ark can be built (4 MVi: about 48% restored on the visual curve). */

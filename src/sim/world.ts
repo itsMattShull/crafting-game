@@ -865,8 +865,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (!site || state.collected.includes(site.id) || !cacheRevealed(state, site)) return false;
       state.collected.push(site.id);
       state.containers[`cache:${site.id}`] = { ...site.loot };
-      // the heater crate holds a Breather for a player who arrived without one
-      if (zoneOf(state) === 'frost' && site.id === ARRIVAL_CRATE_ID && !hasBreather(state))
+      // a later zone's arrival crate holds a Breather for a player who arrived without one
+      if (zoneOf(state) !== 'basin' && site.id === ARRIVAL_CRATE_ID && !hasBreather(state))
         state.containers[`cache:${site.id}`].breather = 1;
       if (site.log) {
         state.logs ??= [];
