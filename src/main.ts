@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { loadRockKit } from './render/rocks';
 import { loadVegKit } from './render/vegkit';
 import { GroundCover } from './render/groundcover';
+import { DrownedCity } from './render/drowned-city';
+import { buildDrownedWorks } from './render/drowned-works';
+import { drownedPropStandIns } from './render/drowned-props';
 import { GroveRenderer } from './render/grove';
 import { HiveFx, type HiveView } from './render/hive';
 import { HabitatFx, type HabitatView } from './render/habitat';
@@ -395,6 +398,8 @@ const farTerrain = new FarTerrain(
   world.seed,
   terrain.terraform,
   frost ? { x: 0, z: -250 } : drowned ? { x: -220, z: -150 } : BASIN_CENTRE,
+  drowned ? 1700 : undefined,
+  drowned ? 256 : undefined,
 );
 scene.add(farTerrain.mesh);
 // Machine-grown grass/flowers. Debug: ?spreaders=x,z,kind,level;... (kind g|f) until the machines exist.
@@ -490,6 +495,7 @@ if (river) {
 }
 // Drowned City: foul brown-green water that clears as the zone recovers, at the height the tide and drain give
 if (drowned) {
+  water.material.uniforms.uChop.value = 0.42;
   water.material.uniforms.uMurk.value.setRGB(0.075, 0.085, 0.045);
   water.material.uniforms.uDeep.value.setRGB(0.02, 0.12, 0.13);
   world.drain ??= drainTarget(worldVi(world));
@@ -580,6 +586,10 @@ const lamps = Array.from({ length: QUALITY.high.lamps }, () => {
 });
 
 const physics = await Physics.create(world.seed);
+// the Drowned City's buildings: detail and colliders stream in round the player
+const city = drowned ? new DrownedCity(world.seed, terrain.terraform, physics) : null;
+if (city) scene.add(city.group);
+if (drowned) scene.add(buildDrownedWorks(world.seed, terrain.terraform, physics));
 // Dust Basin landmarks. The Vault (bay 7 and its airlock) is where the player wakes; the rest stream in behind it.
 const landmarks = new Landmarks(world.seed);
 scene.add(landmarks.group);
@@ -748,6 +758,7 @@ for (let i = 0; i < 30; i++) {
   terrain.update(spawnX, spawnZ, 100);
   physics.update(spawnX, spawnZ, 9);
 }
+city?.settle(spawnX, spawnZ);
 const player = new PlayerBody(physics, spawnX, spawnY(), spawnZ);
 
 let yaw = spawn.yawRad;
@@ -758,6 +769,7 @@ if (loadedSave) {
   pitch = p.pitch;
   terrain.update(p.x, p.z, 100);
   physics.update(p.x, p.z, 9);
+  city?.settle(p.x, p.z);
   player.teleport(p.x, p.y, p.z);
   restoreExtras(loadedSave.extras);
   // never leave anyone shut inside the ice
@@ -774,6 +786,7 @@ const arkScene = new ArkScene(
     place: (x, y, z, to) => {
       terrain.update(x, z, 100);
       physics.update(x, z, 9);
+      city?.settle(x, z);
       player.teleport(x, y, z);
       yaw = to;
       pitch = 0;
@@ -3157,6 +3170,7 @@ if (camOverride) {
   const [x, y, z] = camOverride;
   terrain.update(x, z, 100);
   physics.update(x, z, 9);
+  city?.settle(x, z);
   player.teleport(x, y, z);
 }
 if (params.get('hud') === '0') document.getElementById('hud')!.style.display = 'none';
@@ -3390,6 +3404,7 @@ async function getReady(): Promise<void> {
           ...pufframFx.standIns(),
           ...beaconLights.standIns(),
           ...(frozenTags?.standIns() ?? []),
+          ...(drowned ? drownedPropStandIns(terrain.terraform) : []),
           ...itemStandIns(),
         ],
         // the crossing has to stay smooth; behind the loading cover nothing moves
@@ -3461,6 +3476,7 @@ function frame(now: number) {
   // terrain first: the colliders use the meshes it has built
   terrain.update(player.pos.x, player.pos.z, 1, CHUNK_SLICE_MS);
   physics.update(player.pos.x, player.pos.z, 1);
+  city?.update(player.pos.x, player.pos.z, CHUNK_SLICE_MS);
   farTerrain.update(...terrain.completeSquare(player.pos.x, player.pos.z));
   hud.update(world.player.vitals, world.player.wellFed, warmNow);
   coldFx?.update({

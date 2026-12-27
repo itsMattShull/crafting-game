@@ -44,6 +44,8 @@ export function createWater(scene: THREE.Scene) {
       uAlgae: algaeSpots,
       uMurk: { value: new THREE.Color(0.12, 0.1, 0.06) },
       uDeep: { value: new THREE.Color(0.02, 0.11, 0.14) },
+      // how rough the surface is: 1 open lake, less for flood water lying between buildings
+      uChop: { value: 1 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWP;
@@ -53,7 +55,7 @@ export function createWater(scene: THREE.Scene) {
         gl_Position = projectionMatrix * viewMatrix * wp;
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime, uFogDensity, uClean, uDay, uAlpha;
+      uniform float uTime, uFogDensity, uClean, uDay, uAlpha, uChop;
       uniform vec3 uHorizon, uZenith, uSunDir, uSunColor, uFogColor, uMurk, uDeep;
       varying vec3 vWP;
       uniform vec4 uAlgae[${ALGAE_SPOTS}];
@@ -77,6 +79,8 @@ export function createWater(scene: THREE.Scene) {
                  + (wave(p, vec2(0.8, -0.6), 8.7, 3.4) * 0.02 + wave(p, vec2(-0.2, -0.9), 13.1, 4.1) * 0.012) * fineK;
         float dz = wave(p, vec2(0.1, 1.0), 1.1, 1.1) * 0.07 + wave(p, vec2(1.0, -0.4), 2.7, 2.3) * 0.045 + wave(p, vec2(0.5, 0.8), 5.1, 3.1) * 0.03
                  + (wave(p, vec2(-0.9, 0.3), 9.3, 3.7) * 0.02 + wave(p, vec2(0.6, 0.7), 14.7, 4.5) * 0.012) * fineK;
+        dx *= uChop;
+        dz *= uChop;
         float calm = 1.0 / (1.0 + dist * 0.02);
         vec3 n = normalize(vec3(dx * calm, 1.0, dz * calm));
         vec3 V = normalize(cameraPosition - vWP);
