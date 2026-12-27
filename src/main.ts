@@ -3620,6 +3620,8 @@ async function getReady(): Promise<void> {
   // the pictures the backpack shows, drawn now rather than when it first opens (after the warm-up: the first of them
   // waits on the GPU, which would have the whole queue above to get through)
   await Promise.race([warmIcons(), sleep(20_000)]).catch((e) => console.warn('icons', e));
+  // the build menu's pictures too (a slow download carries on once play starts rather than hold it up)
+  await Promise.race([buildMenu.warm(), sleep(20_000)]).catch((e) => console.warn('build icons', e));
   // panels and warnings are painted once, too faint to see, so their first real appearance does not freeze
   await Promise.race([
     prepaint([
@@ -3628,6 +3630,8 @@ async function getReady(): Promise<void> {
       backpack,
       travelScreen,
       petPanel,
+      buildMenu,
+      pauseMenu,
       ...(coldFx ? [coldFx] : []),
       ...(tideChip ? [tideChip] : []),
     ]),

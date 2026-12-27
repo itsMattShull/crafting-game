@@ -1,11 +1,12 @@
 import './buildmenu.css';
-import { itemIcon, recipeIcon } from '../render/icons';
+import { itemIcon, loadRecipeModels, recipeIcon } from '../render/icons';
 import { ITEMS, ITEM_ORDER } from '../sim/items';
 import { GROUPS, RECIPES, canAfford, inThisZone, lockReason, type Recipe } from '../sim/recipes';
 import { worldVi, type WorldState } from '../sim/world';
 import { energyCost, energyMade, formatKw } from '../sim/energy';
 import { FACTORS, FACTOR_LABEL, machineRates } from '../sim/vitality';
 import { MACHINE_DATA } from '../sim/machine-defs';
+import { showFaintly } from './prepaint';
 import { closeMenu, openMenu } from './state';
 
 export interface BuildMenuOptions {
@@ -152,12 +153,31 @@ export function createBuildMenu(opts: BuildMenuOptions) {
     iconBusy++;
     if (iconBusy < 3 && iconQueue.length) iconTimer = window.setTimeout(pumpIcons, 0);
     recipeIcon(r.kind, r.type)
-      .then((url) => ((slots.get(r.key)!.querySelector('img') as HTMLImageElement).src = url))
+      .then((url) => setIcon(r, url))
       .catch((e) => console.warn('icon failed', r.key, e))
       .finally(() => {
         iconBusy--;
         if (iconQueue.length && !iconTimer) iconTimer = window.setTimeout(pumpIcons, 0);
       });
+  }
+
+  const setIcon = (r: Recipe, url: string) =>
+    ((slots.get(r.key)!.querySelector('img') as HTMLImageElement).src = url);
+
+  /**
+   * Draws every icon while the game is loading: fetching and drawing them all as the menu first opened froze it for
+   * up to a second.
+   */
+  async function warm() {
+    await loadRecipeModels(iconQueue);
+    for (let r = iconQueue.shift(); r; r = iconQueue.shift()) {
+      try {
+        setIcon(r, await recipeIcon(r.kind, r.type));
+      } catch (e) {
+        console.warn('icon failed', r.key, e);
+      }
+      await new Promise(requestAnimationFrame);
+    }
   }
 
   function open() {
@@ -184,6 +204,19 @@ export function createBuildMenu(opts: BuildMenuOptions) {
     close,
     toggle,
     isOpen: () => isOpen,
+    warm,
+    /** Paint it unseen during loading (ui/prepaint.ts). */
+    prepaint() {
+      if (isOpen) return () => {};
+      refresh();
+      // hidden by a stylesheet rule, not the hidden attribute
+      root.style.display = 'block';
+      const away = showFaintly(root);
+      return () => {
+        away();
+        root.style.display = '';
+      };
+    },
     /** warn the player that a build was refused for lack of resources */
     say,
     refresh,

@@ -142,7 +142,8 @@ const brickGeometry = () => (brickGeo ??= new THREE.BoxGeometry(1, 1, 1));
 export function drownedPropStandIns(terraform: TerraformUniform): THREE.Object3D[] {
   const one = (g: THREE.BufferGeometry, m: THREE.Material) => {
     const mesh = new THREE.InstancedMesh(g, m, 1);
-    mesh.receiveShadow = true;
+    // casting too, or the warm-up misses the shadow shader and the first weeds nearby freeze the game
+    mesh.castShadow = mesh.receiveShadow = true;
     return mesh;
   };
   const out: THREE.Object3D[] = [
