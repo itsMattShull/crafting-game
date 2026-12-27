@@ -54,6 +54,11 @@ export class Creature {
   get clip() {
     return this.current;
   }
+  /** How far through its clip it is, 0..1. */
+  get phase() {
+    const a = this.acts.get(this.current);
+    return a ? (a.time / a.getClip().duration) % 1 : 0;
+  }
   has(name: string) {
     return this.acts.has(name);
   }

@@ -38,7 +38,7 @@ describe('Hen Coop (level 2 Animal Habitat)', () => {
     const r = RECIPE_BY_KEY.get('machine:animal_habitat_2')!;
     expect(r.label).toBe('Hen Coop');
     expect(r.level).toBe(2);
-    expect(r.levels).toBe(4);
+    expect(r.levels).toBe(6);
     expect(r.unlock).toBe(1_200_000);
     expect(r.description).toMatch(/Egg/);
     expect(groundRadius('animal_habitat_2')).toBeFalsy();

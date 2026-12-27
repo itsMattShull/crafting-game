@@ -988,6 +988,112 @@ function pufframSnip(): Buf {
   return D.lp(out, 7500);
 }
 
+/** One seal's "arf": a buzzy throat through an open mouth, falling. */
+function skerryArf(f: number, len: number, seed: number): Buf {
+  let ph = 0;
+  const env = (t: number) => D.smooth(0, 0.018, t) * (1 - D.smooth(len * 0.55, len, t));
+  const throat = D.gen(len, (t) => {
+    ph += (TAU * f * (1.12 - 0.3 * (t / len) + 0.03 * Math.sin(TAU * 31 * t))) / D.SR;
+    let s = 0;
+    for (let k = 1; k <= 9; k++) s += Math.sin(ph * k) / k;
+    return s * env(t);
+  });
+  const mouth = D.buf(len);
+  D.mixInto(mouth, D.bp(throat, 640, 2.2), 0, 1);
+  D.mixInto(mouth, D.bp(throat, 1350, 3), 0, 0.55);
+  const rng = new Rng(seed);
+  D.mixInto(mouth, D.mul(D.bp(D.pink(len, rng), 900, 1), env), 0, 0.3);
+  return mouth;
+}
+function skerryBark(): Buf {
+  const out = D.buf(0.75);
+  D.mixInto(out, lvl(skerryArf(235, 0.19, 811), 0.8), 0.01, 1);
+  D.mixInto(out, lvl(skerryArf(265, 0.22, 812), 1), 0.3, 1);
+  return D.lp(out, 3200);
+}
+/** A low contented grumble when stroked. */
+function skerryCoo(): Buf {
+  const out = D.buf(1.1);
+  D.mixInto(
+    out,
+    D.mul(puffHoo(176, 128, 1.0, 0.6), (t) => 0.75 + 0.25 * Math.sin(TAU * 19 * t)),
+    0.02,
+    0.9,
+  );
+  D.mixInto(out, lvl(puffBreath(0.3, 640, 813), 0.08), 0, 1);
+  return D.lp(out, 1700);
+}
+/** Its tail smacked flat on the water: a crack, a thud and the spray falling back. */
+function skerrySlap(): Buf {
+  const rng = new Rng(814);
+  const out = D.buf(0.9);
+  const crack = D.mul(
+    D.bp(D.white(0.16, rng), 1500, 0.6),
+    (t) => Math.min(1, t / 0.002) * Math.exp(-t / 0.028),
+  );
+  D.mixInto(out, lvl(crack, 0.85), 0.005, 1);
+  D.mixInto(out, thump(95, 0.22, 0.05, 0.7), 0.008, 0.8);
+  const spray = D.mul(
+    D.hp(D.bp(D.white(0.75, rng), 3400, 0.5), 1400),
+    (t) => D.smooth(0, 0.07, t) * Math.exp(-t / 0.17),
+  );
+  D.mixInto(out, lvl(spray, 0.24), 0.05, 1);
+  return D.lp(out, 8000);
+}
+/** Going under, or coming up: a soft plunge with a few bubbles. */
+function skerrySplash(): Buf {
+  const rng = new Rng(815);
+  const out = D.buf(0.8);
+  const wash = D.mul(D.bp(D.pink(0.6, rng), 1100, 0.5), (t) => D.smooth(0, 0.03, t) * Math.exp(-t / 0.13));
+  D.mixInto(out, lvl(wash, 0.6), 0, 1);
+  for (let i = 0; i < 7; i++) {
+    const f = rng.range(380, 900);
+    D.mixInto(
+      out,
+      D.chirp(f, f * 1.7, 0.05, (t) => Math.sin(Math.PI * Math.min(1, t / 0.05))),
+      0.08 + i * 0.07 + rng.range(0, 0.03),
+      0.12,
+    );
+  }
+  return D.lp(out, 5000);
+}
+/** The Skimsail's "tk-tk-twee". */
+function skimsailChirp(): Buf {
+  const out = D.buf(0.55);
+  for (const [f0, f1, len, at, g] of [
+    [2100, 1800, 0.035, 0.01, 0.5],
+    [2200, 1900, 0.035, 0.08, 0.6],
+    [1700, 2900, 0.16, 0.17, 1],
+  ]) {
+    const env = (t: number) => Math.sin(Math.PI * Math.min(1, t / len));
+    D.mixInto(out, D.chirp(f0, f1, len, env, 0.02, 40), at, g);
+    D.mixInto(out, D.chirp(f0 * 2, f1 * 2, len, env, 0.02, 40), at, g * 0.12);
+  }
+  return D.lp(out, 6500);
+}
+/** A rolling little purr. */
+function skimsailCoo(): Buf {
+  const out = D.buf(0.95);
+  const env = (t: number) => Math.sin(Math.PI * Math.min(1, t / 0.85)) * (0.6 + 0.4 * Math.sin(TAU * 23 * t));
+  D.mixInto(out, D.chirp(620, 760, 0.45, env, 0.03, 23), 0.02, 0.9);
+  D.mixInto(out, D.chirp(760, 540, 0.42, env, 0.03, 23), 0.45, 0.8);
+  return D.lp(out, 2600);
+}
+/** Its sails snapping open and beating: soft leathery flaps. */
+function skimsailFlutter(): Buf {
+  const rng = new Rng(816);
+  const out = D.buf(0.9);
+  for (let i = 0; i < 6; i++) {
+    const len = 0.09;
+    const w = D.mul(
+      D.bp(D.pink(len, rng), rng.range(380, 700), 0.9),
+      (t) => Math.sin(Math.PI * Math.min(1, t / len)) ** 2,
+    );
+    D.mixInto(out, lvl(w, 0.8 - i * 0.09), 0.01 + i * 0.125, 1);
+  }
+  return D.lp(out, 2400);
+}
+
 /** A hen flapping off in a fluster: a quick run of wingbeats, feathery and dusty. */
 function henFlap(): Buf {
   const rng = new Rng(761);
@@ -1597,6 +1703,55 @@ const interaction: SoundDef[] = [
     title: 'Hen flaps away',
     desc: 'A quick, fading run of nine feathery wingbeats with a dusty edge, about three quarters of a second: a hen startled into a flapping run when you rush at her.',
     make: () => finishShot(henFlap(), 0.45, 0.06),
+  },
+  {
+    id: 'skerry-bark',
+    category: 'Regrowth moments',
+    title: 'Skerry barks',
+    desc: 'Two throaty seal barks: you whistled, or the tide has turned to come in.',
+    make: () => finishShot(D.mono(D.reverb(skerryBark(), 0.08, 0.6, 0.45, 0.25)), 0.55, 0.1),
+  },
+  {
+    id: 'skerry-coo',
+    category: 'Regrowth moments',
+    title: 'Skerry grumbles',
+    desc: 'A low contented grumble as it leans into your hand.',
+    make: () => finishShot(skerryCoo(), 0.45, 0.1),
+  },
+  {
+    id: 'skerry-slap',
+    category: 'Regrowth moments',
+    title: 'Skerry slaps the water',
+    desc: 'Its tail smacked flat on the surface, and the spray falling back: something is sunk here.',
+    make: () => finishShot(D.mono(D.reverb(skerrySlap(), 0.07, 0.6, 0.4, 0.3)), 0.65, 0.1),
+  },
+  {
+    id: 'skerry-splash',
+    category: 'Regrowth moments',
+    title: 'Skerry dives',
+    desc: 'A soft plunge and a few bubbles, going under or coming up.',
+    make: () => finishShot(skerrySplash(), 0.45, 0.1),
+  },
+  {
+    id: 'skimsail-chirp',
+    category: 'Regrowth moments',
+    title: 'Skimsail chirps',
+    desc: 'Two quick clicks and a rising chirp: hello.',
+    make: () => finishShot(D.mono(D.reverb(skimsailChirp(), 0.06, 0.5, 0.4, 0.18)), 0.45, 0.06),
+  },
+  {
+    id: 'skimsail-coo',
+    category: 'Regrowth moments',
+    title: 'Skimsail purrs',
+    desc: 'A rolling little purr while you stroke it.',
+    make: () => finishShot(skimsailCoo(), 0.4, 0.08),
+  },
+  {
+    id: 'skimsail-flutter',
+    category: 'Regrowth moments',
+    title: 'Skimsail takes off or lands',
+    desc: 'Six soft leathery beats of its sails.',
+    make: () => finishShot(skimsailFlutter(), 0.4, 0.08),
   },
   {
     id: 'puffram-hum',
