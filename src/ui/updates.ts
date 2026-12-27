@@ -6,6 +6,7 @@
 export const UPDATES: string[] = [
   'The Drowned City has deep, foul water you can swim and dive in, a tide every 29 minutes, a Raft and a Skiff to steer and Float Decks to build on. Look out for rusted bridges, and dive for new materials, gear and higher-level machines.',
   'Third zone, the Drowned City: a flooded city of towers, rooftop plank walks, a viaduct and a great sea wall. Restore it and the water drains away, leaving green streets.',
+  'Fixed falling through the map when taking a building apart, and a save stuck under the ground now loads in Vault Nine. Press F in the construction menu (Q) to take things apart without picking something to build first.',
   'Puffram, woolly little grazers with horns and feelers, live at the level 4 Animal Habitat, the Shearing Shed. Walk up slowly: rush them and they puff up. Tap E to stroke one, G to feed it Plant Fiber, and hold E on a full coat to shear it for Wool, which makes warmer Thermal Lining and a fleece rug.',
   'Fully restore the Frost Spine and its Deep Cold surges stop for good.',
   'The planet on the main menu now spins with every zone on it, and each one shows its own progress from your save as you restore it.',
