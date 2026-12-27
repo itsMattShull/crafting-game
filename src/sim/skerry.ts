@@ -225,6 +225,16 @@ export function stepSkerry(w: SkerryWorld, input: SkerryInput, dt: number): Sker
   const toPlayer = dist(p.x, p.z, player.x, player.z);
   const at = () => ({ x: p!.x, y: p!.y, z: p!.z });
 
+  /** back on the haul-out: what it carries goes into the crate, if there is room */
+  const arrive = () => {
+    Object.assign(p!, bed);
+    if (p!.carry && !skerryCrateFull(w, home!)) {
+      const box = (w.containers[skerryBox(home!)] ??= {});
+      box[p!.carry] = (box[p!.carry] ?? 0) + 1;
+      delete p!.carry;
+    }
+    setSkerry(p!, 'rest');
+  };
   const goHome = () => setSkerry(p!, 'go', 'home', { x: bed.x, z: bed.z });
 
   // the tide turning to come in: a bark to warn you, if you are near enough to matter
@@ -285,9 +295,8 @@ export function stepSkerry(w: SkerryWorld, input: SkerryInput, dt: number): Sker
       settle(w, p, level, dt);
       if (p.wet !== wasWet) events.push({ type: 'splash', x: p.x, y: level, z: p.z });
       if (p.stuck > 8 || (dist(p.x, p.z, home.x, home.z) > 120 && toPlayer > 40)) {
-        // lost: it finds its own way home where nobody is looking
-        Object.assign(p, bed);
-        setSkerry(p, 'rest');
+        // stuck (under a quay wall, say): it finds its own way home
+        arrive();
         break;
       }
       if (!there) break;
@@ -298,17 +307,7 @@ export function stepSkerry(w: SkerryWorld, input: SkerryInput, dt: number): Sker
         } else goHome();
       } else if (p.errand === 'slap') setSkerry(p, 'slap');
       else if (p.errand === 'player') setSkerry(p, 'wait');
-      else {
-        Object.assign(p, bed);
-        if (p.carry) {
-          const box = (w.containers[skerryBox(home)] ??= {});
-          if (!skerryCrateFull(w, home)) {
-            box[p.carry] = (box[p.carry] ?? 0) + 1;
-            delete p.carry;
-          }
-        }
-        setSkerry(p, 'rest');
-      }
+      else arrive();
       break;
     }
     case 'dive': {

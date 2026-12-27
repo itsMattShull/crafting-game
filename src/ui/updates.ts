@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Two new companions in the Drowned City. Build a Skerry Haul-out for a seal that dives for salvage and slaps the water over sunken crates, or a Skimsail Roost for a glider that comes to your whistle (V) and carries your things home.',
   'Go inside eight places in the Drowned City, from the Ferry Terminal to the Signal Tower: rooftop walks, sunken halls, finds and three new Warden logs that open the way to the Glass Flats.',
   'The Drowned City has deep, foul water you can swim and dive in, a tide every 29 minutes, a Raft and a Skiff to steer and Float Decks to build on. Look out for rusted bridges, and dive for new materials, gear and higher-level machines.',
   'The Seed Ark now flies to the Drowned City and back. Restore Frost Spine to open the way, then pick a course on the flight chart: you follow the thaw river, come in past the sea gates and over the drowned towers, and set down on the old ferry yard, where a platform of your own will let you leave again.',

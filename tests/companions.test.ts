@@ -83,6 +83,20 @@ describe('Habitat levels 5 and 6', () => {
     expect(w.skerry!.mode).toBe('rest');
   });
 
+  it('swims along when you take to the water, and comes in to a whistle', () => {
+    const { w, haul } = world();
+    const spot = diveSpot(w, haul.x, haul.z, 0, 0)!;
+    const me = { x: spot.x, y: 0, z: spot.z };
+    const inWater = { player: me, afloat: true, time: 12, tideClock: 0, level: 0 };
+    for (let t = 0; t < 150; t += 0.1) stepSkerry(w, inWater, 0.1);
+    expect(w.skerry!.mode).toBe('follow');
+    expect(w.skerry!.wet).toBe(true);
+    expect(Math.hypot(w.skerry!.x - me.x, w.skerry!.z - me.z)).toBeLessThan(8);
+    expect(applyCommand(w, { type: 'skerryWhistle' })).toBe(true);
+    for (let t = 0; t < 10; t += 0.1) stepSkerry(w, inWater, 0.1);
+    expect(Math.hypot(w.skerry!.x - me.x, w.skerry!.z - me.z)).toBeLessThan(3);
+  });
+
   it('slaps the water over a sunken crate near you until you open it', () => {
     const { w, haul } = world();
     const spot = diveSpot(w, haul.x, haul.z, 0, 0)!;

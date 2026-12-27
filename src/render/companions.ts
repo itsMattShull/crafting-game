@@ -55,6 +55,8 @@ export interface SailView {
 const FUR_RANGE = 26;
 const HIDE_BEYOND = 130;
 const UP = new THREE.Vector3(0, 1, 0);
+/** The seal's mouth, in the model's own space at rest (+z forward). */
+const MOUTH = new THREE.Vector3(0, 0.33, 0.45);
 
 /** Fur as shells (as render/glimmer.ts), with `fine` hair cells to the metre. */
 function furMaterial(shells: number, fine: number, roughness: number): THREE.MeshStandardMaterial {
@@ -118,6 +120,7 @@ diffuseColor.rgb *= mix( 0.78, 1.18, vShell ) * ( 0.92 + 0.16 * furHash( floor( 
 /** One animal's model: loaded once, its materials set right, the fur drawn over its skin. */
 class Animal {
   private model: CreatureModel | null = null;
+  private onHead: THREE.Vector3 | null = null;
   body: Creature | null = null;
   shells: THREE.SkinnedMesh[] = [];
   private fur: THREE.MeshStandardMaterial;
@@ -130,8 +133,11 @@ class Animal {
     fine: number,
     roughness: number,
     private layered: readonly string[],
+    /** lifts its painted coat to read as painted under the zone's overcast light */
+    private lift: readonly [number, number, number] = [1, 1, 1],
   ) {
     this.fur = furMaterial(count, fine, roughness);
+    this.fur.color.setRGB(...lift);
   }
 
   async load() {
@@ -142,6 +148,7 @@ class Animal {
         if (!mesh.isMesh) return;
         const m = mesh.material as THREE.MeshStandardMaterial;
         const kind = m.name.slice(this.name.length + 1);
+        if (kind === 'fur' || kind === 'skin') m.color.setRGB(...this.lift);
         if (kind === 'fur') {
           m.onBeforeCompile = addCoatGlow;
           m.customProgramCacheKey = () => 'companion-skin';
@@ -199,6 +206,20 @@ class Animal {
     return (this.body = body);
   }
 
+  /** Where a point of the model at rest is now, riding the head bone (written into `out`). */
+  atHead(rest: THREE.Vector3, out: THREE.Vector3): THREE.Object3D | null {
+    const head = this.body?.root.getObjectByName('head');
+    if (!head) return null;
+    if (!this.onHead) {
+      const t = cloneSkinned(this.model!.template);
+      t.updateMatrixWorld(true);
+      this.onHead = t.getObjectByName('head')!.worldToLocal(rest.clone());
+    }
+    this.body!.root.updateMatrixWorld(true);
+    head.localToWorld(out.copy(this.onHead));
+    return head;
+  }
+
   drop() {
     if (!this.body) return;
     this.body.root.removeFromParent();
@@ -223,18 +244,18 @@ class Splashes {
   private rand = rng(9091);
 
   constructor() {
-    const ring = new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2);
+    const ring = new THREE.RingGeometry(0.92, 1, 56).rotateX(-Math.PI / 2);
     for (let i = 0; i < 10; i++) {
       const mesh = new THREE.Mesh(
         ring,
-        new THREE.MeshBasicMaterial({ color: 0xd9efe6, transparent: true, depthWrite: false, opacity: 0 }),
+        new THREE.MeshBasicMaterial({ color: 0x9fbcb2, transparent: true, depthWrite: false, opacity: 0 }),
       );
       mesh.visible = false;
       this.rings.push({ mesh, age: 0, life: 1, size: 1 });
       this.group.add(mesh);
     }
-    const bead = new THREE.SphereGeometry(0.022, 6, 4);
-    const water = new THREE.MeshBasicMaterial({ color: 0xcfe6e0 });
+    const bead = new THREE.SphereGeometry(0.012, 6, 4);
+    const water = new THREE.MeshBasicMaterial({ color: 0xaecbc2, transparent: true, opacity: 0.8 });
     for (let i = 0; i < 48; i++) {
       const mesh = new THREE.Mesh(bead, water);
       mesh.visible = false;
@@ -277,7 +298,7 @@ class Splashes {
       const u = Math.max(0, r.age / r.life);
       r.mesh.visible = r.age >= 0;
       r.mesh.scale.setScalar(0.12 + r.size * (1 - (1 - u) ** 2));
-      r.mesh.material.opacity = 0.6 * (1 - u);
+      r.mesh.material.opacity = 0.45 * (1 - u);
     }
     for (const d of this.drops) {
       if (!d.mesh.visible) continue;
@@ -296,6 +317,8 @@ function heap(into: THREE.Group, at: { x: number; y: number; z: number }, finds:
     const o = itemObject(id, i);
     const size = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3());
     o.scale.setScalar(0.13 / Math.max(size.x, size.y, size.z, 0.01));
+    // small things in a crate or basket need no shadows of their own
+    o.traverse((part) => (part.castShadow = false));
     o.rotation.y = i * 2.4;
     o.position.set(
       at.x + ((i % 3) - 1) * 0.11,
@@ -306,12 +329,10 @@ function heap(into: THREE.Group, at: { x: number; y: number; z: number }, finds:
   });
 }
 
-const headAt = new THREE.Vector3();
-
 export class CompanionFx {
   readonly group = new THREE.Group();
-  private skerry = new Animal('skerry', 9, 760, 0.45, ['neck', 'head']);
-  private sail = new Animal('skimsail', 12, 620, 0.9, ['neck', 'head']);
+  private skerry = new Animal('skerry', 9, 760, 0.45, ['neck', 'head'], [1.45, 1.6, 1.9]);
+  private sail = new Animal('skimsail', 10, 620, 0.9, ['neck', 'head']);
   private splashes = new Splashes();
   private shades = [shadeMesh(), shadeMesh()];
   private crate = new THREE.Group();
@@ -501,18 +522,9 @@ export class CompanionFx {
     }
 
     this.hold(v.carry);
-    const head = b.root.getObjectByName('head');
-    if (head && v.carry) {
-      b.root.updateMatrixWorld(true);
-      head.getWorldPosition(headAt);
-      this.carried.position.set(
-        headAt.x + Math.sin(s.yaw) * 0.13,
-        headAt.y - 0.02,
-        headAt.z + Math.cos(s.yaw) * 0.13,
-      );
-      this.carried.rotation.y = s.yaw;
-      this.carried.visible = b.root.visible;
-    }
+    const head = v.carry ? this.skerry.atHead(MOUTH, this.carried.position) : null;
+    if (head) head.getWorldQuaternion(this.carried.quaternion);
+    this.carried.visible = !!head && b.root.visible;
 
     // wake where it swims
     if (dt > 0 && v.wet && v.speed > 1 && v.mode !== 'dive') {
