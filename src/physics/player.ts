@@ -13,6 +13,8 @@ const FOOTING: [number, number][] = [
 ];
 const HALF = 0.55; // capsule half-height of the cylindrical part => 1.8m tall
 export const EYE_HEIGHT = 1.62;
+/** how far under the ground the feet must be to count as fallen through it */
+const FELL_DEPTH = 1;
 
 export interface PlayerInput {
   moveX: number; // strafe right +
@@ -113,6 +115,22 @@ export class PlayerBody {
   /** Height of the feet (bottom of the capsule). */
   get feetY(): number {
     return this.pos.y - (HALF + RADIUS);
+  }
+
+  /** True once the feet are well under the ground: nothing walkable is that deep, so the player has fallen through. */
+  get fellThrough(): boolean {
+    if (!Number.isFinite(this.pos.x + this.pos.y + this.pos.z)) return true;
+    return this.phys.groundAbove(this.pos.x, this.feetY + FELL_DEPTH, this.pos.z) !== null;
+  }
+
+  /** The ground was reshaped (a building came or went): stand on top of it if it now covers the feet. */
+  liftOntoGround() {
+    let top: number | null = null;
+    for (const [dx, dz] of FOOTING) {
+      const g = this.phys.groundAbove(this.pos.x + dx, this.feetY - 0.05, this.pos.z + dz);
+      if (g !== null && (top === null || g > top)) top = g;
+    }
+    if (top !== null) this.teleport(this.pos.x, top + HALF + RADIUS + 0.05, this.pos.z);
   }
 
   /** Eye position, interpolated between fixed steps. */
