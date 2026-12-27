@@ -29,7 +29,8 @@ import { isShed, stepShed } from './puffram';
 import { hash2 } from './rng';
 import { inCobaltZone, inSeaGlassZone } from './resources';
 import { inEmberGround, inLichenGround, inTitaniumGround } from './frost-resources';
-import { isBasin, isFrost } from './zone';
+import { isBasin, isFrost, isDrowned } from './zone';
+import { inCableGround, inCoreGround, inFoamGround, inLatexGround } from './drowned-resources';
 import { NURSERY_RADIUS } from './grove';
 import { heaterRadius } from './cold';
 import { NEST_SLOTS, PET_SEARCH_RADIUS } from './pet';
@@ -74,6 +75,11 @@ const ZONE_EXTRAS: {
   { item: 'emberstone', near: (x, z, seed) => isFrost() && inEmberGround(x, z, seed), weight: [1, 1.5] },
   { item: 'frost_lichen', near: (x, z, seed) => isFrost() && inLichenGround(x, z, seed), weight: [1, 1.5] },
   { item: 'titanium', near: (x, z) => isFrost() && inTitaniumGround(x, z), weight: [1, 1.5] },
+  // the Drowned City, the same way
+  { item: 'float_foam', near: (x, z) => isDrowned() && inFoamGround(x, z), weight: [1, 1.5] },
+  { item: 'copper_cable', near: (x, z) => isDrowned() && inCableGround(x, z), weight: [1, 1.5] },
+  { item: 'latex', near: (x, z) => isDrowned() && inLatexGround(x, z), weight: [1, 1.5] },
+  { item: 'memory_core', near: (x, z) => isDrowned() && inCoreGround(x, z), weight: [0.3, 0.5] },
 ];
 /** The game's world seed: only the Frost Spine's shore line moves with it. */
 const DEFAULT_SEED = 1337;
@@ -105,9 +111,9 @@ export const COMPOST_SECONDS = 45;
 export const FIBER_PER_COMPOST = 2;
 
 /** Grass Spreader cover radius by level (render/groundcover.ts draws the same disc). */
-export const GRASS_RADIUS = [6, 10, 16, 24];
+export const GRASS_RADIUS = [6, 10, 16, 24, 34];
 /** Cuttable grass a spreader holds at most, by level, and the seconds it takes one cut to grow back. */
-export const GRASS_CAP = [3, 5, 8, 12];
+export const GRASS_CAP = [3, 5, 8, 12, 18];
 export const GRASS_REGROW_SECONDS = 30;
 
 /** A working Breather refills the player's air within this many metres. */
@@ -400,7 +406,8 @@ export function stepProduction(
       m.crust = Math.min(CRUST_SECONDS, (m.crust ?? 0) + dt);
       const box = (boxes[`machine:${m.id}`] ??= {});
       if (roomFor('algae', ALGAE_SLOTS, box) <= 0) continue;
-      m.progress = (m.progress ?? 0) + dt;
+      // the Mk2's three columns grow it twice as fast
+      m.progress = (m.progress ?? 0) + dt * levelOfMachine(m);
       if (m.progress >= ALGAE_SECONDS) {
         addTo(box, 'algae', 1);
         m.made = (m.made ?? 0) + 1;
@@ -434,6 +441,14 @@ export function breatherAt(machines: readonly Machine[], x: number, z: number): 
   return null;
 }
 
+/** The Drowned City's Air Bell: air to breathe this close, above or below the water, with no power. */
+export const AIR_BELL_RADIUS = 6;
+export function airBellAt(machines: readonly Machine[], x: number, y: number, z: number): Machine | null {
+  for (const m of machines)
+    if (m.type === 'air_bell' && Math.hypot(m.x - x, m.y + 1 - y, m.z - z) < AIR_BELL_RADIUS) return m;
+  return null;
+}
+
 /** A Grass Spreader whose grass covers (x, z) and has a cut ready. */
 export function cuttableGrassAt(machines: readonly Machine[], x: number, z: number): Machine | null {
   for (const m of machines) {
@@ -457,6 +472,7 @@ export function groundRadius(type: string): number {
   if (!d) return 0;
   if (heaterRadius(type)) return heaterRadius(type);
   if (d.family === 'breather') return BREATHER_RADIUS;
+  if (d.family === 'air_bell') return AIR_BELL_RADIUS;
   if (d.family === 'grass') return GRASS_RADIUS[Math.max(1, d.level) - 1] ?? 0;
   if (d.family === 'sapling_nursery') return NURSERY_RADIUS;
   if (d.family === 'pollinator_hive') return HIVE_RADIUS;

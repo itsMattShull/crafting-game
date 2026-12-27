@@ -48,12 +48,13 @@ import {
   respawnPlayer,
   type PlayerState,
 } from './survival';
-import { GEAR, sameGroupSlot } from '../data/gear';
+import { freeGearSlot, GEAR, sameGroupSlot } from '../data/gear';
 import { canAfford, machineCost, pieceCost, refund, spend } from './recipes';
 
 import { CACHE_SLOTS, cacheSites } from './caches';
 import { MACHINE_DATA } from './machine-defs';
 import {
+  zoneFullVi,
   FACTORS,
   factorRates,
   factorsForTerraform,
@@ -87,8 +88,11 @@ import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from 
 import { BED_TYPE, currentBed, isBed } from './bed';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
 import { stepFrost } from './frost';
-import { stepTide } from './drowned-water';
-import { setActiveZone, zoneOf, type ZoneId } from './zone';
+import { heightAt } from './terrain';
+import { TIDE_RANGE, stepTide, waterLevelOf } from './drowned-water';
+import { DECK_TYPE, floatY, isBoatType, mooringFor, stepFloating } from './floating';
+import { regrowDrowned } from './drowned-resources';
+import { isDrowned, isFrost, setActiveZone, zoneOf, type ZoneId } from './zone';
 import {
   ARK_HOLD,
   ARK_HOLD_SLOTS,
@@ -117,6 +121,11 @@ export interface WorldState {
   /** Doors added onto wall sides; rooms that touch are joined without one. */
   doors: Door[];
   machines: Machine[];
+  /** Drowned City: the Raft and the Skiff, and the Float Decks, riding the tide (sim/floating.ts). */
+  boats?: Machine[];
+  decks?: Machine[];
+  /** the boat last steered: it drifts home if its owner blacks out */
+  lastBoat?: number;
   /** Carried resources by item id (see items.ts). Building spends these. */
   items: Items;
   /** Survival meters and equipped gear. */
@@ -212,6 +221,8 @@ export const ZONE_KEYS = [
   'coldClock',
   'tideClock',
   'drain',
+  'boats',
+  'decks',
 ] as const;
 export type ZoneState = Partial<Pick<WorldState, (typeof ZONE_KEYS)[number]>>;
 
@@ -235,8 +246,16 @@ function freshZone(): ZoneState {
 function unlockedHere(state: WorldState): string[] {
   const vi = worldVi(state) + 1e-9;
   return [
-    ...RECIPES.filter((r) => inThisZone(r) && recipeUnlock(r) > 0 && recipeUnlock(r) <= vi).map((r) => r.key),
-    ...CRAFT_RECIPES.filter((r) => (r.unlock ?? 0) > 0 && r.unlock! <= vi).map((r) => r.id),
+    ...RECIPES.filter(
+      (r) => inThisZone(r) && !r.zoneEarned && recipeUnlock(r) > 0 && recipeUnlock(r) <= vi,
+    ).map((r) => r.key),
+    ...CRAFT_RECIPES.filter(
+      (r) =>
+        (!r.frostOnly || isFrost()) &&
+        (!r.drownedOnly || isDrowned()) &&
+        (r.unlock ?? 0) > 0 &&
+        r.unlock! <= vi,
+    ).map((r) => r.id),
   ];
 }
 
@@ -576,7 +595,7 @@ function wearNew(state: WorldState, machine: number, id: string): boolean {
   const gear = state.player.gear;
   const same = sameGroupSlot(gear, id);
   if (same < 0) {
-    const free = gear.indexOf(null);
+    const free = freeGearSlot(gear);
     if (free < 0) return false;
     gear[free] = id;
     return true;
@@ -778,6 +797,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       }
       if (isWallPiece(p.type)) {
         state.doors.push({
+          ...(p.deck !== undefined ? { deck: p.deck } : {}),
           id: state.nextId++,
           x: p.x,
           y: p.y,
@@ -788,7 +808,15 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         });
         return true;
       }
-      state.structures.push({ id: state.nextId++, type: p.type, x: p.x, y: p.y, z: p.z, rot: p.rot });
+      state.structures.push({
+        id: state.nextId++,
+        type: p.type,
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        rot: p.rot,
+        ...(p.deck !== undefined ? { deck: p.deck } : {}),
+      });
       pruneDoors(state);
       // a building placed on a Nursery tree clears it
       pruneTrees(state);
@@ -800,9 +828,9 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       // one of each group (Breather or Breather Mk2, one pack): another tier of it is swapped into the pack
       const same = sameGroupSlot(gear, cmd.id);
       if (same >= 0 && gear[same] === cmd.id) return false;
-      const slot = same >= 0 ? same : gear.indexOf(null);
+      const slot = same >= 0 ? same : freeGearSlot(gear);
       if (slot < 0) return false;
-      const old = gear[slot];
+      const old = gear[slot] ?? null;
       takeFrom(state.items, cmd.id, 1);
       gear[slot] = cmd.id;
       if (old) addTo(state.items, old, 1);
@@ -1019,6 +1047,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         worldVi(state) < (r.unlock ?? 0)
       )
         return false;
+      // the pattern comes with a Warden log (the Dive Tank's is at the Gatehouse)
+      if (r.pattern && !state.free && !state.unlockAll && !state.logs?.includes(r.pattern)) return false;
       if (!canAffordNear(state, bench.id, r.cost)) return false;
       if (r.upgrade) {
         // fitted to the tool itself, once
@@ -1073,6 +1103,15 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         state.containers[`bag:${id}`] = contents;
       }
       respawnPlayer(state.player);
+      // Drowned City: the boat drifts home to the slipway
+      const boat = state.boats?.find((b) => b.id === state.lastBoat);
+      if (boat && zoneOf(state) === 'drowned') {
+        const level = waterLevelOf(state, worldVi(state), zoneFullVi());
+        Object.assign(boat, mooringFor(state, boat, level - TIDE_RANGE));
+        boat.rot = 0;
+        boat.y = floatY(boat, level, state.seed);
+        delete state.lastBoat;
+      }
       return true;
     }
     case 'takeBag': {
@@ -1140,16 +1179,24 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         if (!canAfford(state.items, cost)) return false;
         spend(state.items, cost);
       }
-      state.machines.push({
+      const list = isBoatType(p.type)
+        ? (state.boats ??= [])
+        : p.type === DECK_TYPE
+          ? (state.decks ??= [])
+          : state.machines;
+      list.push({
         id: state.nextId++,
         type: p.type,
         x: p.x,
         y: p.y,
         z: p.z,
         rot: p.rot,
-        working: true,
+        // a boat's paddle or screw only turns while it is driven
+        working: !isBoatType(p.type),
+        ...(p.deck !== undefined ? { deck: p.deck } : {}),
         ...(p.type === BEACON_TYPE ? { color: nextBeaconColor(state.machines) } : {}),
       });
+      if (list !== state.machines) return true;
       pruneTrees(state);
       // the first bed built is where the player wakes (E on another bed picks that one)
       if (p.type === BED_TYPE && !currentBed(state)) state.bed = state.machines[state.machines.length - 1].id;
@@ -1228,6 +1275,21 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       return true;
     }
     case 'removeMachine': {
+      for (const list of [state.boats, state.decks]) {
+        const k = list?.findIndex((b) => b.id === cmd.id) ?? -1;
+        if (k < 0) continue;
+        const b = list![k];
+        if (b.type === DECK_TYPE) {
+          // whatever stands on a deck comes apart with it
+          for (const st of state.structures.filter((st) => st.deck === b.id))
+            applyCommand(state, { type: 'remove', id: st.id });
+          for (const m of state.machines.filter((m) => m.deck === b.id))
+            applyCommand(state, { type: 'removeMachine', id: m.id });
+        }
+        if (!state.free) refundOrDrop(state, machineCost(b.type), b.x, b.y, b.z);
+        list!.splice(k, 1);
+        return true;
+      }
       const i = state.machines.findIndex((m) => m.id === cmd.id);
       if (i < 0) return false;
       const m = state.machines[i];
@@ -1381,7 +1443,18 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   applyPower(state.machines);
   // the cold freezes what no heater reaches, and times the surges
   if (zoneOf(state) === 'frost') stepFrost(state, SIM_DT);
-  if (zoneOf(state) === 'drowned') stepTide(state, worldVi(state), SIM_DT);
+  if (zoneOf(state) === 'drowned') {
+    const before = state.tideClock ?? 0;
+    stepTide(state, worldVi(state), SIM_DT);
+    state.gathered = regrowDrowned(state.gathered, before, state.tideClock!);
+    const level = waterLevelOf(state, worldVi(state), zoneFullVi());
+    stepFloating(state, level);
+    // a bag dropped in the water floats where its owner fell, rising and falling with the tide
+    for (const b of state.bags ?? []) {
+      const bed = heightAt(b.x, b.z, state.seed);
+      if (bed < -1 && b.y < level + 0.5) b.y = Math.max(bed, level - 0.12);
+    }
+  }
   stepProduction(state.machines, state.containers, SIM_DT, state.growRate, state.seed);
   // Nursery trees inside a busy Pollinator Hive's radius grow faster
   const hives = busyHives(state.machines);

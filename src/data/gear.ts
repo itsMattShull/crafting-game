@@ -4,7 +4,8 @@
  * Gear of one group does the same job at different tiers (Breather, Breather Mk2). Only one of a group is worn at
  * a time, like Planet Crafter's backpack and oxygen tank: equipping a better tier swaps the old one into the pack.
  */
-export type GearGroup = 'breather' | 'filter' | 'canteen' | 'pack' | 'compass' | 'lining';
+export type GearGroup =
+  'breather' | 'filter' | 'canteen' | 'pack' | 'compass' | 'lining' | 'suit' | 'fins' | 'tank';
 
 export interface GearDef {
   id: string;
@@ -19,6 +20,14 @@ export interface GearDef {
   waterMult?: number;
   /** Multiplier on how fast the cold fills the hazard meter in Frost Spine (dust filters do nothing there). */
   coldMult?: number;
+  /** Multiplier on how fast foul water fills the hazard meter in the Drowned City (dust filters do nothing there). */
+  foulMult?: number;
+  /** Multiplier on how fast air goes with your head under water, on top of airMult. */
+  diveAirMult?: number;
+  /** Swim Fins: you swim faster (sim/foul-water.ts FIN_SPEED). */
+  fins?: boolean;
+  /** Dive Tank: you can dive below DIVE_LIMIT. */
+  deepDive?: boolean;
   /** Extra inventory slots. */
   slots?: number;
   color: string;
@@ -97,6 +106,44 @@ export const GEAR: Record<string, GearDef> = {
     coldMult: 0.25,
     color: '#e8c9c6',
   },
+  // Drowned City (Matt approved the plan, 2026-12-26)
+  swim_fins: {
+    id: 'swim_fins',
+    label: 'Swim Fins',
+    desc: 'Latex fins that clip over your boots. In the Drowned City you swim almost twice as fast.',
+    group: 'fins',
+    tier: 1,
+    fins: true,
+    color: '#2fb7a8',
+  },
+  drysuit_mk1: {
+    id: 'drysuit_mk1',
+    label: 'Dry Suit Mk1',
+    desc: 'A sealed latex suit. In the Drowned City foul water fills your hazard meter 35% slower (about 4 and a half minutes of swimming).',
+    group: 'suit',
+    tier: 1,
+    foulMult: 0.65,
+    color: '#e86f4c',
+  },
+  drysuit_mk2: {
+    id: 'drysuit_mk2',
+    label: 'Dry Suit Mk2',
+    desc: 'The suit resealed around memory cores that keep it tight as you move. Foul water fills your hazard meter 60% slower (about 7 and a half minutes of swimming). Replaces the Mk1.',
+    group: 'suit',
+    tier: 2,
+    foulMult: 0.4,
+    color: '#8d7cf0',
+  },
+  dive_tank: {
+    id: 'dive_tank',
+    label: 'Dive Tank',
+    desc: 'A slim twin tank on your back. Your air lasts twice as long under water, and you can dive deeper than 6 m.',
+    group: 'tank',
+    tier: 1,
+    diveAirMult: 0.5,
+    deepDive: true,
+    color: '#e9e4d8',
+  },
   pack_mk1: {
     id: 'pack_mk1',
     label: 'Pack Mk1',
@@ -126,7 +173,12 @@ export const GEAR: Record<string, GearDef> = {
   },
 };
 
-export const GEAR_SLOTS = 8;
+export const GEAR_SLOTS = 10;
+/** The first free gear slot, or -1. Saves from before there were ten slots have shorter lists. */
+export function freeGearSlot(gear: readonly (string | null)[]): number {
+  const i = gear.indexOf(null);
+  return i >= 0 ? i : gear.length < GEAR_SLOTS ? gear.length : -1;
+}
 export const BASE_INVENTORY_SLOTS = 24;
 export const isGear = (id: string): boolean => id in GEAR;
 

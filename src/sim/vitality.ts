@@ -27,8 +27,13 @@ export const VISUAL_POWER = 0.4;
 type Rates = Partial<Factors>;
 /** Vi per second a working machine adds to each factor, by family and level (index = level - 1). */
 const FAMILY_RATES: Record<string, Rates[]> = {
-  grass: [{ soil: 0.5 }, { soil: 1.1 }, { soil: 2.2 }, { soil: 4 }],
-  flower: [{ life: 0.9 }, { life: 2 }, { life: 3.8 }, { life: 6.5 }],
+  grass: [{ soil: 0.5 }, { soil: 1.1 }, { soil: 2.2 }, { soil: 4 }, { soil: 6 }],
+  flower: [{ life: 0.9 }, { life: 2 }, { life: 3.8 }, { life: 6.5 }, { life: 10 }],
+  // the Drowned City: pumping the flood away
+  drain_pump: [
+    { water: 2.4, soil: 1.2 },
+    { water: 3.6, soil: 1.8 },
+  ],
   breather: [{ air: 0.8 }],
   water_condenser: [{ water: 0.6 }],
   well_pump: [{ water: 1.8 }],
@@ -38,7 +43,7 @@ const FAMILY_RATES: Record<string, Rates[]> = {
   grow_cell: [{ life: 0.3 }],
   grow_cell_mk2: [{ life: 0.8 }],
   farm_plot: [{ life: 1.6 }],
-  algae_tower: [{ air: 2.4 }],
+  algae_tower: [{ air: 2.4 }, { air: 3.6 }],
   fungal_bed: [{ soil: 1.8, life: 0.6 }],
   sapling_nursery: [{ life: 2.4, air: 1.6 }],
   pollinator_hive: [{ life: 5 }],

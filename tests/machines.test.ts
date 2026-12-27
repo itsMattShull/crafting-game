@@ -21,10 +21,11 @@ describe('machine data', () => {
     for (const c of Object.values(CROP_MODELS))
       for (const g of [...c.stages, c.food]) expect(existsSync(`public/models/machines/${g}.glb`)).toBe(true);
   });
-  it('has four outdoor levels of grass and flower machines, with nozzle points', () => {
+  it('has four outdoor levels of grass and flower machines, and a Drowned City fifth, with nozzle points', () => {
     for (const fam of ['grass', 'flower']) {
       const types = MACHINE_FAMILIES.find((f) => f.family === fam)!.types;
-      expect(types).toHaveLength(4);
+      expect(types).toHaveLength(5);
+      expect(MACHINE_DATA[types[4]].zoneOnly).toBe('drowned');
       for (const t of types) {
         expect(MACHINE_DATA[t].clips).toContain('anim_head');
         expect(MACHINE_DATA[t].emitters.length).toBeGreaterThan(0);

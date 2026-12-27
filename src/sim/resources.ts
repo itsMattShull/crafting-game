@@ -24,6 +24,8 @@ export interface ResourceNode {
   rot: number;
   /** 0..1, picks a model variant and size */
   v: number;
+  /** height it lies at, when that is not the ground (a roof or a building's floor) */
+  y?: number;
 }
 
 // scrap is the most common find (Matt, 2026-12-17: the basin needed more scrap metal lying around)

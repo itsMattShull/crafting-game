@@ -89,6 +89,17 @@ export function createWater(scene: THREE.Scene) {
         vec3 refl = mix(uHorizon, uZenith, clamp(R.y * 1.4, 0.0, 1.0));
         float sp = pow(max(dot(R, uSunDir), 0.0), 350.0);
         vec3 body = mix(uMurk, uDeep, uClean) * (0.25 + 0.75 * uDay);
+        // seen from underneath: the sky shows through a bright window overhead, the rest mirrors the murk
+        if (cameraPosition.y < vWP.y) {
+          float up = dot(-V, normalize(vec3(dx * 2.2, 1.0, dz * 2.2)));
+          float window = smoothstep(0.6, 0.76, up);
+          vec3 sky = mix(uHorizon, uZenith, clamp(up, 0.0, 1.0)) * mix(vec3(0.5, 0.62, 0.34), vec3(0.45, 0.8, 0.85), uClean);
+          vec3 under = mix(uFogColor * 1.5, sky + uSunColor * pow(max(dot(-V, uSunDir), 0.0), 60.0) * uDay * 0.5, window);
+          float ud = length(cameraPosition - vWP);
+          under = mix(under, uFogColor, 1.0 - exp(-uFogDensity * uFogDensity * ud * ud * 0.35));
+          gl_FragColor = vec4(under, 0.97);
+          return;
+        }
         // algae near an Algae Tower: green-teal water with floating mats that drift slowly
         // the algae runs further out over open water than over land: up to WATER_REACH past the crust's edge
         float alg = 0.0;
@@ -122,6 +133,7 @@ export function createWater(scene: THREE.Scene) {
       }`,
   });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), mat);
+  // only the Drowned City lets the player under the surface, and sets the material to show both sides
   mesh.rotation.x = -Math.PI / 2;
   mesh.renderOrder = 2;
   mesh.frustumCulled = false;

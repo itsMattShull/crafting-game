@@ -151,7 +151,7 @@ export class GroundItems {
         for (const n of resourceNodes(x, z, this.seed)) {
           if (got.has(n.key) || Math.hypot(n.x - px, n.z - pz) > SHOW) continue;
           place(
-            { kind: 'node', node: n, x: n.x, y: this.height(n.x, n.z), z: n.z, item: n.item },
+            { kind: 'node', node: n, x: n.x, y: n.y ?? this.height(n.x, n.z), z: n.z, item: n.item },
             n.rot,
             n.v,
           );

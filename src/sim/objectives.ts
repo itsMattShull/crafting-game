@@ -234,7 +234,19 @@ export const FROST_OBJECTIVES: Objective[] = [
   },
 ];
 /** The Drowned City's to-do steps (the water and the lore work add theirs here). */
-export const DROWNED_OBJECTIVES: Objective[] = [];
+export const DROWNED_OBJECTIVES: Objective[] = [
+  {
+    id: 'drowned_raft',
+    text: 'Put a Raft on the water (B, Water), step on and press E to steer it',
+    done: (w) => w.lastBoat !== undefined || !!w.boats?.length,
+  },
+  {
+    id: 'drowned_pump',
+    text: 'Build a Drain Pump at the water’s edge to start draining the city',
+    when: (w) => w.lastBoat !== undefined || !!w.boats?.length || worldVi(w) > 0,
+    done: (w) => w.machines.some((m) => m.type.startsWith('drain_pump')),
+  },
+];
 const stepsFor = (w: WorldState): Objective[] => {
   const zone = zoneOf(w);
   if (zone === 'basin') return OBJECTIVES;

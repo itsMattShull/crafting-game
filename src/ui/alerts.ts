@@ -23,6 +23,12 @@ const COLD_LEVELS = [
   { at: 85, text: 'You are freezing', note: 'get to a heater now' },
 ] as const;
 
+/** The Drowned City's foul water: the same two warnings on the way up. */
+const FOUL_LEVELS = [
+  { at: 60, text: 'The foul water is getting to you', note: 'get out and dry off' },
+  { at: 85, text: 'Badly exposed', note: 'get out of the water now' },
+] as const;
+
 export interface VitalAlerts {
   /** Paint the warning unseen during loading (ui/prepaint.ts). */
   prepaint(): () => void;
@@ -33,8 +39,10 @@ export interface VitalAlerts {
 
 export function createVitalAlerts(
   play: (id: 'alert-low' | 'alert-critical') => void,
-  cold = false,
+  kind: 'dust' | 'cold' | 'foul' = 'dust',
 ): VitalAlerts {
+  const levels = kind === 'cold' ? COLD_LEVELS : kind === 'foul' ? FOUL_LEVELS : null;
+  const tint = kind === 'foul' ? ['#b6d36a', '#d4e89a'] : ['#9fdcff', '#bfe8ff'];
   const el = document.createElement('div');
   el.id = 'vital-alert';
   document.body.appendChild(el);
@@ -84,15 +92,15 @@ export function createVitalAlerts(
         }
         stage[w.key] = s;
       }
-      if (cold) {
-        if (coldStage === 2 && v.hazard < COLD_LEVELS[1].at - REARM) coldStage = 1;
-        if (coldStage >= 1 && v.hazard < COLD_LEVELS[0].at - REARM) coldStage = 0;
-        const now = v.hazard >= COLD_LEVELS[1].at ? 2 : v.hazard >= COLD_LEVELS[0].at ? 1 : 0;
+      if (levels) {
+        if (coldStage === 2 && v.hazard < levels[1].at - REARM) coldStage = 1;
+        if (coldStage >= 1 && v.hazard < levels[0].at - REARM) coldStage = 0;
+        const now = v.hazard >= levels[1].at ? 2 : v.hazard >= levels[0].at ? 1 : 0;
         if (now > coldStage) {
           coldStage = now;
           if (!firstFrame) {
-            const c = COLD_LEVELS[now - 1];
-            el.innerHTML = `<span class="dot" style="background:#9fdcff"></span><b style="color:#bfe8ff">${c.text}</b><span class="pct">${c.note}</span>`;
+            const c = levels[now - 1];
+            el.innerHTML = `<span class="dot" style="background:${tint[0]}"></span><b style="color:${tint[1]}">${c.text}</b><span class="pct">${c.note}</span>`;
             el.classList.remove('on');
             void el.offsetWidth;
             el.classList.add('on');

@@ -240,7 +240,7 @@ body.hud-off #vitals {
   top: 150px;
   transform: translateX(-50%);
   display: grid;
-  grid-template-columns: repeat(4, 76px);
+  grid-template-columns: repeat(5, 76px);
   gap: 10px;
 }
 .bp-close {
@@ -2122,4 +2122,32 @@ body .rg-prepaint:not(#_):not(#_):not(#_):not(#_):not(#_) {
 .rg-prepaint .vital.low .bar {
   animation-delay: -0.45s !important;
   animation-play-state: paused !important;
+}
+
+/* Drowned City: the foul-water meter and the tide clock */
+.vital.foul .fill {
+  background: linear-gradient(90deg, #6f8f2a, #c4dc6a);
+}
+.vital.foul .hex {
+  color: #c4dc6a;
+}
+#tide-chip {
+  position: fixed;
+  top: 94px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(8, 28, 34, 0.74);
+  border: 1px solid rgba(132, 214, 222, 0.45);
+  color: #cdf3f6;
+  font: 600 13px system-ui;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+#tide-chip[hidden],
+body.ui-modal #tide-chip,
+body.hud-off #tide-chip {
+  display: none;
 }

@@ -290,6 +290,26 @@ export class MachineRenderer {
     };
   }
 
+  /** Boats, decks and what stands on them move: put their models where the sim has them now. */
+  move(things: readonly Machine[]) {
+    for (const m of things) {
+      const inst = this.instances.get(m.id);
+      if (!inst) continue;
+      const rot = (m.rot * Math.PI) / 2;
+      const h = inst.home;
+      if (h.x === m.x && h.y === m.y && h.z === m.z && inst.group.rotation.y === rot) continue;
+      // the culling sphere keeps its place in the model
+      this.offset.copy(inst.center).sub(h);
+      this.offset.applyAxisAngle(this.up, rot - inst.group.rotation.y);
+      h.set(m.x, m.y, m.z);
+      inst.group.position.copy(h);
+      inst.group.rotation.y = rot;
+      inst.center.copy(h).add(this.offset);
+    }
+  }
+  private offset = new THREE.Vector3();
+  private up = new THREE.Vector3(0, 1, 0);
+
   /** Per-frame: cull far machines, advance animations of the working ones near the camera. */
   update(dt: number, camera: THREE.Camera, shadows: boolean) {
     camera.updateMatrixWorld();

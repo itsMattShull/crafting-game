@@ -52,8 +52,20 @@ const COLD_METER = {
   icon: '<g stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"><path d="M12 4.5v15M5.5 8.2l13 7.6M5.5 15.8l13-7.6"/><path d="M9.8 5.2 12 7.2l2.2-2M9.8 18.8l2.2-2 2.2 2"/></g>',
 };
 
-export function createHud(parent: HTMLElement, cold = false): Hud {
-  const meters = METERS.map((m) => (cold && m.key === 'hazard' ? { ...m, ...COLD_METER } : m));
+/** In the Drowned City it is the foul water. */
+const FOUL_METER = {
+  label: 'Foul water',
+  cls: 'foul',
+  icon: '<path d="M12 3.5c3.4 4.3 6 7.6 6 10.8a6 6 0 0 1-12 0c0-3.2 2.6-6.5 6-10.8z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><circle cx="10.2" cy="14.6" r="1.4" fill="currentColor"/><circle cx="14" cy="11.8" r="1" fill="currentColor"/>',
+};
+
+/** What the zone's hazard meter shows. */
+export type HazardKind = 'dust' | 'cold' | 'foul';
+
+export function createHud(parent: HTMLElement, kind: HazardKind = 'dust'): Hud {
+  const cold = kind === 'cold';
+  const skin = kind === 'cold' ? COLD_METER : kind === 'foul' ? FOUL_METER : null;
+  const meters = METERS.map((m) => (skin && m.key === 'hazard' ? { ...m, ...skin } : m));
   const root = document.createElement('div');
   root.id = 'vitals';
   root.innerHTML = meters

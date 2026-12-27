@@ -26,6 +26,8 @@ function gradeMaterial() {
       uSun: { value: new THREE.Vector2(0.5, 0.5) },
       uRay: { value: 0 },
       uRayColor: { value: new THREE.Color(1, 0.8, 0.55) },
+      uUnder: { value: 0 },
+      uUnderColor: { value: new THREE.Color() },
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -35,13 +37,16 @@ function gradeMaterial() {
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform sampler2D tDiffuse; uniform float uSat; uniform float uVignette; uniform float uTime; uniform vec3 uTint; uniform vec2 uSun; uniform float uRay; uniform vec3 uRayColor;
+      uniform float uUnder; uniform vec3 uUnderColor;
       #include <tonemapping_pars_fragment>
       #include <colorspace_pars_fragment>
       in vec2 vUv;
       out vec4 outColor;
       float rnd(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
       void main(){
-        vec4 c = texture(tDiffuse, vUv);
+        // head under water: the view swims a little (the Drowned City)
+        vec2 swim = uUnder * 0.0022 * vec2(sin(vUv.y * 31.0 + uTime * 1.8850), cos(vUv.x * 23.0 + uTime * 1.2566));
+        vec4 c = texture(tDiffuse, vUv + swim);
         float dSun = distance(vUv, uSun);
         if (uRay > 0.001 && dSun < 1.6) {
           // light shafts: march toward the sun and gather bright, unoccluded sky
@@ -67,6 +72,8 @@ function gradeMaterial() {
         c.rgb = mix(vec3(l), c.rgb, uSat);
         // split toning: cool shadows, warm highlights, scaled by uTint
         c.rgb *= mix(vec3(0.93, 1.0, 1.07), vec3(1.07, 1.0, 0.93), smoothstep(0.02, 0.9, l)) * uTint;
+        // the water takes the reds first and lays its own colour over everything
+        c.rgb = mix(c.rgb, c.rgb * vec3(0.62, 0.95, 0.92) + uUnderColor * 0.35, uUnder);
         float v = smoothstep(0.95, 0.22, distance(vUv, vec2(0.5)));
         c.rgb *= mix(1.0 - uVignette, 1.0, v);
         c.rgb += (rnd(vUv * 1000.0 + uTime) - 0.5) * 0.012;

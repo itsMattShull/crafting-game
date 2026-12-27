@@ -20,7 +20,10 @@ import {
   type StructureType,
 } from './build';
 import { glacierEdge } from './frost-terrain';
-import { isFrost } from './zone';
+import { waterLevelOf } from './drowned-water';
+import { deckAt, floatPlacement, isFloatingType, onDecks } from './floating';
+import { viTotal, zoneFullVi } from './vitality';
+import { isDrowned, isFrost } from './zone';
 
 export { MACHINE_DATA };
 export type MachineType = string;
@@ -36,6 +39,8 @@ export interface Machine {
   rot: 0 | 1 | 2 | 3;
   /** Running: set every tick from the zone's energy budget (sim/energy.ts). Working machines animate. */
   working: boolean;
+  /** Drowned City: built on this Float Deck, and riding the tide with it (sim/floating.ts). */
+  deck?: number;
   /** Growers: the crop in the first bed and how many seconds it has grown. */
   crop?: Crop;
   /** Growers with more than one bed (Grow Cell Mk2, Farm Plot): beds 2 and on, null when empty. */
@@ -160,8 +165,9 @@ export function cropStage(growth: number): { stage: 1 | 2 | 3; ripe: boolean } {
 export function levelOf(t: MachineType, delta: number): MachineType {
   const fam = MACHINE_FAMILIES.find((f) => f.family === MACHINE_DATA[t].family);
   if (!fam) return t;
-  const i = fam.types.indexOf(t) + delta;
-  return fam.types[Math.min(fam.types.length - 1, Math.max(0, i))];
+  const types = fam.types.filter((x) => !MACHINE_DATA[x].zoneOnly || isDrowned() || x === t);
+  const i = types.indexOf(t) + delta;
+  return types[Math.min(types.length - 1, Math.max(0, i))];
 }
 
 export interface MachineBox {
@@ -188,6 +194,8 @@ export interface MachinePlacement {
   valid: boolean;
   /** why it can't go here, when that isn't plain from the ghost (shown on a refused click) */
   reason?: string;
+  /** Drowned City: it would stand on this Float Deck */
+  deck?: number;
 }
 
 /**
@@ -208,6 +216,12 @@ interface MachineState {
   structures: Structure[];
   machines: Machine[];
   doors?: Door[];
+  /** the Drowned City's water and what floats on it */
+  boats?: Machine[];
+  decks?: Machine[];
+  tideClock?: number;
+  drain?: number;
+  factors?: Parameters<typeof viTotal>[0];
 }
 
 /** Keep this much clear space between machines and between a machine and a building. */
@@ -392,6 +406,13 @@ export function findMachinePlacement(
 ): MachinePlacement {
   const rot = (((rotIn % 4) + 4) % 4) as Machine['rot'];
   const d = MACHINE_DATA[type];
+  if (isFloatingType(type)) {
+    const whole = { boats: state.boats, decks: state.decks, doors: state.doors ?? [], ...state };
+    if (!isDrowned())
+      return { type, x: ax, y: 0, z: az, rot, valid: false, reason: 'Only in the Drowned City' };
+    const level = waterLevelOf(state, state.factors ? viTotal(state.factors) : 0, zoneFullVi());
+    return { type, ...floatPlacement(whole, type, ax, az, rot, level) };
+  }
   if (isPetNest(type) && state.machines.some((m) => isPetNest(m.type)))
     return {
       type,
@@ -412,11 +433,23 @@ export function findMachinePlacement(
   const z = az - oz;
   const box = machineBox({ type, x, z, rot });
   const host = hostOf(state, box);
+  const deck = isDrowned() ? deckAt(state.decks, box.cx, box.cz) : null;
   if (host) {
     // aimed at a building's floor: benches and lockers stand on it, everything else is refused
     const p: MachinePlacement = { type, x, y: host.y, z, rot, valid: false };
+    if (host.deck !== undefined) p.deck = host.deck;
     if (state.machines.length >= MAX_MACHINES || !fitsIndoors(state, type, box, host)) return p;
     p.valid = !overlapsMachine(state.machines, box);
+    return p;
+  }
+  if (deck) {
+    // out on a Float Deck: anything that stands outdoors, wholly on the planks
+    const p: MachinePlacement = { type, x, y: deck.y, z, rot, valid: false, deck: deck.id };
+    if (state.machines.length >= MAX_MACHINES || d.place === 'indoor') return p;
+    if (!onDecks(state.decks, box.cx - box.hx, box.cx + box.hx, box.cz - box.hz, box.cz + box.hz)) return p;
+    if (d.family === 'air_bell' || d.family === 'core_drill') return p;
+    if (state.structures.some((s) => touches(box, s)) || overlapsMachine(state.machines, box)) return p;
+    p.valid = !needsGrass(type) && !isPetNest(type);
     return p;
   }
   const hf = terrainHeight(state);
@@ -449,16 +482,14 @@ export function findMachinePlacement(
     p.reason = 'Nothing can be built on the ice: it will break as the zone thaws';
     return p;
   }
-  for (const s of state.structures) {
-    const f = structureFootprint(s);
-    if (
-      box.cx - box.hx < f.x1 + GAP &&
-      box.cx + box.hx > f.x0 - GAP &&
-      box.cz - box.hz < f.z1 + GAP &&
-      box.cz + box.hz > f.z0 - GAP
-    )
+  if (isDrowned()) {
+    const why = drownedRule(d.family, lo, hi, state.drain ?? 0);
+    if (why) {
+      p.reason = why;
       return p;
+    }
   }
+  if (state.structures.some((s) => touches(box, s))) return p;
   if (overlapsMachine(state.machines, box)) return p;
   if (needsGrass(type) && !grassInReach(state.machines, x, z)) {
     p.reason = `Build it within ${HABITAT_RADIUS} m of a Grass Spreader: the green areas show where`;
@@ -466,6 +497,29 @@ export function findMachinePlacement(
   }
   p.valid = true;
   return p;
+}
+
+/** Does a footprint come within GAP of a building piece? */
+function touches(box: MachineBox, s: Structure): boolean {
+  const f = structureFootprint(s);
+  return (
+    box.cx - box.hx < f.x1 + GAP &&
+    box.cx + box.hx > f.x0 - GAP &&
+    box.cz - box.hz < f.z1 + GAP &&
+    box.cz + box.hz > f.z0 - GAP
+  );
+}
+
+/**
+ * Drowned City ground rules against the high-water line (`high`): nothing is built below it except water machines.
+ * The Drain Pump stands at the water's edge and the Air Bell on a drowned floor.
+ */
+function drownedRule(family: string, lo: number, hi: number, high: number): string | null {
+  if (family === 'air_bell')
+    return hi > high - 3 ? 'The Air Bell stands on a drowned floor, at least 3 m under high water' : null;
+  if (family === 'drain_pump')
+    return lo < high - 0.3 || lo > high + 1.8 ? "The Drain Pump stands at the water's edge" : null;
+  return lo < high - 0.05 ? 'Below the high water line: build higher up, or on a Float Deck' : null;
 }
 
 function overlapsMachine(machines: readonly Machine[], box: MachineBox): boolean {

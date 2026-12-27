@@ -30,8 +30,9 @@ export const RETIRED_MACHINES: ReadonlySet<string> = new Set(['battery', 'lithiu
 
 /** kW each machine type costs while it runs, by family and level (index = level - 1). */
 const FAMILY_KW: Record<string, number[]> = {
-  grass: [2, 4, 7, 12],
-  flower: [3, 6, 10, 16],
+  grass: [2, 4, 7, 12, 19],
+  flower: [3, 6, 10, 16, 25],
+  drain_pump: [6, 9],
   extractor: [3, 5, 8],
   water_condenser: [3],
   destroyer: [2],
@@ -41,7 +42,7 @@ const FAMILY_KW: Record<string, number[]> = {
   grow_cell: [2],
   grow_cell_mk2: [3],
   farm_plot: [4],
-  algae_tower: [5],
+  algae_tower: [5, 8],
   fungal_bed: [4],
   sapling_nursery: [6],
   pollinator_hive: [5],
@@ -66,7 +67,8 @@ const FAMILY_KW: Record<string, number[]> = {
 
 /** kW a generator adds to the budget (0 for anything else). */
 export function energyMade(type: string): number {
-  const l = GENERATOR_LEVEL[type];
+  // the Tide Wheel is the Hydro Wheel's equal (the Drowned City)
+  const l = GENERATOR_LEVEL[type === 'tide_wheel' ? 'hydro_wheel' : type];
   return l ? GENERATORS[l - 1].kw : 0;
 }
 /** kW a machine costs while running (0 for generators, benches, storage and screens). */

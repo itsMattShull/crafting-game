@@ -25,6 +25,8 @@ export interface MachineDef extends Omit<MachineData, 'category'> {
   place?: 'indoor';
   /** hung on an inside wall: placement turns it to face into the room and pushes it flat against the wall */
   wallMount?: boolean;
+  /** built in the Drowned City only: a level can't be raised to it anywhere else */
+  zoneOnly?: 'drowned';
   /** a lamp: where its light comes from (model space, metres) and its colour; drawn by render/decor.ts */
   light?: { y: number; z: number; color: number };
 }
@@ -201,6 +203,134 @@ out.log_frame = decor('log_frame', 'Log Frame', 0.9, 0.26, 1.95, {
   wallMount: true,
   solid: false,
 });
+
+/** A machine that is not in the generated art data, with its footprint measured from its GLB. */
+function built(
+  glb: string,
+  family: string,
+  level: number,
+  label: string,
+  category: MachineDef['category'],
+  [w, d, h, cx, cz]: [number, number, number, number, number],
+  clips: string[],
+  extra: Partial<MachineDef> = {},
+): MachineDef {
+  return { glb, family, level, label, category, w, d, h, cx, cz, tris: 20000, clips, emitters: [], ...extra };
+}
+
+// ---- the Drowned City (Matt approved the plan, 2026-12-26): art/tools/mach_drowned.py ----
+// the Tide Wheel is the Hydro Wheel already modelled, floating
+out.tide_wheel = { ...out.hydro_wheel, family: 'tide_wheel', label: 'Tide Wheel', level: 0 };
+out.drain_pump = built(
+  'mach_drain_pump',
+  'drain_pump',
+  1,
+  'Drain Pump',
+  'water',
+  [1.25, 1.91, 1.51, 0, 0.22],
+  ['anim_flywheel'],
+);
+out.drain_pump_2 = built(
+  'mach_drain_pump_2',
+  'drain_pump',
+  2,
+  'Drain Pump Mk2',
+  'water',
+  [1.27, 1.91, 1.94, 0, 0.22],
+  ['anim_flywheel', 'anim_flywheel2', 'anim_governor'],
+);
+out.air_bell = built(
+  'mach_air_bell',
+  'air_bell',
+  0,
+  'Air Bell',
+  'life',
+  [1.83, 1.84, 2.51, 0, -0.11],
+  ['anim_valve'],
+);
+// boats and decks float: they are kept in world.boats and world.decks, and collide by their own parts
+out.raft = built('mach_raft', 'raft', 0, 'Raft', 'water', [2.67, 4.18, 1.18, 0, -0.25], ['anim_paddle'], {
+  solid: false,
+});
+out.skiff = built('mach_skiff', 'skiff', 0, 'Skiff', 'water', [2.11, 5.15, 1.05, 0, -0.24], ['anim_prop'], {
+  solid: false,
+});
+out.float_deck = built(
+  'mach_float_deck',
+  'float_deck',
+  0,
+  'Float Deck',
+  'water',
+  [4.1, 4.1, 0.11, 0, 0],
+  [],
+  {
+    solid: false,
+  },
+);
+// ---- higher levels (Matt, 2026-12-27): far more restoration, earned afresh in every zone ----
+out.grass_5 = built(
+  'mach_grass_5',
+  'grass',
+  5,
+  'Grass Spreader',
+  'terraform',
+  [3.35, 3.21, 4.69, 0.02, -0.14],
+  ['anim_head'],
+);
+// the nozzles of the fifth level's six arms, as the model kit lays them out
+out.grass_5.emitters = Array.from({ length: 6 }, (_, i) => {
+  const a = (i * Math.PI) / 3;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  return { node: 'anim_head', pos: [c * 1.05, -0.25, -s * 1.05], dir: [c * 0.35, -1, -s * 0.35] };
+});
+out.flower_5 = built(
+  'mach_flower_5',
+  'flower',
+  5,
+  'Flower Bloomer',
+  'terraform',
+  [3.32, 3.34, 3.38, 0.05, -0.03],
+  ['anim_head', 'anim_head2', 'anim_mist', 'anim_piston'],
+);
+// seven misting nozzles round the crown
+out.flower_5.emitters = Array.from({ length: 7 }, (_, i) => {
+  const a = (i * Math.PI * 2) / 7;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  return { node: 'anim_head', pos: [c * 0.82, -0.08, -s * 0.82], dir: [c, -0.2, -s] };
+});
+out.algae_tower_2 = built(
+  'mach_algae_tower_2',
+  'algae_tower',
+  2,
+  'Algae Tower Mk2',
+  'life',
+  [2.1, 1.37, 3.04, 0, 0.06],
+  ['anim_bubbles', 'anim_lamp'],
+);
+
+for (const id of [
+  'grass_5',
+  'flower_5',
+  'algae_tower_2',
+  'drain_pump',
+  'drain_pump_2',
+  'air_bell',
+  'tide_wheel',
+])
+  out[id] = { ...out[id], zoneOnly: 'drowned' };
+for (const id of ['raft', 'skiff', 'float_deck']) out[id] = { ...out[id], zoneOnly: 'drowned' };
+
+/** The menu lists machines in this order: each new level straight after the one below it. */
+function after(base: string, id: string): void {
+  const entries = Object.entries(out).filter(([k]) => k !== id);
+  const at = entries.findIndex(([k]) => k === base);
+  entries.splice(at + 1, 0, [id, out[id]]);
+  for (const k of Object.keys(out)) delete out[k];
+  Object.assign(out, Object.fromEntries(entries));
+}
+after('grass_4', 'grass_5');
+after('flower_4', 'flower_5');
+after('algae_tower', 'algae_tower_2');
 
 export const MACHINE_DATA: Record<string, MachineDef> = out;
 export const isDecor = (type: string) => MACHINE_DATA[type]?.procedural === 'decor';

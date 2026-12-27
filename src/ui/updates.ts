@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The Drowned City has deep, foul water you can swim and dive in, a tide every 29 minutes, a Raft and a Skiff to steer and Float Decks to build on. Look out for rusted bridges, and dive for new materials, gear and higher-level machines.',
   'The Seed Ark now flies to the Drowned City and back. Restore Frost Spine to open the way, then pick a course on the flight chart: you follow the thaw river, come in past the sea gates and over the drowned towers, and set down on the old ferry yard, where a platform of your own will let you leave again.',
   'Third zone, the Drowned City: a flooded city of towers, rooftop plank walks, a viaduct and a great sea wall. Restore it and the water drains away, leaving green streets.',
   'Fixed falling through the map when taking a building apart, and a save stuck under the ground now loads in Vault Nine. Press F in the construction menu (Q) to take things apart without picking something to build first.',
