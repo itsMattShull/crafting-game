@@ -263,9 +263,9 @@ import {
   levelOfMachine,
 } from './sim/production';
 import { RadiusRing } from './render/radiusring';
-import { NearbyMarks, type Mark } from './render/nearbymarks';
+import { MAX_MARKS, NearbyMarks, type Mark } from './render/nearbymarks';
 import {
-  NEARBY_REACH,
+  reachOf,
   extractorsBeside,
   floorOf,
   isStorage,
@@ -1525,7 +1525,7 @@ const containerUI = createContainerUI(document.body, {
     if (m && isCoop(m)) return 'The hens fill the nest boxes with Eggs and Feathers: take them out';
     if (m && isAlgae(m)) return 'The Algae Tower fills itself with Algae: take it out';
     if (m && isDestroyer(m)) return null;
-    if (m && isAssembler(m)) return 'The Assembler takes what it needs from the storage next to it';
+    if (m && isAssembler(m)) return 'The Assembler takes what it needs from the storage around it';
     return 'The Extractor fills itself: take things out';
   },
   machineInfo: (k) => {
@@ -1732,7 +1732,7 @@ function assemblerInfo(m: Machine): MachineInfo {
           : s.kind === 'missing'
             ? s.sources
               ? `Waiting: needs ${list(s.missing)} more`
-              : 'Waiting: no Storage locker or Extractor next to it'
+              : 'Waiting: no Storage locker or Extractor within reach'
             : `Making ${itemMeta(s.recipe.id).label} · done in ${Math.max(0, Math.ceil(ASSEMBLER_SECONDS - (m.progress ?? 0)))}s`;
   return {
     status,
@@ -2532,7 +2532,7 @@ function nearbyMarksFor(src: Placed, bad: boolean): Mark[] {
   const floorY = (m: Placed) => (floorOf(m, world.structures) ? m.y : null);
   const zone = (m: Placed, color: number): Mark => ({
     box: machineBox(m),
-    pad: NEARBY_REACH,
+    pad: reachOf(m),
     floorY: floorY(m),
     color,
     width: 0.16,
@@ -2560,7 +2560,7 @@ function nearbyMarksFor(src: Placed, bad: boolean): Mark[] {
     for (const m of near) marks.push(zone(m, fed.has(m.id) ? ZONE : ZONE_DIM));
     if (fed.size) marks.push(tight(src, bad ? 0xff7a6a : LOCKER));
   }
-  return marks.slice(0, 16);
+  return marks.slice(0, MAX_MARKS);
 }
 /** Plant `crop` in a Grow Cell from the pack or the lockers next to it; returns an error, or null. */
 function plantCell(m: Machine, crop: CropKind): string | null {
@@ -4102,7 +4102,7 @@ function frame(now: number) {
     } else radiusRing.hide();
   }
   {
-    // nearby storage: the one-locker-wide band around a machine that takes materials, and the lockers it uses
+    // nearby storage: the reach band around a machine that takes materials, and the lockers it uses
     const src = machinePlacement ?? aim?.machine ?? null;
     if (src && !isMenuOpen())
       nearbyMarks.show(nearbyMarksFor(src, !!machinePlacement && !machinePlacement.valid), now / 1000);
