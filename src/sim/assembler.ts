@@ -39,6 +39,8 @@ export type AssemblerState =
   | { kind: 'missing'; recipe: CraftRecipe; missing: Items; sources: number };
 
 const boxOf = (boxes: Record<string, Items>, m: Machine): Items => boxes[`machine:${m.id}`] ?? {};
+/** The container key of what drones have brought an Assembler (sim/drones.ts): used before anything beside it. */
+export const feedKey = (m: Pick<Machine, 'id'>) => `feed:${m.id}`;
 
 /** What the machine is doing right now, and what holds it up. */
 export function assemblerState(
@@ -54,7 +56,7 @@ export function assemblerState(
   const from = assemblerSources(m, machines, structures);
   const missing: Items = {};
   for (const [k, n] of Object.entries(recipe.cost)) {
-    const have = from.reduce((s, x) => s + (boxOf(boxes, x)[k] ?? 0), 0);
+    const have = from.reduce((s, x) => s + (boxOf(boxes, x)[k] ?? 0), boxes[feedKey(m)]?.[k] ?? 0);
     if (have < n) missing[k] = n - have;
   }
   if (Object.keys(missing).length) return { kind: 'missing', recipe, missing, sources: from.length };
@@ -78,7 +80,8 @@ export function stepAssemblers(
     if (m.progress < ASSEMBLER_SECONDS) continue;
     const from = assemblerSources(m, machines, structures);
     for (const [k, n] of Object.entries(s.recipe.cost)) {
-      let left = n;
+      const fed = boxes[feedKey(m)];
+      let left = fed ? n - takeFrom(fed, k, n) : n;
       for (const x of from) if (left > 0) left -= takeFrom(boxOf(boxes, x), k, left);
     }
     addTo((boxes[`machine:${m.id}`] ??= {}), s.recipe.id, 1);

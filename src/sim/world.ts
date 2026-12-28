@@ -29,9 +29,11 @@ import {
 import {
   CRAFT_RECIPES,
   GEAR_RECIPES,
+  ITEMS,
   TOOL_PATTERN_LOG,
   TOOL_RECIPES,
   TOOL_UPGRADES,
+  type CraftRecipe,
   type Items,
   type ToolId,
 } from './items';
@@ -81,7 +83,20 @@ import {
 import { hash2 } from './rng';
 import { pruneTrees, stepGroves, type GroveTree } from './grove';
 import { BEACON_COLORS, BEACON_TYPE, cleanBeaconName, isBeacon, nextBeaconColor } from './beacons';
-import { nearbyStorage, usesNearby } from './nearby';
+import { STORAGE_SLOTS, isStorage, nearbyStorage, storageSlots, usesNearby } from './nearby';
+import { feedKey } from './assembler';
+import {
+  ANY_STOCK,
+  DRONES_MAX,
+  DRONES_WITH_DOCK,
+  canCollect,
+  dispatchDrones,
+  dockContents,
+  droneCount,
+  idleDrones,
+  isDroneDock,
+  stepDrones,
+} from './drones';
 import { SNACK_SECONDS, WOOL_PER_FLEECE, WOOL_SECONDS, isShed, puffsOf, readyToShear } from './puffram';
 import { cleanPetName, nestOf, strokePet, treatPet, whistlePet, type PetState } from './pet';
 import { SATCHEL_SLOTS, isHaulOut, isRoost } from './companions';
@@ -101,7 +116,8 @@ import { BED_TYPE, currentBed, isBed } from './bed';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
 import { stepFrost } from './frost';
 import { heightAt } from './terrain';
-import { TIDE_RANGE, stepTide, waterLevelOf } from './drowned-water';
+import { TIDE_RANGE, stepTide, tidePhase, waterLevelOf } from './drowned-water';
+import { zoneSurge } from './cold';
 import { DECK_TYPE, floatY, isBoatType, mooringFor, stepFloating } from './floating';
 import { regrowDrowned } from './drowned-resources';
 import { isDrowned, isFrost, setActiveZone, zoneOf, type ZoneId } from './zone';
@@ -411,6 +427,14 @@ export type Command =
   | { type: 'setExtractorChoice'; id: number; item: string }
   /** Pick the part an Assembler keeps making (null: stop). */
   | { type: 'setAssembler'; id: number; item: string | null }
+  /** Turn a machine's "Drones collect" switch on or off. */
+  | { type: 'setCollect'; id: number; on: boolean }
+  /** What drones keep in a locker: an item, 'any', or nothing (null), which they leave alone. */
+  | { type: 'setStock'; id: number; item: string | null }
+  /** Move drones from the pack into a Drone Dock, one or as many as fit. */
+  | { type: 'loadDrone'; id: number; all?: boolean }
+  /** Take one waiting drone out of a dock into the pack (the two it came with stay). */
+  | { type: 'unloadDrone'; id: number }
   /** Cut a Grass Spreader's grass with the Shovel: one plant fiber into the pack. */
   | { type: 'cutGrass'; id: number }
   /** Press a Destroyer's button: everything in its slots is destroyed (needs power). */
@@ -462,8 +486,7 @@ const FOOD = new Set(['berry', 'potato', 'gourd']);
 export const PLANT_COST: Items = { seed: 1, compost: 1 };
 /** What planting one bed of a grower takes: a seed and its feed (compost, or Fertilizer for the later growers). */
 export const plantCost = (type: string): Items => ({ seed: 1, [growerOf(type)?.feed ?? 'compost']: 1 });
-/** Slots of a storage machine by level. */
-export const STORAGE_SLOTS = [16, 24, 32];
+export { STORAGE_SLOTS };
 
 /** How many more of `id` the backpack can take. Food (in `inventory`) shares the pack's slots. */
 export function packRoom(state: WorldState, id: string): number {
@@ -505,7 +528,7 @@ export function containerSlots(state: WorldState, key: string): number {
     const m = state.machines.find((x) => x.id === Number(key.slice(8)));
     if (!m) return 0;
     if (MACHINE_DATA[m.type]?.family !== 'storage') return producerSlots(m);
-    return STORAGE_SLOTS[Math.max(0, (MACHINE_DATA[m.type].level || 1) - 1)] ?? STORAGE_SLOTS[0];
+    return storageSlots(m);
   }
   return 0;
 }
@@ -799,6 +822,16 @@ function refundOrDrop(state: WorldState, cost: Items, x: number, y: number, z: n
       state.drops.push({ id: state.nextId++, item: id, x: x + Math.cos(a) * r, y, z: z + Math.sin(a) * r });
     }
   }
+}
+
+/** Has restoration (or an old blueprint) opened this recipe? */
+export function partUnlocked(state: WorldState, r: CraftRecipe): boolean {
+  return (
+    !!state.free ||
+    !!state.unlockAll ||
+    !!state.blueprints?.includes(r.id) ||
+    worldVi(state) >= (r.unlock ?? 0)
+  );
 }
 
 export function createWorld(seed = 1337): WorldState {
@@ -1111,13 +1144,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       const station = bench && MACHINE_DATA[bench.type]?.family;
       const r = CRAFT_RECIPES.find((x) => x.id === cmd.id && x.station === station);
       if (!bench || !r) return false;
-      if (
-        !state.free &&
-        !state.unlockAll &&
-        !state.blueprints?.includes(r.id) &&
-        worldVi(state) < (r.unlock ?? 0)
-      )
-        return false;
+      if (!partUnlocked(state, r)) return false;
       // the pattern comes with a Warden log (the Dive Tank's is at the Gatehouse)
       if (r.pattern && !state.free && !state.unlockAll && !state.logs?.includes(r.pattern)) return false;
       if (!canAffordNear(state, bench.id, r.cost)) return false;
@@ -1212,10 +1239,49 @@ function runCommand(state: WorldState, cmd: Command): boolean {
     case 'setAssembler': {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m || !isAssembler(m)) return false;
-      if (cmd.item !== null && !ASSEMBLER_RECIPES.some((r) => r.id === cmd.item)) return false;
+      const part = ASSEMBLER_RECIPES.find((r) => r.id === cmd.item);
+      if (cmd.item !== null && (!part || !partUnlocked(state, part))) return false;
       if (m.choice !== (cmd.item ?? undefined)) m.progress = 0;
       if (cmd.item === null) delete m.choice;
       else m.choice = cmd.item;
+      // what drones brought for the old part and the new one has no use for comes back
+      const fed = state.containers[feedKey(m)];
+      const need = ASSEMBLER_RECIPES.find((r) => r.id === cmd.item)?.cost ?? {};
+      for (const [k, n] of Object.entries(fed ?? {}))
+        if (!need[k]) takeFrom(fed!, k, giveNear(state, m.id, k, n));
+      return true;
+    }
+    case 'setCollect': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !canCollect(m)) return false;
+      if (cmd.on) m.collect = true;
+      else delete m.collect;
+      return true;
+    }
+    case 'setStock': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !isStorage(m) || (cmd.item !== null && cmd.item !== ANY_STOCK && !(cmd.item in ITEMS)))
+        return false;
+      if (cmd.item === null) delete m.stock;
+      else m.stock = cmd.item;
+      return true;
+    }
+    case 'loadDrone': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !isDroneDock(m)) return false;
+      let added = 0;
+      while (droneCount(m) < DRONES_MAX && (state.free || takeFromPack(state, 'drone', 1) > 0)) {
+        m.drones = droneCount(m) + 1;
+        added++;
+        if (!cmd.all) break;
+      }
+      return added > 0;
+    }
+    case 'unloadDrone': {
+      const m = state.machines.find((x) => x.id === cmd.id);
+      if (!m || !isDroneDock(m) || droneCount(m) <= DRONES_WITH_DOCK || idleDrones(m) < 1) return false;
+      if (!state.free && giveToPack(state, 'drone', 1) < 1) return false;
+      m.drones = droneCount(m) - 1;
       return true;
     }
     case 'destroyItems': {
@@ -1390,6 +1456,13 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (i < 0) return false;
       const m = state.machines[i];
       if (!state.free) refundOrDrop(state, machineCost(m.type), m.x, m.y, m.z);
+      // a dock hands back its extra drones and what they carried; an Assembler what drones brought it
+      if (isDroneDock(m)) refundOrDrop(state, dockContents(m), m.x, m.y, m.z);
+      const fed = state.containers[feedKey(m)];
+      if (fed) {
+        refundOrDrop(state, fed, m.x, m.y, m.z);
+        delete state.containers[feedKey(m)];
+      }
       // a storage locker spills what it held
       const box = state.containers[`machine:${m.id}`];
       if (box) {
@@ -1544,6 +1617,16 @@ function buildStarterBase(state: WorldState, cx: number, cz: number): void {
     applyCommand(state, { type: 'place', piece: 'door', aimX: lock.x + 2, aimZ: lock.z, variant: 0, rot: 0 });
 }
 
+/** No drone takes off in a hazard surge: the Frost Spine's cold, the Drowned City's tide. Full Vi ends both. */
+export function dronesGrounded(state: WorldState): boolean {
+  const zone = zoneOf(state);
+  if (zone === 'frost')
+    return zoneSurge(state.coldClock ?? 0, worldVi(state), zoneFullVi()).phase === 'surge';
+  if (zone !== 'drowned' || worldVi(state) >= zoneFullVi()) return false;
+  const tide = tidePhase(state.tideClock ?? 0).phase;
+  return tide === 'rising' || tide === 'high';
+}
+
 export function stepWorld(state: WorldState, advanceTime = true): void {
   setActiveZone(zoneOf(state));
   state.tick++;
@@ -1582,7 +1665,9 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
   if (state.tick % 30 === 0) {
     stepAssemblers(state.machines, state.structures, state.containers, SIM_DT * 30);
     stepScanners(state, SIM_DT * 30);
+    dispatchDrones(state, dronesGrounded(state));
   }
+  stepDrones(state, SIM_DT);
   if (advanceTime) state.time = (state.time + (SIM_DT * 24 * clockRate(state.time)) / DAY_SECONDS) % 24;
 }
 

@@ -304,6 +304,19 @@ const FAMILIES: Record<string, FamilyInfo> = {
     unlock: 0,
     text: 'Shreds whatever you put in it when you press its button. Turn on "Destroy when full" and it empties itself whenever its slots fill up. Needs Cobalt Ore, found only around the Pumphouse.',
   },
+  drone_dock: {
+    // Matt, 2026-12-27: a bit more than an Extractor line, and it brings its first two drones with it
+    cost: { alloy: 8, circuit: 4, polymer: 4, cell: 2 },
+    unlock: [2_000_000, 8_000_000],
+    text: 'Comes with 2 drones and holds up to 25. Switch on "Drones collect" on a machine and set what a locker holds: they carry 3 at a time, and keep Assemblers and Compost Bins supplied.',
+    levelText: [
+      'Comes with 2 drones and holds up to 25. Switch on "Drones collect" on a machine and set what a locker holds: they carry 3 at a time, and keep Assemblers and Compost Bins supplied.',
+      'Faster drones that carry 6 at a time.',
+    ],
+    exact: true,
+    highFrom: 2,
+    highCost: [{ alloy: 6, circuit: 3, cell: 2, copper_cable: 3, memory_core: 2 }],
+  },
   assembler: {
     cost: { scrap: 14, alloy: 4, circuit: 3 },
     unlock: 50_000,

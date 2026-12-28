@@ -1268,6 +1268,25 @@ function beeBuzz(): Buf {
   return D.dcBlock(tone).slice(n, 2 * n);
 }
 
+/**
+ * A Drone Dock dragonfly in flight: two motors a few hertz apart, chopped by the wingbeat, with a thin servo whine on
+ * top. Every rate is a whole number of cycles in the 2 s loop.
+ */
+function droneWhirr(): Buf {
+  const len = 2;
+  const out = D.gen(len * 2, (t) => {
+    let s = 0;
+    for (let h = 1; h <= 9; h++)
+      s += (Math.sin(TAU * 148 * h * t) + Math.sin(TAU * 151.5 * h * t + h)) / (h * 2);
+    const beat = 0.5 + 0.5 * Math.sin(TAU * 22 * t);
+    const whine = 0.07 * Math.sin(TAU * 884 * t + 1.5 * Math.sin(TAU * 3 * t));
+    return s * (0.3 + 0.7 * beat * beat) + whine * (0.8 + 0.2 * Math.sin(TAU * t));
+  });
+  const tone = D.hp(D.lp(D.lp(out, 1700, 0.7), 2600, 0.6), 110);
+  const n = Math.round(len * D.SR);
+  return D.dcBlock(tone).slice(n, 2 * n);
+}
+
 function reclaimBuzz(): Buf {
   const len = 2;
   // everything is rendered over two loop lengths and the second one is kept, so the filters are settled at both ends
@@ -1844,6 +1863,14 @@ const interaction: SoundDef[] = [
     desc: 'A handful of bees working the flowers near a Hive: soft, buzzy wing tones around 220-260 Hz that drift in pitch and swell as one passes close, nothing harsh above about 2 kHz. Loops without a seam; fades in within about 11 m of a Hive with bees out.',
     loop: true,
     make: () => D.normalize([beeBuzz()], 0.45),
+  },
+  {
+    id: 'drone-whirr',
+    category: 'Regrowth moments',
+    title: 'Drone in flight (loop)',
+    desc: 'A small mechanical dragonfly passing: a soft twin-motor whirr chopped by its wingbeat with a thin servo whine. Loops without a seam; fades in within about 14 m of a flying drone.',
+    loop: true,
+    make: () => D.normalize([droneWhirr()], 0.4),
   },
   {
     id: 'reclaim-beam',

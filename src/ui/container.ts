@@ -54,6 +54,8 @@ export interface MachineInfo {
   choices?: { id: string; label: string; on: boolean; cost?: Record<string, number> }[];
   actions?: { id: string; label: string; disabled?: boolean; danger?: boolean }[];
   toggles?: { id: string; label: string; on: boolean }[];
+  /** one choice from a long list (what drones keep in a locker): picking one calls `choose` */
+  select?: { label: string; value: string; options: { id: string; label: string }[] };
 }
 
 export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
@@ -222,6 +224,8 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
       });
     }
     takeAllBtn.disabled = slotsUsed(box) === 0;
+    // a Drone Dock has a screen but no slots of its own
+    boxSide.grid.closest('section')!.classList.toggle('noslots', hooks.boxSlots(k) === 0);
     const info = hooks.machineInfo?.(k) ?? null;
     machineEl.hidden = !info;
     if (info) {
@@ -249,10 +253,24 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
           choicesEl.appendChild(b);
         }
       }
-      const asig = JSON.stringify([info.actions ?? [], info.toggles ?? []]);
+      const asig = JSON.stringify([k, info.actions ?? [], info.toggles ?? [], info.select ?? null]);
       if (actionsEl.dataset.sig !== asig) {
         actionsEl.dataset.sig = asig;
         actionsEl.innerHTML = '';
+        if (info.select) {
+          const l = document.createElement('label');
+          l.className = 'pick';
+          const sel = document.createElement('select');
+          for (const o of info.select.options) sel.add(new Option(o.label, o.id));
+          sel.value = info.select.value;
+          sel.addEventListener('change', () => {
+            hooks.choose?.(k, sel.value);
+            sel.blur();
+            render();
+          });
+          l.append(document.createTextNode(info.select.label), sel);
+          actionsEl.appendChild(l);
+        }
         for (const a of info.actions ?? []) {
           const b = document.createElement('button');
           b.textContent = a.label;

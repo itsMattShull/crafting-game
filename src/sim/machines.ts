@@ -5,6 +5,7 @@
  * A machine's footprint is the ground bounding box of its model. `x, z` is where the model origin sits, and the
  * footprint centre is offset from it by the model's own (cx, cz), rotated with the machine.
  */
+import type { DroneJob } from './drones';
 import type { Puff } from './puffram';
 import { MACHINE_DATA, type MachineDef as MachineData } from './machine-defs';
 import {
@@ -78,6 +79,13 @@ export interface Machine {
   frozen?: boolean;
   /** Assembler: making something right now (not full, short of materials or without a job). Set by the sim. */
   busy?: boolean;
+  /** Drone Dock: how many drones live here (missing: the two it came with) and the flights under way (sim/drones.ts). */
+  drones?: number;
+  jobs?: DroneJob[];
+  /** "Drones collect" is on: they take what it makes to a locker. */
+  collect?: boolean;
+  /** Storage: what drones keep in it, an item id or 'any' (missing: they leave it alone). */
+  stock?: string;
   /** Beacon: the name the player gave it (missing: "Beacon N") and its colour (index into BEACON_COLORS). */
   label?: string;
   color?: number;

@@ -41,6 +41,10 @@ export const USES_NEARBY: ReadonlySet<string> = new Set([
 ]);
 
 export const isStorage = (m: Pick<Machine, 'type'>) => MACHINE_DATA[m.type]?.family === 'storage';
+/** Slots of a storage machine by level. */
+export const STORAGE_SLOTS = [16, 24, 32];
+export const storageSlots = (m: Pick<Machine, 'type'>) =>
+  STORAGE_SLOTS[Math.max(0, (MACHINE_DATA[m.type]?.level || 1) - 1)] ?? STORAGE_SLOTS[0];
 export const usesNearby = (m: Pick<Machine, 'type'>) => USES_NEARBY.has(MACHINE_DATA[m.type]?.family);
 
 /** Edge-to-edge distance between two footprints (0 when they touch or overlap). */
