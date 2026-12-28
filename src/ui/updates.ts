@@ -5,6 +5,7 @@
  */
 export const UPDATES: string[] = [
   'The dirt in Farm Plots and Grow Cells no longer flickers, and neither does the trim on the Lithium Battery and Terra Scanner.',
+  'Fixed tools switching by themselves or flickering between the Shovel and empty hands, often just after closing a menu: a sideways, bouncing or still spinning mouse wheel no longer changes what you hold.',
   'Animals no longer walk through walls, machines or scenery: they go round, and come into buildings only by the doors, which open for them.',
   'Settings has a new Frame rate cap (30, 60 or Uncapped) to keep a warm laptop cooler, and new players now start on Medium visual quality.',
   'The Seed Ark’s flight chart now shows Recommended Resources for the Frost Spine and the Drowned City: what the landing platform there takes and what the flight back needs, with how much of it you already carry.',
