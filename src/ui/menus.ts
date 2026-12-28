@@ -5,6 +5,7 @@
 import './menus.css';
 import { SLOT_COUNT, deleteSave, listSaves, loadSave, type SaveData, type SaveSummary } from '../save/store';
 import { getSettings, setSettings } from '../settings';
+import { FPS_CAPS, type FpsCap } from '../render/framecap';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from '../render/quality';
 import { closeMenu, isMenuOpen, isPaused, onMenuChange, openMenu } from './state';
 import { createGlobe, type Globe, type GlobeWorld } from './globe';
@@ -54,7 +55,7 @@ function fmtDate(t: number) {
   return new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-/** Volume sliders and the graphics quality dropdown. `onQuality` lets the running game apply it live. */
+/** Volume sliders and the graphics quality and frame rate dropdowns. `onQuality` lets the running game apply it live. */
 function settingsPanel(onBack: () => void, onQuality?: (q: QualityName) => void, devPanel?: HTMLElement) {
   const card = el('div', 'rg-card');
   card.append(el('h2', '', 'Settings'));
@@ -90,6 +91,15 @@ function settingsPanel(onBack: () => void, onQuality?: (q: QualityName) => void,
   });
   row.append(sel);
   card.append(row);
+  const capRow = el('div', 'rg-row');
+  capRow.title = 'A lower cap makes the computer work less, so it runs cooler and quieter.';
+  capRow.append(el('label', '', 'Frame rate cap'));
+  const cap = el('select');
+  cap.innerHTML = FPS_CAPS.map((c) => `<option value="${c.cap}">${c.label}</option>`).join('');
+  cap.value = String(s.fpsCap);
+  cap.addEventListener('change', () => setSettings({ fpsCap: Number(cap.value) as FpsCap }));
+  capRow.append(cap);
+  card.append(capRow);
   // full screen with the keyboard lock is what lets Esc close a menu without the browser taking the mouse
   const fsRow = el('div', 'rg-row');
   fsRow.title = 'In a window, browsers take the mouse back whenever you press Esc. Full screen keeps it.';

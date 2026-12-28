@@ -100,7 +100,7 @@ export function initialQuality(urlValue: string | null): QualityName {
   } catch {
     /* storage may be blocked */
   }
-  return pick(urlValue) ?? pick(stored) ?? 'high';
+  return pick(urlValue) ?? pick(stored) ?? 'medium';
 }
 
 export function saveQuality(q: QualityName) {

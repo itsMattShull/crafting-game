@@ -1,8 +1,10 @@
 /**
- * Player settings (volume, graphics quality). Stored in localStorage, shared by every system.
+ * Player settings (volume, frame rate cap, full screen). Stored in localStorage, shared by every system.
  * Audio code should read `getSettings()` and subscribe with `onSettingsChange` to follow the sliders.
  * Quality lives in render/quality.ts; the pause menu drives it through `setQualityHandler`.
  */
+import type { FpsCap } from './render/framecap';
+
 export interface Settings {
   /** 0..1 volumes. Effective music level = master * music; effective effects level = master * sfx. */
   master: number;
@@ -14,12 +16,14 @@ export interface Settings {
    * Off by default (Matt, 2026-12-24: starting to play must not go full screen); an opt-in in Settings.
    */
   fullscreen: boolean;
+  /** Most frames drawn a second; 0 = uncapped. */
+  fpsCap: FpsCap;
 }
 
 const KEY = 'regrowth.settings.v2';
 /** v1 stored full screen on for everyone (the old default); v2 keeps its volumes but starts full screen off. */
 const OLD_KEY = 'regrowth.settings.v1';
-const DEFAULTS: Settings = { master: 0.8, music: 0.7, sfx: 0.9, fullscreen: false };
+const DEFAULTS: Settings = { master: 0.8, music: 0.7, sfx: 0.9, fullscreen: false, fpsCap: 0 };
 const listeners = new Set<(s: Settings) => void>();
 
 function load(): Settings {
@@ -33,6 +37,7 @@ function load(): Settings {
       music: num(raw.music, DEFAULTS.music),
       sfx: num(raw.sfx, DEFAULTS.sfx),
       fullscreen: typeof raw.fullscreen === 'boolean' ? raw.fullscreen : DEFAULTS.fullscreen,
+      fpsCap: raw.fpsCap === 30 || raw.fpsCap === 60 ? raw.fpsCap : DEFAULTS.fpsCap,
     };
   } catch {
     return { ...DEFAULTS };

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ZONE_IDS } from '../sim/zone';
 import { GLOBE_ZONES, zoneDirection } from './globe-zones';
+import { getSettings } from '../settings';
+import { frameLimiter } from '../render/framecap';
 
 /**
  * The start menu's planet: a turning globe drawn behind the menu, off to the right. Each zone of the game is its own
@@ -433,8 +435,10 @@ export function createGlobe(parent: HTMLElement, world: GlobeWorld, facing = 'ba
   resize();
   addEventListener('resize', resize);
   const turn = new THREE.Matrix4();
+  const due = frameLimiter();
   const tick = (now: number) => {
     raf = requestAnimationFrame(tick);
+    if (!due(now, getSettings().fpsCap)) return;
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     for (let i = 0; i < target.length; i++) uT.value[i] += (target[i] - uT.value[i]) * Math.min(1, dt * 3);
