@@ -1,3 +1,4 @@
+import { SEED_ITEMS, seedCount } from '../src/sim/seeds';
 import { describe, expect, it } from 'vitest';
 import { SIM_DT, applyCommand, createWorld, packRoom, stepWorld, worldVi } from '../src/sim/world';
 import { energyCost, energyMade, powerState } from '../src/sim/energy';
@@ -148,7 +149,7 @@ describe('compost, grass and seeds', () => {
       w.items = {};
       expect(applyCommand(w, { type: 'cutGrass', id: grass.id })).toBe(true);
       expect(w.items.fiber).toBe(1);
-      seeds += w.items.seed ?? 0;
+      seeds += seedCount(w.items);
     }
     expect(seeds / cuts).toBeGreaterThan(0.36);
     expect(seeds / cuts).toBeLessThan(0.44);
@@ -165,9 +166,9 @@ describe('compost, grass and seeds', () => {
       delete w.items.fiber;
       applyCommand(w, { type: 'cutGrass', id: grass.id, at: [3, 0, 4] });
     }
-    expect(w.items.seed ?? 0).toBe(0);
+    expect(seedCount(w.items)).toBe(0);
     expect(w.drops).toHaveLength(1);
-    expect(w.drops[0].item).toBe('seed');
+    expect(SEED_ITEMS).toContain(w.drops[0].item);
     expect(Math.hypot(w.drops[0].x - 3, w.drops[0].z - 4)).toBeLessThan(1);
   });
   it('grass gets shorter as fiber is cut and taller as it regrows', () => {

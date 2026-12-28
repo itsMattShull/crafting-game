@@ -3,6 +3,7 @@
  * `world.collected` and `cache:<id>` containers are swapped with the zone, so they start at 1 here too. Ids are
  * saved, so only ever add to the end of these lists.
  */
+import { mixSeeds } from './seeds';
 import type { CacheKind, CacheSite } from './caches';
 import { arrivalCrate } from './frost-crate';
 import type { Items } from './items';
@@ -96,9 +97,17 @@ export function frostCacheSites(seed: number): CacheSite[] {
       kind,
       ...inside(id, lx, ly, lz),
       rot: LANDMARK_BY_ID[id].rot + rot,
-      loot: { ...loot },
+      loot: mixSeeds(loot, out.length + 1, seed),
     });
   for (const [x, z, rot, kind, loot] of OUTSIDE)
-    out.push({ id: out.length + 1, kind, x, z, y: heightAt(x, z, seed), rot, loot: { ...loot } });
+    out.push({
+      id: out.length + 1,
+      kind,
+      x,
+      z,
+      y: heightAt(x, z, seed),
+      rot,
+      loot: mixSeeds(loot, out.length + 1, seed),
+    });
   return out;
 }

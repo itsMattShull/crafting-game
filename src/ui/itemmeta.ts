@@ -98,7 +98,11 @@ const ITEM_DESC: Record<string, string> = {
     'A light, strong metal. Found now and then on the ground, or made at a Workbench from dust silica and scrap metal.',
   drone: 'A spare mechanical dragonfly. Open a Drone Dock and add it: a dock holds up to 25.',
   fiber: 'Tough plant fiber, cut from Grass Spreader grass with the Shovel. Feeds the Compost Bin.',
-  seed: 'Plant one in a Grow Cell with one compost to grow food, or in a Grow Cell Mk2 or Farm Plot with one Fertilizer. Cutting grass with the Shovel sometimes drops one.',
+  seed: 'Grows Berries: with compost in a Grow Cell, with Fertilizer in a Grow Cell Mk2, or on its own in a Farm Plot. The most common seed to find in caches and cut grass.',
+  potato_seed:
+    'Grows Potatoes: with compost in a Grow Cell, with Fertilizer in a Grow Cell Mk2, or on its own in a Farm Plot. Harder to find than Berry Seeds.',
+  gourd_seed:
+    'Grows Gourds: with compost in a Grow Cell, with Fertilizer in a Grow Cell Mk2, or on its own in a Farm Plot. The rarest seed.',
   compost:
     'Rich soil from the Compost Bin. A Grow Cell needs one with every seed, and the Science Bench mixes it into Fertilizer.',
   algae:
@@ -106,7 +110,7 @@ const ITEM_DESC: Record<string, string> = {
   bacteria:
     'A living culture grown from Algae and clean water at a Science Bench. Mix it with plant fiber and compost into Fertilizer.',
   fertilizer:
-    'Rich, living Fertilizer from a Science Bench. The Grow Cell Mk2 and the Farm Plot need one with every seed instead of compost.',
+    'Rich, living Fertilizer from a Science Bench. The Grow Cell Mk2 needs one with every seed instead of compost, and building a Farm Plot takes four.',
   honey:
     'A jar of wildflower honey from a Pollinator Hive. Cook it with berries, potatoes or gourds at a Kitchen for food that fills you up more.',
   egg: 'Fresh eggs from the hens of a Hen Coop. Cook them at a Kitchen: Fried Eggs, Potato & Egg Hash or Honey Egg Custard.',

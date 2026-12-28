@@ -117,6 +117,7 @@ import {
   KITCHEN_RECIPES,
   SCIENCE_RECIPES,
   TOOLS,
+  type ItemId,
   TOOL_PATTERN_LOG,
   TOOL_UPGRADES,
   WORKBENCH_RECIPES,
@@ -129,6 +130,7 @@ import {
   PIECE_REACH,
   type ToolId,
 } from './sim/items';
+import { SEED_ITEMS, seedCount } from './sim/seeds';
 import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState, feedKey } from './sim/assembler';
 import {
   ANY_STOCK,
@@ -959,7 +961,7 @@ let selected: PieceType = (params.get('piece') as PieceType) ?? 'room';
 let variant = Number(params.get('variant') ?? 0);
 let freeRot = 0;
 let placement: Placement | null = null;
-// machines tab: a family (Grass Spreader, Grow Cell, ...), its level, and the crop a Grow Cell will be planted with
+// machines tab: a family (Grass Spreader, Grow Cell, ...) and its level
 let famIdx = Math.max(
   0,
   MACHINE_FAMILIES.findIndex((f) => f.family === params.get('machine')),
@@ -967,7 +969,6 @@ let famIdx = Math.max(
 let levelIdx = 0;
 let machineRot = 0;
 let machinePlacement: MachinePlacement | null = null;
-let cropPick: CropKind = 'berry';
 const machineType = () => {
   const f = MACHINE_FAMILIES[famIdx];
   return f.types[Math.min(levelIdx, f.types.length - 1)];
@@ -1078,7 +1079,7 @@ function checkUnlocks() {
   if (viSeen !== null && vi > viSeen && params.get('unlock') !== 'all' && !world.free) {
     // blueprints brought from a zone already left are not announced again
     const kept = world.blueprints ?? [];
-    const fresh = unlockedBetween(viSeen, vi).filter((r) => !kept.includes(r.key));
+    const fresh = unlockedBetween(viSeen, vi).filter((r) => r.frostGate || !kept.includes(r.key));
     const crafts = craftsUnlockedBetween(viSeen, vi).filter((r) => !kept.includes(r.id));
     if (fresh.length || crafts.length) {
       unlockPopup.show(fresh, vi, crafts);
@@ -1987,7 +1988,7 @@ const crafterUI = createCrafterUI(document.body, {
       id: k,
       out: k,
       label: `Plant ${CROP_LABEL[k]}`,
-      cost: plantCost(m.type),
+      cost: plantCost(m.type, k),
       verb: 'Plant',
       blocked: full
         ? one
@@ -1996,7 +1997,7 @@ const crafterUI = createCrafterUI(document.body, {
         : undefined,
     }));
     const power = usesEnergy(m.type) && !m.working ? " · no power: the zone's machines need more energy" : '';
-    const feed = g.feed === 'fertilizer' ? 'a Fertilizer' : 'a scoop of compost';
+    const needs = `a seed${g.feed === 'fertilizer' ? ' and a Fertilizer' : g.feed ? ' and a scoop of compost' : ''}`;
     const harvest = ripe.length
       ? [
           {
@@ -2016,8 +2017,8 @@ const crafterUI = createCrafterUI(document.body, {
           ? 'Harvest it to plant again'
           : m.crop
             ? 'Come back when it is ripe'
-            : `A seed and ${feed} plant one crop`
-        : `A seed and ${feed} plant a bed · each bed gives ${g.yield[0]} to ${g.yield[1]} food`,
+            : `Pick a crop: it takes ${needs}`
+        : `Pick a crop for the next bed: it takes ${needs} · each bed gives ${g.yield[0]} to ${g.yield[1]} food`,
       status: beds.map((c) => bedLine(c, g)).join(' · ') + power,
       options: [...harvest, ...(ripe.length && full ? [] : plant)],
     };
@@ -2454,12 +2455,11 @@ addEventListener('keydown', (e) => {
     } else if (m && opensSlots(m)) {
       openMachineSlots(m);
     } else if (m && isGrowCell(m.type)) {
-      // E is the quick way: harvest what is ripe, else plant the picked crop in the next empty bed
-      let err: string | null = null;
-      const beds = bedsOf(m);
-      if (beds.some((c) => c && cropStage(c.growth).ripe)) err = harvestCell(m);
-      else if (beds.some((c) => !c)) err = plantCell(m, cropPick);
-      if (err) toast(err);
+      // E harvests what is ripe; otherwise it opens the screen, where the player picks what to plant
+      if (bedsOf(m).some((c) => c && cropStage(c.growth).ripe)) {
+        const err = harvestCell(m);
+        if (err) toast(err);
+      } else crafterUI.open(m.id, MACHINE_DATA[m.type].label);
     } else {
       const g = groundAim();
       if (g && g.kind === 'drop') tryGather(g);
@@ -2470,9 +2470,7 @@ addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (e.code === 'KeyC') {
-    cropPick = CROP_KINDS[(CROP_KINDS.indexOf(cropPick) + 1) % CROP_KINDS.length];
-  } else if (m) {
+  if (m) {
     if (e.code === 'KeyU') {
       const next = RECIPE_BY_KEY.get(`machine:${levelOf(m.type, 1)}`);
       const why =
@@ -2672,20 +2670,21 @@ function nearbyMarksFor(src: Placed, bad: boolean): Mark[] {
 }
 /** Plant `crop` in a Grow Cell from the pack or the lockers next to it; returns an error, or null. */
 function plantCell(m: Machine, crop: CropKind): string | null {
-  cropPick = crop;
-  if (!applyCommand(world, { type: 'plantCrop', id: m.id, crop }))
-    return `Planting needs 1 seed and 1 ${growerOf(m.type)?.feed === 'fertilizer' ? 'Fertilizer' : 'compost'}, in your backpack or in storage next to the ${MACHINE_DATA[m.type].label}`;
+  if (!applyCommand(world, { type: 'plantCrop', id: m.id, crop })) {
+    const needs = Object.keys(plantCost(m.type, crop)).map((id) => `1 ${ITEMS[id as ItemId].label}`);
+    return `Planting needs ${needs.join(' and ')}, in your backpack or in storage next to the ${MACHINE_DATA[m.type].label}`;
+  }
   audio.play('seed-plant', { pos: [m.x, m.y + 0.5, m.z] });
   return null;
 }
 /** Harvest a ripe Grow Cell into the pack (or a locker next to it); returns an error, or null. */
 function harvestCell(m: Machine): string | null {
-  const seeds = (world.items.seed ?? 0) + (nearbyItems(world, m.id).seed ?? 0);
+  const held = () => seedCount(world.items) + seedCount(nearbyItems(world, m.id));
+  const seeds = held();
   if (!applyCommand(world, { type: 'harvest', id: m.id }))
     return 'Your backpack and the storage next to it are full';
   audio.play('pickup-small', { pos: [m.x, m.y + 0.5, m.z] });
-  if ((world.items.seed ?? 0) + (nearbyItems(world, m.id).seed ?? 0) > seeds)
-    toast('Harvested, and you saved a seed', 'good');
+  if (held() > seeds) toast('Harvested, and you saved a seed', 'good');
   return null;
 }
 /** One bed's state in a line: empty, growing (stage and time left) or ripe. */
@@ -2733,13 +2732,16 @@ function tryCutGrass(): boolean {
   audio.play('dig-stroke', { pos: [hx, hy + 0.1, hz] });
   cutting = window.setTimeout(() => {
     cutting = 0;
-    const seeds = world.items.seed ?? 0;
+    const seeds = SEED_ITEMS.map((id) => world.items[id] ?? 0);
     const drops = world.drops.length;
     if (applyCommand(world, { type: 'cutGrass', id: m.id, at: [hx, hy, hz] })) {
       audio.play('pickup-small', { pos: [hx, hy + 0.2, hz] });
       if (world.drops.length > drops)
         toast('+1 Plant Fiber. Your backpack is full, so a seed is on the ground', 'warn');
-      else toast((world.items.seed ?? 0) > seeds ? '+1 Plant Fiber · +1 Seed' : '+1 Plant Fiber', 'good');
+      else {
+        const got = SEED_ITEMS.find((id, i) => (world.items[id] ?? 0) > seeds[i]) as ItemId | undefined;
+        toast(got ? `+1 Plant Fiber · +1 ${ITEMS[got].label.slice(0, -1)}` : '+1 Plant Fiber', 'good');
+      }
     }
   }, 600 * digScale);
   return true;
@@ -3222,7 +3224,7 @@ function machineText(m: Machine | null): string {
     const beds = bedsOf(m);
     if (beds.length > 1 || m.crop) parts.push(beds.map((c) => bedLine(c, grower)).join(' · '));
     if (beds.some((c) => c && cropStage(c.growth).ripe)) parts.push('E harvest');
-    else if (beds.some((c) => !c)) parts.push(`E plant ${cropPick} · C change crop · click to open`);
+    else if (beds.some((c) => !c)) parts.push('E or click to choose a crop');
   }
   if (d.family === 'workbench') parts.push('Left click to craft');
   if (d.family === 'menders_bench') parts.push('Left click to upgrade');
@@ -3281,7 +3283,7 @@ function hiveStatus(m: Machine): string {
   const box = world.containers[`machine:${m.id}`] ?? {};
   const spread = Math.round(((m.meadow ?? 0) / MEADOW_SECONDS) * 100);
   const seeds =
-    (box.seed ?? 0) >= HIVE_SEED_CAP
+    seedCount(box) >= HIVE_SEED_CAP
       ? 'Seeds full'
       : `next Seed in ${Math.max(1, Math.ceil(HIVE_SEED_SECONDS - (m.progress ?? 0)))}s`;
   const honey =

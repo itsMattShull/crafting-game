@@ -136,15 +136,15 @@ export interface GrowerDef {
   beds: number;
   /** growth speed against the Grow Cell */
   speed: number;
-  /** what each planting takes besides a seed */
-  feed: 'compost' | 'fertilizer';
+  /** what each planting takes besides a seed; the Farm Plot takes only the seed (Matt, 2026-12-28) */
+  feed?: 'compost' | 'fertilizer';
   /** food per harvest of one bed, lowest and highest */
   yield: [number, number];
 }
 export const GROWERS: Record<string, GrowerDef> = {
   grow_cell: { beds: 1, speed: 1, feed: 'compost', yield: [1, 1] },
   grow_cell_mk2: { beds: 2, speed: 1.3, feed: 'fertilizer', yield: [2, 3] },
-  farm_plot: { beds: 4, speed: 1.3, feed: 'fertilizer', yield: [2, 3] },
+  farm_plot: { beds: 4, speed: 1.3, yield: [2, 3] },
 };
 export const growerOf = (t: MachineType): GrowerDef | undefined => GROWERS[MACHINE_DATA[t]?.family];
 export const isGrowCell = (t: MachineType) => !!growerOf(t);
