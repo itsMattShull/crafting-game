@@ -5,6 +5,7 @@
  */
 export const UPDATES: string[] = [
   'The Frost Spine and the Drowned City now have buried caches for the Terra Scanner to find. Digging them up takes a better Shovel from the Mender’s Bench: the Cobalt Blade in the Frost Spine, and in the Drowned City the new Titanium Edge, offered at the bench from the Frost Spine on.',
+  'The Seed Ark no longer asks for free backpack slots before flying to the Frost Spine or the Drowned City: you can leave with a full pack, and what the arrival crate holds stays in it until you have room.',
   'The dirt in Farm Plots and Grow Cells no longer flickers, and neither does the trim on the Lithium Battery and Terra Scanner.',
   'Fixed tools switching by themselves or flickering between the Shovel and empty hands, often just after closing a menu: a sideways, bouncing or still spinning mouse wheel no longer changes what you hold.',
   'Animals no longer walk through walls, machines or scenery: they go round, and come into buildings only by the doors, which open for them.',

@@ -1000,7 +1000,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       return true;
     }
     case 'launchArk': {
-      if (!canLaunch(state, cmd.to, inventorySlots(state.player))) return false;
+      if (!canLaunch(state, cmd.to)) return false;
       const t = travelState(state);
       t.pending = zoneOf(state);
       t.ark = cmd.to;

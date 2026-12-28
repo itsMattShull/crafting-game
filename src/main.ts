@@ -1403,7 +1403,7 @@ const travelScreen = createTravelScreen({
       here: zone,
       dest,
       courses: openCourses(world),
-      checks: launchChecks(world, dest, inventorySlots(world.player)),
+      checks: launchChecks(world, dest),
       refit:
         t.flights > 0 && t.spent
           ? rowsOf(REFIT_COST, t.refit, (id) => (world.items[id] ?? 0) + (hold[id] ?? 0))
@@ -1439,7 +1439,7 @@ const travelScreen = createTravelScreen({
   },
   openHold: () => containerUI.open(ARK_HOLD, 'Seed Ark hold'),
   launch: (to) => {
-    if (canLaunch(world, to, inventorySlots(world.player))) arkScene.launch(to);
+    if (canLaunch(world, to)) arkScene.launch(to);
   },
 });
 /** A flight's cinematic takes over the screen: no menus, no HUD, no control. */
