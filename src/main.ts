@@ -180,6 +180,7 @@ import {
   ARK_HOLD_SLOTS,
   PLATFORM_COST,
   REFIT_COST,
+  recommendedFor,
   arkHere,
   arkSpot,
   drownedVisited,
@@ -1418,6 +1419,7 @@ const travelScreen = createTravelScreen({
         t.flights > 0 && t.spent
           ? rowsOf(REFIT_COST, t.refit, (id) => (world.items[id] ?? 0) + (hold[id] ?? 0))
           : null,
+      recommended: recommendedFor(world, dest),
       holdUsed: slotsUsed(hold),
       holdSlots: ARK_HOLD_SLOTS,
       arkHere: arkHere(world),

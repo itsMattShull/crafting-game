@@ -1546,6 +1546,53 @@ body.perf-detail #hud #stats {
   padding: 4px 0;
   font: 15px system-ui;
 }
+.tc-bring {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  justify-content: center;
+}
+.tc-group h4 {
+  margin: 0 0 6px;
+  text-align: center;
+  font: 600 13px system-ui;
+  opacity: 0.75;
+}
+.tc-bring .ark-mats {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.tc-bring .ark-mat {
+  width: 72px;
+  padding: 6px 2px;
+}
+.tc-bring .ark-mat .ic {
+  width: 40px;
+  height: 40px;
+}
+@media (max-height: 860px) {
+  .travel .lore-panel {
+    padding-top: 18px;
+    padding-bottom: 14px;
+  }
+  .travel .tc-map {
+    max-height: 22vh;
+    margin: 6px 0;
+  }
+  .travel .lore-panel h3 {
+    margin: 8px 0 4px;
+  }
+  .tc-bring .ark-mat .ic {
+    width: 30px;
+    height: 30px;
+  }
+  .travel .tc-actions {
+    margin-top: 6px;
+  }
+  .travel .lore-hint {
+    margin-top: 4px;
+  }
+}
 .tc-actions {
   display: grid;
   grid-template-columns: 1fr 1.6fr;

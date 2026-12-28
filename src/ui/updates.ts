@@ -5,6 +5,7 @@
  */
 export const UPDATES: string[] = [
   'Settings has a new Frame rate cap (30, 60 or Uncapped) to keep a warm laptop cooler, and new players now start on Medium visual quality.',
+  'The Seed Ark’s flight chart now shows Recommended Resources for the Frost Spine and the Drowned City: what the landing platform there takes and what the flight back needs, with how much of it you already carry.',
   'The Breather Mk2 is now made only in the Drowned City, at the Mender’s Bench from a Breather, Copper Cable and Latex. If you already have one, you keep it.',
   "There are now Berry, Potato and Gourd Seeds, with the better food's seeds rarer in caches and cut grass (the seeds you had are Berry Seeds). Press E on a Grow Cell or Farm Plot to pick what to plant.",
   'The Farm Plot now unlocks at 2 MVi in the Frost Spine, takes 4 Fertilizer to build and needs only a seed to plant. Farm Plots you already built stay.',

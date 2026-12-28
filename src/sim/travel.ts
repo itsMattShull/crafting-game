@@ -146,6 +146,42 @@ export function launchChecks(
 export const canLaunch = (w: Parameters<typeof launchChecks>[0], to: ZoneId, packSlots: number): boolean =>
   launchChecks(w, to, packSlots).every((c) => c.ok);
 
+// ---- what to bring ------------------------------------------------------------------------------
+
+export interface BringRow {
+  id: string;
+  need: number;
+  /** how many of them the pack and the hold already have to spare, up to `need` */
+  have: number;
+}
+
+/**
+ * The chart's "Recommended Resources" for a place where the Ark needs a platform: what that platform still takes
+ * (empty once built) and the refit for the flight back. Null anywhere else. Each material is counted once: the
+ * refit for this departure is set aside first, then the platform, and the flight back gets what is left.
+ */
+export function recommendedFor(
+  w: TravelWorld & { items: Items; containers: Record<string, Items> },
+  to: ZoneId,
+): { platform: BringRow[]; back: BringRow[] } | null {
+  const site = PLATFORM_SITES[to];
+  if (!site) return null;
+  const t = travelOf(w);
+  const stock: Items = { ...w.containers[ARK_HOLD] };
+  for (const [k, n] of Object.entries(w.items)) stock[k] = (stock[k] ?? 0) + n;
+  const setAside = (cost: Items): BringRow[] =>
+    Object.entries(cost).map(([id, need]) => {
+      const have = Math.min(need, stock[id] ?? 0);
+      stock[id] = (stock[id] ?? 0) - have;
+      return { id, need, have };
+    });
+  if (t.flights > 0 && t.spent) setAside(missingOf(REFIT_COST, t.refit));
+  return {
+    platform: setAside(missingOf(site.cost, platformOf(t, to).delivered)),
+    back: setAside(REFIT_COST),
+  };
+}
+
 // ---- where the Ark stands -----------------------------------------------------------------------
 
 /** Top of a landing deck above the ground it is built on (the launch platform, Warden 1's deck and yours). */
