@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'You now have to walk up to things: machines and lockers open and can be taken apart from about 3 m, and the Reclaimer reaches 4 m (6 m with the Long Lens). Look at a machine from further off and it says to move closer.',
   'Glimmer and the Puffram now belong to the Frost Spine: the Glimmer Nest, Shearing Shed and Fleece Rug are offered from there on, not in the Dust Basin. Ones you already built stay.',
   'New Drone Dock at 2 MVi: mechanical dragonflies carry what your machines make to the lockers you choose, and keep Assemblers and Compost Bins supplied. Switch on "Drones collect" on a machine, set what a locker holds, and add up to 25 drones to a dock.',
   'A later zone’s things now stay out of the menus until you are there: in the Dust Basin that means no Wind Turbine, Grapple or cold and diving gear, even after you have visited.',
