@@ -353,10 +353,31 @@ out.algae_tower_2 = built(
   ['anim_bubbles', 'anim_lamp'],
 );
 
+// the Drone Dock and its Mk2 (Matt, 2026-12-27): art/tools/mach_drones.py
+out.drone_dock = built(
+  'mach_drone_dock',
+  'drone_dock',
+  1,
+  'Drone Dock',
+  'logistics',
+  [2.3, 2.54, 1.9, 0, 0],
+  ['anim_scan'],
+);
+out.drone_dock_2 = built(
+  'mach_drone_dock_2',
+  'drone_dock',
+  2,
+  'Drone Dock Mk2',
+  'logistics',
+  [2.3, 2.54, 2.05, 0, 0],
+  ['anim_scan'],
+);
+
 for (const id of [
   'grass_5',
   'flower_5',
   'algae_tower_2',
+  'drone_dock_2',
   'drain_pump',
   'drain_pump_2',
   'air_bell',

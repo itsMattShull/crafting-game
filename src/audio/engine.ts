@@ -46,6 +46,7 @@ const PRELOAD = [
   'alert-critical',
   'reclaim-beam',
   'bee-buzz',
+  'drone-whirr',
   'hopper-chirp',
   'hopper-hop',
   'hen-cluck',

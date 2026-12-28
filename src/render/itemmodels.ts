@@ -1089,6 +1089,52 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
         );
     return out.map(([k, g]) => [k, xf(g, [0, 0.14, 0], [0.5, 0.7, 0.3])]);
   },
+  drone: () => {
+    // a little mechanical dragonfly: teal-armoured thorax, camera head, jointed tail and two pairs of trussed wings
+    const out: [string, THREE.BufferGeometry][] = [
+      ['darkMetal', new THREE.BoxGeometry(0.07, 0.065, 0.11)],
+      ['suitTeal', new THREE.BoxGeometry(0.082, 0.025, 0.085).translate(0, 0.036, 0)],
+      ['darkMetal', new THREE.BoxGeometry(0.06, 0.052, 0.045).translate(0, 0.004, 0.08)],
+      [
+        'steel',
+        new THREE.CylinderGeometry(0.022, 0.022, 0.018, 16).rotateX(Math.PI / 2).translate(0, 0.004, 0.108),
+      ],
+      ['glowCyan', new THREE.SphereGeometry(0.012, 12, 8).translate(0, 0.004, 0.118)],
+    ];
+    for (let i = 0; i < 5; i++)
+      out.push([
+        i % 2 ? 'steel' : 'suitTeal',
+        new THREE.BoxGeometry(0.034 - i * 0.004, 0.03 - i * 0.003, 0.028).translate(
+          0,
+          i * 0.004,
+          -0.072 - i * 0.033,
+        ),
+      ]);
+    for (const s of [-1, 1]) {
+      for (const [z, sweep] of [
+        [0.028, -0.12],
+        [-0.022, 0.3],
+      ]) {
+        const wing = (g: THREE.BufferGeometry) =>
+          g
+            .translate(s * 0.11, 0, 0)
+            .rotateY(sweep * s)
+            .rotateZ(0.2 * s)
+            .translate(s * 0.03, 0.045, z);
+        out.push(
+          ['steel', wing(new THREE.BoxGeometry(0.2, 0.006, 0.007).translate(0, 0, 0.018))],
+          ['bottle', wing(new THREE.BoxGeometry(0.2, 0.002, 0.034))],
+          ['darkMetal', wing(new THREE.BoxGeometry(0.2, 0.004, 0.004).translate(0, 0, -0.018))],
+        );
+      }
+      for (const z of [-0.03, 0.035])
+        out.push([
+          'steel',
+          new THREE.CylinderGeometry(0.005, 0.004, 0.085, 6).rotateZ(s * 0.5).translate(s * 0.052, -0.062, z),
+        ]);
+    }
+    return out.map(([k, g]) => [k, xf(g, [0, 0.13, 0], [0.25, 0.75, 0], 1.25)]);
+  },
   rinse_tonic: () => [
     ['latex', new THREE.CylinderGeometry(0.02, 0.02, 0.02, 12).translate(0, 0.01, 0)],
     ['algaeTeal', new THREE.SphereGeometry(0.078, 28, 18).scale(1, 1.05, 1).translate(0, 0.085, 0)],

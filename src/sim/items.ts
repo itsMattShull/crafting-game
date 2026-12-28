@@ -28,7 +28,8 @@ export type ItemId =
   | 'float_foam'
   | 'copper_cable'
   | 'latex'
-  | 'memory_core';
+  | 'memory_core'
+  | 'drone';
 
 export interface ItemDef {
   label: string;
@@ -75,6 +76,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   copper_cable: { label: 'Copper Cable', color: '#d98a4e', glyph: 'Cu' },
   latex: { label: 'Latex', color: '#efe6c9', glyph: 'Lx' },
   memory_core: { label: 'Memory Core', color: '#8d7cf0', glyph: 'Mc' },
+  drone: { label: 'Drone', color: '#2f8f96', glyph: 'Dr' },
 };
 export const ITEM_ORDER = Object.keys(ITEMS) as ItemId[];
 
@@ -206,6 +208,13 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   { id: 'circuit', cost: { scrap: 1, silica: 1, alloy: 1 }, station: 'workbench' },
   { id: 'cell', cost: { alloy: 1, clay: 1, silica: 1 }, station: 'workbench' },
   { id: 'polymer', cost: { clay: 2 }, station: 'workbench' },
+  // a spare dragonfly for a Drone Dock (Matt, 2026-12-27)
+  {
+    id: 'drone',
+    cost: { alloy: 2, circuit: 1, cell: 1, polymer: 1 },
+    station: 'workbench',
+    unlock: 2_000_000,
+  },
   { id: 'oxygen_canister', cost: { alloy: 1, cell: 1 }, station: 'workbench' },
   // water crystals melt down into drinking water (Matt, 2026-12-16)
   { id: 'water_flask', cost: { water_crystal: 2 }, station: 'workbench' },

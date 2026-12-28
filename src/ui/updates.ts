@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'New Drone Dock at 2 MVi: mechanical dragonflies carry what your machines make to the lockers you choose, and keep Assemblers and Compost Bins supplied. Switch on "Drones collect" on a machine, set what a locker holds, and add up to 25 drones to a dock.',
   'A later zone’s things now stay out of the menus until you are there: in the Dust Basin that means no Wind Turbine, Grapple or cold and diving gear, even after you have visited.',
   'The Assembler now reaches much further: it takes materials from Storage lockers and Extractors within about 3 m of it, four times the area it covered before.',
   'Restoring is much faster: every machine that adds Air, Water, Soil or Life, Extractors included, now adds four times as much as before.',

@@ -48,6 +48,7 @@ import { itemStandIns } from './render/itemmodels';
 import { warmEverything } from './render/warmup';
 import { BeaconRenderer } from './render/beacons';
 import { DecorRenderer, lampPosition } from './render/decor';
+import { DroneRenderer, droneStandIns } from './render/drones';
 import { bedSpawn, currentBed, isBed } from './sim/bed';
 import { beaconColor, beaconName, compassMarkers, isBeacon } from './sim/beacons';
 import { createCompass } from './ui/compass';
@@ -110,6 +111,7 @@ import { CacheRenderer } from './render/caches';
 import { BagRenderer } from './render/bags';
 import { Viewmodel } from './render/viewmodel';
 import {
+  ITEMS,
   CRAFT_RECIPES,
   MENDER_RECIPES,
   KITCHEN_RECIPES,
@@ -124,7 +126,17 @@ import {
   toolStats,
   type ToolId,
 } from './sim/items';
-import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from './sim/assembler';
+import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState, feedKey } from './sim/assembler';
+import {
+  ANY_STOCK,
+  DRONES_MAX,
+  DRONES_WITH_DOCK,
+  DRONE_CARRY,
+  canCollect,
+  droneCount,
+  idleDrones,
+  isDroneDock,
+} from './sim/drones';
 import { isScanner, scanReport, sweepDone } from './sim/scanner';
 import { createScannerPanel, scanSummary } from './ui/scanner';
 import { updateRipples } from './render/ripples';
@@ -189,6 +201,8 @@ import { createColdFx } from './ui/coldfx';
 import { coldRate, isHeated, isHeater, isNight, zoneSurge } from './sim/cold';
 import { Grapple, type GrappleTarget } from './render/grapple';
 import {
+  partUnlocked,
+  dronesGrounded,
   FixedStepper,
   SIM_DT,
   addStarterBase,
@@ -553,6 +567,8 @@ scene.add(machines.group);
 const beaconLights = new BeaconRenderer();
 scene.add(beaconLights.group);
 const decor = new DecorRenderer();
+const drones = new DroneRenderer();
+scene.add(drones.group);
 const crops = new CropVisuals();
 const mist = new Mist();
 scene.add(mist.points);
@@ -1486,6 +1502,104 @@ const arkConsole = createArkConsole({
   },
   board: () => travelScreen.openChart(),
 });
+function baseMachineInfo(k: string): MachineInfo | null {
+  if (k.startsWith('bag:')) {
+    const n = slotsUsed(world.containers[k] ?? {});
+    const room = inventorySlots(world.player) - slotsUsed(world.items, world.inventory);
+    return {
+      status:
+        room > 0
+          ? `What you were carrying when you blacked out · ${n} item${n === 1 ? '' : 's'} left`
+          : `Your backpack is full · ${n} item${n === 1 ? '' : 's'} still in the bag`,
+    };
+  }
+  if (k.startsWith('satchel:') && companions) return { status: companions.satchelStatus() };
+  const m = machineOfKey(k);
+  const theirs = m && companions?.machineStatus(m);
+  if (theirs) return { status: theirs };
+  if (m && isPetNest(m.type))
+    return {
+      status: nestStatus(m),
+      actions: [
+        {
+          id: 'treat',
+          label: 'Give a berry treat',
+          disabled: !world.pet || world.pet.boost > 0 || (world.inventory.berry ?? 0) < 1,
+        },
+        { id: 'rename', label: 'Rename' },
+      ],
+    };
+  if (
+    !m ||
+    (!isExtractor(m) &&
+      !isCompost(m) &&
+      !isCondenser(m) &&
+      !isDestroyer(m) &&
+      !isHive(m) &&
+      !isCoop(m) &&
+      !isAlgae(m) &&
+      !isAssembler(m))
+  )
+    return null;
+  if (isAssembler(m)) return assemblerInfo(m);
+  if (isDestroyer(m)) {
+    const n = slotsUsed(world.containers[k] ?? {});
+    return {
+      status: !m.working
+        ? "No power: the zone's machines need more energy than its generators make"
+        : n === 0
+          ? m.autoDestroy
+            ? `Put in things you don't need: they are destroyed when all ${DESTROYER_SLOTS} slots are full`
+            : "Put in things you don't need, then press Destroy"
+          : `${n} of ${DESTROYER_SLOTS} slots full · Destroy removes them for good`,
+      actions: [{ id: 'destroy', label: 'Destroy', danger: true, disabled: !m.working || n === 0 }],
+      toggles: [{ id: 'auto', label: 'Destroy when full', on: !!m.autoDestroy }],
+    };
+  }
+  const lvl = levelOfMachine(m);
+  if (m.frozen) return { status: FROZEN_STATUS };
+  if (!m.working)
+    return { status: "No power: the zone's machines need more energy than its generators make" };
+  if (isHive(m)) return { status: hiveStatus(m) };
+  if (isCoop(m)) return { status: coopStatus(m) };
+  if (isAlgae(m)) return { status: algaeStatus(m) };
+  if (isCondenser(m)) {
+    const full = (m.progress ?? 0) >= CONDENSER_SECONDS;
+    return {
+      status: full
+        ? 'Full: take a flask out to keep condensing'
+        : `Condensing water · next flask in ${Math.max(0, Math.ceil(CONDENSER_SECONDS - (m.progress ?? 0)))}s`,
+    };
+  }
+  if (isCompost(m)) {
+    const fiber = world.containers[k]?.fiber ?? 0;
+    return {
+      status:
+        fiber < FIBER_PER_COMPOST
+          ? `Put in ${FIBER_PER_COMPOST} plant fiber to make 1 compost`
+          : `Composting · ${Math.max(0, Math.ceil(COMPOST_SECONDS - (m.progress ?? 0)))}s to the next compost`,
+    };
+  }
+  const period = EXTRACTOR_SECONDS[lvl - 1];
+  const full = (m.progress ?? 0) >= period;
+  const next = extractorOutput(m, world.seed);
+  const glass = extractChoices(m, world.seed).includes('sea_glass');
+  const what =
+    lvl >= 3
+      ? itemMeta(next).label
+      : lvl === 2
+        ? `mostly Scrap Metal${glass ? ', some Sea Glass' : ''}`
+        : `random basic resources${glass ? ' and Sea Glass' : ''}`;
+  return {
+    status: full
+      ? `Full: take something out to keep digging`
+      : `Digging ${what} · next in ${Math.max(0, Math.ceil(period - (m.progress ?? 0)))}s`,
+    choices:
+      lvl >= 3
+        ? extractChoices(m, world.seed).map((id) => ({ id, label: itemMeta(id).label, on: next === id }))
+        : undefined,
+  };
+}
 const containerUI = createContainerUI(document.body, {
   pack: packItems,
   packSlots: () => inventorySlots(world.player),
@@ -1500,7 +1614,11 @@ const containerUI = createContainerUI(document.body, {
     return ok;
   },
   put: (k, id) => {
-    const ok = applyCommand(world, { type: 'transfer', container: k, id, dir: 'put' });
+    const m = machineOfKey(k);
+    const ok =
+      m && isDroneDock(m)
+        ? applyCommand(world, { type: 'loadDrone', id: m.id })
+        : applyCommand(world, { type: 'transfer', container: k, id, dir: 'put' });
     if (ok) audio.play('place-item', { volume: 0.45, jitter: 0.06 });
     return ok;
   },
@@ -1516,6 +1634,7 @@ const containerUI = createContainerUI(document.body, {
     if (containerAccepts(world, k, id)) return null;
     if (k.startsWith('bag:')) return 'Nothing goes back in: take your things out of the bag';
     const m = machineOfKey(k);
+    if (m && isDroneDock(m)) return id === 'drone' ? null : 'Only drones go in the Drone Dock';
     if (m && isPetNest(m.type)) return `${petName(world)} fills its nest: take things out`;
     const theirs = m && companions?.refuse(m);
     if (theirs) return theirs;
@@ -1528,107 +1647,12 @@ const containerUI = createContainerUI(document.body, {
     if (m && isAssembler(m)) return 'The Assembler takes what it needs from the storage around it';
     return 'The Extractor fills itself: take things out';
   },
-  machineInfo: (k) => {
-    if (k.startsWith('bag:')) {
-      const n = slotsUsed(world.containers[k] ?? {});
-      const room = inventorySlots(world.player) - slotsUsed(world.items, world.inventory);
-      return {
-        status:
-          room > 0
-            ? `What you were carrying when you blacked out · ${n} item${n === 1 ? '' : 's'} left`
-            : `Your backpack is full · ${n} item${n === 1 ? '' : 's'} still in the bag`,
-      };
-    }
-    if (k.startsWith('satchel:') && companions) return { status: companions.satchelStatus() };
-    const m = machineOfKey(k);
-    const theirs = m && companions?.machineStatus(m);
-    if (theirs) return { status: theirs };
-    if (m && isPetNest(m.type))
-      return {
-        status: nestStatus(m),
-        actions: [
-          {
-            id: 'treat',
-            label: 'Give a berry treat',
-            disabled: !world.pet || world.pet.boost > 0 || (world.inventory.berry ?? 0) < 1,
-          },
-          { id: 'rename', label: 'Rename' },
-        ],
-      };
-    if (
-      !m ||
-      (!isExtractor(m) &&
-        !isCompost(m) &&
-        !isCondenser(m) &&
-        !isDestroyer(m) &&
-        !isHive(m) &&
-        !isCoop(m) &&
-        !isAlgae(m) &&
-        !isAssembler(m))
-    )
-      return null;
-    if (isAssembler(m)) return assemblerInfo(m);
-    if (isDestroyer(m)) {
-      const n = slotsUsed(world.containers[k] ?? {});
-      return {
-        status: !m.working
-          ? "No power: the zone's machines need more energy than its generators make"
-          : n === 0
-            ? m.autoDestroy
-              ? `Put in things you don't need: they are destroyed when all ${DESTROYER_SLOTS} slots are full`
-              : "Put in things you don't need, then press Destroy"
-            : `${n} of ${DESTROYER_SLOTS} slots full · Destroy removes them for good`,
-        actions: [{ id: 'destroy', label: 'Destroy', danger: true, disabled: !m.working || n === 0 }],
-        toggles: [{ id: 'auto', label: 'Destroy when full', on: !!m.autoDestroy }],
-      };
-    }
-    const lvl = levelOfMachine(m);
-    if (m.frozen) return { status: FROZEN_STATUS };
-    if (!m.working)
-      return { status: "No power: the zone's machines need more energy than its generators make" };
-    if (isHive(m)) return { status: hiveStatus(m) };
-    if (isCoop(m)) return { status: coopStatus(m) };
-    if (isAlgae(m)) return { status: algaeStatus(m) };
-    if (isCondenser(m)) {
-      const full = (m.progress ?? 0) >= CONDENSER_SECONDS;
-      return {
-        status: full
-          ? 'Full: take a flask out to keep condensing'
-          : `Condensing water · next flask in ${Math.max(0, Math.ceil(CONDENSER_SECONDS - (m.progress ?? 0)))}s`,
-      };
-    }
-    if (isCompost(m)) {
-      const fiber = world.containers[k]?.fiber ?? 0;
-      return {
-        status:
-          fiber < FIBER_PER_COMPOST
-            ? `Put in ${FIBER_PER_COMPOST} plant fiber to make 1 compost`
-            : `Composting · ${Math.max(0, Math.ceil(COMPOST_SECONDS - (m.progress ?? 0)))}s to the next compost`,
-      };
-    }
-    const period = EXTRACTOR_SECONDS[lvl - 1];
-    const full = (m.progress ?? 0) >= period;
-    const next = extractorOutput(m, world.seed);
-    const glass = extractChoices(m, world.seed).includes('sea_glass');
-    const what =
-      lvl >= 3
-        ? itemMeta(next).label
-        : lvl === 2
-          ? `mostly Scrap Metal${glass ? ', some Sea Glass' : ''}`
-          : `random basic resources${glass ? ' and Sea Glass' : ''}`;
-    return {
-      status: full
-        ? `Full: take something out to keep digging`
-        : `Digging ${what} · next in ${Math.max(0, Math.ceil(period - (m.progress ?? 0)))}s`,
-      choices:
-        lvl >= 3
-          ? extractChoices(m, world.seed).map((id) => ({ id, label: itemMeta(id).label, on: next === id }))
-          : undefined,
-    };
-  },
+  machineInfo: (k) => withDrones(k, baseMachineInfo(k)),
   choose: (k, id) => {
     const m = machineOfKey(k);
-    if (m && isAssembler(m))
+    if (m && isStorage(m))
+      applyCommand(world, { type: 'setStock', id: m.id, item: id === 'none' ? null : id });
+    else if (m && isAssembler(m))
       // picking the part it is already making stops it
       applyCommand(world, { type: 'setAssembler', id: m.id, item: m.choice === id ? null : id });
     else if (m) applyCommand(world, { type: 'setExtractorChoice', id: m.id, item: id });
@@ -1636,6 +1660,9 @@ const containerUI = createContainerUI(document.body, {
   act: (k, id) => {
     const m = machineOfKey(k);
     if (m && id === 'destroy') applyCommand(world, { type: 'destroyItems', id: m.id });
+    if (m && (id === 'drone-add' || id === 'drone-all'))
+      applyCommand(world, { type: 'loadDrone', id: m.id, all: id === 'drone-all' });
+    if (m && id === 'drone-take') applyCommand(world, { type: 'unloadDrone', id: m.id });
     if (m && id === 'treat' && applyCommand(world, { type: 'petTreat' }))
       audio.play('glimmer-warble', { pos: [m.x, m.y + 0.4, m.z], volume: 0.6 });
     if (m && id === 'rename') {
@@ -1646,6 +1673,7 @@ const containerUI = createContainerUI(document.body, {
   toggle: (k, id, on) => {
     const m = machineOfKey(k);
     if (m && id === 'auto') applyCommand(world, { type: 'setAutoDestroy', id: m.id, on });
+    if (m && id === 'collect') applyCommand(world, { type: 'setCollect', id: m.id, on });
   },
   nearby: (k) => {
     const m = machineOfKey(k);
@@ -1666,6 +1694,77 @@ const containerUI = createContainerUI(document.body, {
     companions?.screenClosed();
   },
 });
+/** What a machine's screen shows about drones, on top of its own status (sim/drones.ts). */
+function withDrones(k: string, info: MachineInfo | null): MachineInfo | null {
+  const m = machineOfKey(k);
+  if (!m) return info;
+  if (isDroneDock(m)) return dockInfo(m);
+  // no switches to puzzle over until there is a dock to work them
+  const docks = world.machines.some(isDroneDock);
+  if (isStorage(m)) return docks || m.stock ? lockerInfo(m) : info;
+  if (!info || !canCollect(m) || (!docks && !m.collect)) return info;
+  const fed = Object.entries(world.containers[feedKey(m)] ?? {}).filter(([, n]) => n > 0);
+  return {
+    ...info,
+    status: fed.length
+      ? `${info.status} · drones brought ${fed.map(([id, n]) => `${n} ${itemMeta(id).label}`).join(', ')}`
+      : info.status,
+    toggles: [...(info.toggles ?? []), { id: 'collect', label: 'Drones collect', on: !!m.collect }],
+  };
+}
+function lockerInfo(m: Machine): MachineInfo {
+  const here = Object.keys(world.containers[`machine:${m.id}`] ?? {});
+  const all = Object.keys(ITEMS).sort((a, b) => itemMeta(a).label.localeCompare(itemMeta(b).label));
+  const items = [...here, ...all.filter((id) => !here.includes(id))];
+  return {
+    status: !m.stock
+      ? 'Drones leave this locker alone'
+      : m.stock === ANY_STOCK
+        ? 'Drones drop anything off here, and take from it'
+        : `Drones keep ${itemMeta(m.stock).label} here, and take it from here`,
+    select: {
+      label: 'Drones keep here',
+      value: m.stock ?? 'none',
+      options: [
+        { id: 'none', label: 'Nothing' },
+        { id: ANY_STOCK, label: 'Anything' },
+        ...items.map((id) => ({ id, label: itemMeta(id).label })),
+      ],
+    },
+  };
+}
+function dockInfo(m: Machine): MachineInfo {
+  const total = droneCount(m);
+  const jobs = m.jobs ?? [];
+  const holding = jobs.filter((j) => j.phase === 'hold').length;
+  const flying = jobs.length - holding;
+  const spare = world.items.drone ?? 0;
+  const room = DRONES_MAX - total;
+  const set = world.machines.some((x) => x.collect || x.stock);
+  const state = !m.working
+    ? "No power: the zone's machines need more energy than its generators make"
+    : dronesGrounded(world)
+      ? 'Grounded until the surge passes'
+      : !set
+        ? 'Switch on "Drones collect" on a machine and choose what a locker holds'
+        : holding
+          ? 'Some are waiting for a locker with room'
+          : flying
+            ? 'Working'
+            : 'Waiting for something to carry';
+  return {
+    status: `${total} of ${DRONES_MAX} drones · ${flying} flying · each carries ${DRONE_CARRY[levelOfMachine(m) - 1]} · ${state}`,
+    actions: [
+      {
+        id: 'drone-add',
+        label: `Add a drone (${spare} in backpack)`,
+        disabled: room < 1 || (!world.free && !spare),
+      },
+      { id: 'drone-all', label: 'Add all', disabled: room < 1 || (!world.free && spare < 2) },
+      { id: 'drone-take', label: 'Take one out', disabled: total <= DRONES_WITH_DOCK || idleDrones(m) < 1 },
+    ],
+  };
+}
 /** Once a dropped bag has been emptied (the sim removes it), the transfer screen closes. */
 function bagEmptied(k: string) {
   if (!k.startsWith('bag:') || (world.bags ?? []).some((b) => `bag:${b.id}` === k)) return;
@@ -1682,6 +1781,7 @@ function machineOfKey(k: string): Machine | null {
 /** Machines whose slots open on E or left click. */
 const opensSlots = (m: Machine) =>
   MACHINE_DATA[m.type].family === 'storage' ||
+  isDroneDock(m) ||
   isHive(m) ||
   isCoop(m) ||
   isAlgae(m) ||
@@ -1736,7 +1836,8 @@ function assemblerInfo(m: Machine): MachineInfo {
             : `Making ${itemMeta(s.recipe.id).label} · done in ${Math.max(0, Math.ceil(ASSEMBLER_SECONDS - (m.progress ?? 0)))}s`;
   return {
     status,
-    choices: ASSEMBLER_RECIPES.map((r) => ({
+    // parts that are not unlocked yet (the Drone) stay off the list
+    choices: ASSEMBLER_RECIPES.filter((r) => partUnlocked(world, r) || r.id === m.choice).map((r) => ({
       id: r.id,
       label: itemMeta(r.id).label,
       on: r.id === m.choice,
@@ -3125,6 +3226,13 @@ function machineText(m: Machine | null): string {
     if (fed.length)
       parts.push(`feeds ${[...new Set(fed.map((x) => MACHINE_DATA[x.type].label))].join(', ')}`);
   }
+  if (isDroneDock(m))
+    parts.push(
+      `${droneCount(m)} drones, ${m.jobs?.filter((j) => j.phase !== 'hold').length ?? 0} flying`,
+      ...(drowned ? ['U upgrade · J downgrade'] : []),
+    );
+  if (m.collect) parts.push('drones collect');
+  if (m.stock) parts.push(`drones keep ${m.stock === ANY_STOCK ? 'anything' : itemMeta(m.stock).label} here`);
   if (opensSlots(m)) parts.push('Click or E open');
   if (usesEnergy(m.type) && !m.working && !d.light) parts.push('No power');
   if (d.family === 'grass') {
@@ -3651,6 +3759,7 @@ async function getReady(): Promise<void> {
           ...(companions?.fx.standIns() ?? []),
           ...pufframFx.standIns(),
           ...beaconLights.standIns(),
+          ...droneStandIns(),
           ...(frozenTags?.standIns() ?? []),
           ...(drowned ? drownedPropStandIns(terrain.terraform) : []),
           ...itemStandIns(),
@@ -3933,6 +4042,11 @@ function frame(now: number) {
   machines.update(dt, camera, QUALITY[quality].shadowMap > 0);
   beaconLights.update(dt, world.machines, machines.all, camera, env.night, env.grade.sat);
   decor.update(world.machines, machines.all, env.night, world.logs ?? []);
+  {
+    const near = drones.update(world.machines, world.structures, camera, gameClock, alpha * SIM_DT).near;
+    const whirr = Math.pow(Math.max(0, 1 - near / 14), 2);
+    audio.sustain('drone-whirr', whirr > 0.01 && !isPaused(), { volume: whirr * 0.5 });
+  }
   compass.update(
     wearsCompass(world.player) && !isMenuOpen(),
     wearsCompass(world.player) ? compassMarkers(world) : [],

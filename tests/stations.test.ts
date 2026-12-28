@@ -43,6 +43,7 @@ describe('Assembler', () => {
       'circuit',
       'cell',
       'polymer',
+      'drone',
       'oxygen_canister',
       'water_flask',
     ]);
