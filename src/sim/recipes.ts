@@ -34,6 +34,8 @@ export interface Recipe {
   drownedOnly?: boolean;
   /** offered from the Frost Spine on, never in the Dust Basin (Glimmer, Puffram and the wool rug) */
   fromFrost?: boolean;
+  /** unlocked by Frost Spine Vi alone: open in later zones, and never by a blueprint kept from the Dust Basin */
+  frostGate?: boolean;
   /**
    * A higher level (Matt, 2026-12-27): offered from the Drowned City on, and every zone has to earn it again, so it
    * never carries over as an unlocked blueprint
@@ -116,6 +118,13 @@ interface FamilyInfo {
   highCost?: Cost[];
   /** the cost is as written: not divided by COST_DIVISOR (the Frost Spine plan gives whole counts) */
   exact?: boolean;
+  /** added to the cost as written, after it is worked out */
+  extraCost?: Cost;
+  /**
+   * `unlock` is Frost Spine Vi: not offered in the Dust Basin, open from the start in the zones after the Frost Spine,
+   * and a blueprint carried out of the basin does not count (Recipe.frostGate)
+   */
+  frostGate?: boolean;
 }
 /** Level 1 cost; higher levels scale it up (see `scaleCost`). */
 const FAMILIES: Record<string, FamilyInfo> = {
@@ -129,7 +138,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   flower: {
     cost: { scrap: 5, circuit: 1, seed: 2 },
     unlock: [2_000, 50_000, 250_000, 4_000_000, 10_000_000],
-    text: 'Scatters flowers over its radius. Needs seeds; higher levels take rarer ones.',
+    text: 'Scatters flowers over its radius. Takes Berry Seeds to build; higher levels take rarer materials.',
     highFrom: 5,
     highCost: [{ alloy: 8, circuit: 4, seed: 4, latex: 3, copper_cable: 3, memory_core: 2 }],
   },
@@ -344,7 +353,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   science_bench: {
     cost: { scrap: 10, alloy: 3, silica: 4, circuit: 2 },
     unlock: 50_000,
-    text: 'A lab bench. Cultures Bacteria from Algae and a Water Flask, and mixes Fertilizer from Bacteria, plant fiber and compost for the Grow Cell Mk2 and the Farm Plot. Uses the storage right next to it.',
+    text: 'A lab bench. Cultures Bacteria from Algae and a Water Flask, and mixes Fertilizer from Bacteria, plant fiber and compost for planting the Grow Cell Mk2 and building the Farm Plot. Uses the storage right next to it.',
   },
   compost_bin: {
     cost: { scrap: 5, clay: 3 },
@@ -355,7 +364,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   grow_cell: {
     cost: { scrap: 8, silica: 6, fiber: 2 },
     unlock: 0,
-    text: 'A sheltered bed that grows berries, potatoes and gourds. Plant 1 seed with 1 compost; harvests can return a seed.',
+    text: "A sheltered bed that grows berries, potatoes and gourds. Plant the crop's seed with 1 compost; harvests can return a seed.",
   },
   grow_cell_mk2: {
     cost: { scrap: 12, silica: 8, alloy: 3, circuit: 2 },
@@ -364,8 +373,12 @@ const FAMILIES: Record<string, FamilyInfo> = {
   },
   farm_plot: {
     cost: { scrap: 14, clay: 10, fiber: 8, circuit: 2 },
-    unlock: 1_200_000,
-    text: 'Four raised outdoor beds round an irrigation pump. Grows 30% faster than a Grow Cell and gives 2 to 3 food per bed. Each planting takes a seed and a Fertilizer.',
+    extraCost: { fertilizer: 4 },
+    // Matt (2026-12-28): 2 MVi in the second zone
+    unlock: 2_000_000,
+    frostFrom: 1,
+    frostGate: true,
+    text: 'Four raised outdoor beds round an irrigation pump. Grows 30% faster than a Grow Cell and gives 2 to 3 food per bed. Building it takes 4 Fertilizer; planting takes only a seed.',
   },
   algae_tower: {
     cost: { scrap: 8, silica: 10, polymer: 2 },
@@ -622,6 +635,7 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
   if (glass > 0) cost.sea_glass = glass;
   const ore = local ? 0 : cobaltFor(d.family, unlock);
   if (ore > 0) cost.cobalt = ore;
+  Object.assign(cost, fam?.extraCost);
   add({
     key: `machine:${id}`,
     kind: 'machine',
@@ -636,6 +650,7 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     frostUnlock: fam?.frostUnlock,
     drownedOnly: fam?.drownedOnly,
     fromFrost,
+    frostGate: fam?.frostGate,
     zoneEarned: high,
     hidden: RETIRED_MACHINES.has(id),
     level,
@@ -656,8 +671,10 @@ export function refund(items: Items, cost: Cost): void {
   for (const [k, v] of Object.entries(cost)) items[k] = (items[k] ?? 0) + v;
 }
 /** Vi this blueprint needs in the zone the player is in. */
-export const recipeUnlock = (r: Recipe): number =>
-  isFrost() && r.frostUnlock !== undefined ? r.frostUnlock : r.unlock;
+export const recipeUnlock = (r: Recipe): number => {
+  if (r.frostGate && isDrowned()) return 0;
+  return isFrost() && r.frostUnlock !== undefined ? r.frostUnlock : r.unlock;
+};
 /** Whether the current zone has this blueprint at all (buildable now or later). */
 export const inThisZone = (r: Recipe): boolean =>
   !r.hidden &&
@@ -686,7 +703,7 @@ export function lockReason(
   if (r.frostOnly && !isFrost()) return 'Only in the Frost Spine';
   if (r.fromFrost && isBasin()) return 'Not until the Frost Spine';
   if ((r.drownedOnly || r.zoneEarned) && !isDrowned()) return 'Only in the Drowned City';
-  const known = !r.zoneEarned && !!kept?.includes(r.key);
+  const known = !r.zoneEarned && !r.frostGate && !!kept?.includes(r.key);
   if (recipeUnlock(r) === LATER_ZONE && !known) return 'Unlocks in a later zone';
   if (!isUnlocked(r, vi) && !known) return `Unlocks at ${formatViShort(recipeUnlock(r))}`;
   if (r.requires && !builtFamilies.has(r.requires))

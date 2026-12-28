@@ -1,3 +1,4 @@
+import { seedCount } from '../src/sim/seeds';
 import { describe, expect, it } from 'vitest';
 import {
   HIVE_RADIUS,
@@ -35,7 +36,7 @@ describe('Pollinator Hive', () => {
     const h = hiveOf(w);
     run(w, HIVE_SEED_SECONDS * 2);
     expect(busyHives(w.machines)).toHaveLength(0);
-    expect(w.containers[`machine:${h.id}`]?.seed ?? 0).toBe(0);
+    expect(seedCount(w.containers[`machine:${h.id}`] ?? {})).toBe(0);
     expect(h.meadow ?? 0).toBe(0);
     expect(place(w, 'flower_1', -2, 16)).toBe(true);
     expect(busyHives(w.machines)).toEqual([h]);
@@ -47,11 +48,11 @@ describe('Pollinator Hive', () => {
     place(w, 'flower_1', -2, 16);
     const h = hiveOf(w);
     run(w, HIVE_SEED_SECONDS);
-    expect(w.containers[`machine:${h.id}`].seed).toBe(1);
+    expect(seedCount(w.containers[`machine:${h.id}`])).toBe(1);
     expect(h.meadow).toBeCloseTo(HIVE_SEED_SECONDS);
     run(w, HIVE_SEED_SECONDS * (HIVE_SLOTS + 3));
     // seeds and honey each fill their own share of the slots
-    expect(w.containers[`machine:${h.id}`].seed).toBe(HIVE_SEED_CAP);
+    expect(seedCount(w.containers[`machine:${h.id}`])).toBe(HIVE_SEED_CAP);
     expect(w.containers[`machine:${h.id}`].honey).toBe(HIVE_HONEY_CAP);
     expect(h.meadow).toBe(MEADOW_SECONDS);
     expect(producerSlots(h)).toBe(HIVE_SLOTS);

@@ -2,6 +2,7 @@
  * The Drowned City's caches and the arrival crate, owned by the buildings and lore work. Ids are per zone, as in the
  * Frost Spine (sim/frost-caches.ts): they are saved, so only ever add to the end of these lists.
  */
+import { mixSeeds } from './seeds';
 import type { CacheKind, CacheSite } from './caches';
 import { DROWNED_AREAS, VIADUCT_Y } from './drowned-terrain';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
@@ -97,8 +98,22 @@ export function drownedCacheSites(seed: number): CacheSite[] {
       loot: { ...LOG_LOOT },
     });
   for (const [id, mx, my, mz, rot, kind, loot] of INSIDE)
-    out.push({ id: out.length + 1, kind, ...inside(id, mx, mz, -my), rot, loot: { ...loot } });
+    out.push({
+      id: out.length + 1,
+      kind,
+      ...inside(id, mx, mz, -my),
+      rot,
+      loot: mixSeeds(loot, out.length + 1, seed),
+    });
   for (const [x, y, z, rot, kind, loot] of OUTSIDE)
-    out.push({ id: out.length + 1, kind, x, z, y: y ?? heightAt(x, z, seed), rot, loot: { ...loot } });
+    out.push({
+      id: out.length + 1,
+      kind,
+      x,
+      z,
+      y: y ?? heightAt(x, z, seed),
+      rot,
+      loot: mixSeeds(loot, out.length + 1, seed),
+    });
   return out;
 }

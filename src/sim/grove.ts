@@ -9,6 +9,7 @@
  *    themselves are saved (world.trees) because grown ones outlive their Nursery.
  * Pure data and maths: no DOM, no three.js.
  */
+import { SEED_ITEMS, rollSeed } from './seeds';
 import { nearStructure, terrainHeight } from './build';
 import { nearLandmark, inLanternLane } from './landmark-data';
 import { MACHINE_DATA } from './machine-defs';
@@ -175,7 +176,7 @@ export function stepGroves(state: GroveState, dt: number, speed: (t: GroveTree) 
     if (m.pod < POD_SECONDS) continue;
     m.pod = 0;
     const lying = state.drops.filter(
-      (d) => d.item === 'seed' && Math.hypot(d.x - m.x, d.z - m.z) < NURSERY_RADIUS + 2,
+      (d) => SEED_ITEMS.includes(d.item) && Math.hypot(d.x - m.x, d.z - m.z) < NURSERY_RADIUS + 2,
     ).length;
     if (lying >= POD_MAX) continue;
     const n = (m.made ?? 0) + 1;
@@ -185,7 +186,8 @@ export function stepGroves(state: GroveState, dt: number, speed: (t: GroveTree) 
     const x = t.x + Math.cos(a) * 1.3;
     const z = t.z + Math.sin(a) * 1.3;
     hf ??= terrainHeight(state);
-    state.drops.push({ id: state.nextId++, item: 'seed', x, y: hf(x, z), z });
+    const item = rollSeed(hash2(m.id, n, state.seed + 9));
+    state.drops.push({ id: state.nextId++, item, x, y: hf(x, z), z });
   }
 }
 

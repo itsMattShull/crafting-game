@@ -3,6 +3,7 @@
  * rare Warden caches beside landmarks. Positions and loot are pure functions of the seed; the world only stores
  * which ones the player has already opened (`world.collected`).
  */
+import { mixSeeds } from './seeds';
 import { drownedCacheSites } from './drowned-caches';
 import { hash2 } from './rng';
 import { LANDMARKS, LANDMARK_BY_ID } from './landmark-data';
@@ -169,7 +170,8 @@ export function cacheSites(seed: number): CacheSite[] {
       const n = lo + Math.floor(hash2(id, i + 31, seed) * (hi - lo + 1));
       if (n > 0) loot[item] = n;
     });
-    out.push({ id, kind, x, z, y: heightAt(x, z, seed), rot: hash2(id, 7, seed) * Math.PI * 2, loot });
+    const rot = hash2(id, 7, seed) * Math.PI * 2;
+    out.push({ id, kind, x, z, y: heightAt(x, z, seed), rot, loot: mixSeeds(loot, id, seed) });
   };
   // 1. the starter locker (id 1), turned to face the airlock
   {

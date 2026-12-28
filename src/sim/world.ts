@@ -2,6 +2,7 @@
  * Authoritative game state. Plain, JSON-serializable data only; no renderer, DOM or physics types.
  * All mutations go through commands so a server can later validate and replicate them.
  */
+import { SEED_OF, rollSeed } from './seeds';
 import {
   cutsFor,
   findPlacement,
@@ -487,10 +488,11 @@ export type Command =
   | { type: 'petName'; name: string };
 
 const FOOD = new Set(['berry', 'potato', 'gourd']);
-/** What planting a Grow Cell takes. */
-export const PLANT_COST: Items = { seed: 1, compost: 1 };
-/** What planting one bed of a grower takes: a seed and its feed (compost, or Fertilizer for the later growers). */
-export const plantCost = (type: string): Items => ({ seed: 1, [growerOf(type)?.feed ?? 'compost']: 1 });
+/** What planting one bed of a grower takes: the crop's seed, and the grower's feed if it has one. */
+export function plantCost(type: string, crop: CropKind): Items {
+  const feed = growerOf(type)?.feed;
+  return { [SEED_OF[crop]]: 1, ...(feed ? { [feed]: 1 } : {}) };
+}
 export { STORAGE_SLOTS };
 
 /** How many more of `id` the backpack can take. Food (in `inventory`) shares the pack's slots. */
@@ -1309,7 +1311,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       // the grass left is part of the roll, so two cuts in one tick do not share it
       if (hash2(m.id * 17 + Math.floor(m.grass * 1000), state.tick, state.seed + 11) < GRASS_SEED_CHANCE) {
         const [x, y, z] = cmd.at ?? [m.x, m.y, m.z];
-        refundOrDrop(state, { seed: 1 }, x, y, z);
+        const kind = rollSeed(hash2(m.id * 31 + Math.floor(m.grass * 1000), state.tick, state.seed + 12));
+        refundOrDrop(state, { [kind]: 1 }, x, y, z);
       }
       return true;
     }
@@ -1530,9 +1533,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       const beds = bedsOf(m);
       const bed = cmd.bed ?? beds.findIndex((c) => !c);
       if (bed < 0 || bed >= beds.length || beds[bed]) return false;
-      // a seed and a scoop of compost (Matt, 2026-12-17), or Fertilizer for the later growers, from the pack or the
-      // lockers next to the bed
-      const cost = plantCost(m.type);
+      // the crop's seed, and compost or Fertilizer where the grower takes it, from the pack or the lockers next to it
+      const cost = plantCost(m.type, cmd.crop);
       if (!canAffordNear(state, m.id, cost)) return false;
       if (!state.free) spendNear(state, m.id, cost);
       setBed(m, bed, { kind: cmd.crop, growth: 0 });
@@ -1553,7 +1555,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
         got += k;
         // the bed empties; often a seed comes back so the loop can keep going
         if (hash2(m.id + i * 31, state.tick, state.seed) < SEED_RETURN_CHANCE)
-          giveNear(state, m.id, 'seed', 1);
+          giveNear(state, m.id, SEED_OF[c.kind], 1);
         setBed(m, i, undefined);
       });
       return got > 0;

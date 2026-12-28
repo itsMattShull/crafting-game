@@ -13,6 +13,8 @@ export type ItemId =
   | 'circuit'
   | 'polymer'
   | 'seed'
+  | 'potato_seed'
+  | 'gourd_seed'
   | 'compost'
   | 'algae'
   | 'honey'
@@ -53,7 +55,10 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   cell: { label: 'Power Cell', color: '#5ad1e6', glyph: 'Pc' },
   circuit: { label: 'Circuit Board', color: '#3fa56a', glyph: 'Cb' },
   polymer: { label: 'Polymer', color: '#c98bd6', glyph: 'Po' },
-  seed: { label: 'Seeds', color: '#e3c35b', glyph: 'Sd' },
+  // a seed for each crop (Matt, 2026-12-28): `seed` is the Berry Seed
+  seed: { label: 'Berry Seeds', color: '#a8325c', glyph: 'Bs' },
+  potato_seed: { label: 'Potato Seeds', color: '#c9a35e', glyph: 'Ps' },
+  gourd_seed: { label: 'Gourd Seeds', color: '#efe3b8', glyph: 'Gs' },
   compost: { label: 'Compost', color: '#7a5634', glyph: 'Cp' },
   // grown by the Algae Tower; the Science Bench turns it into Bacteria Culture (Matt, 2026-12-24)
   algae: { label: 'Algae', color: '#2f8a5c', glyph: 'Ag' },
