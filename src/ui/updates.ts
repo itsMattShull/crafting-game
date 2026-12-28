@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The Breather Mk2 is now made only in the Drowned City, at the Mender’s Bench from a Breather, Copper Cable and Latex. If you already have one, you keep it.',
   'Cutting grass with the Shovel now has a 40% chance of dropping a seed along with the Plant Fiber.',
   'Survival is tougher: air, water and health run down about one and a half to two times as fast. With no gear you have 45 seconds of air outside, the Breather gives 3 minutes and the Mk2 6.',
   'Menus show pictures instead of lists of names (point at one to see its name), and the text at the bottom no longer overlaps. A level III Extractor shows what it is digging on a screen on the machine, and you change it by clicking its picture.',

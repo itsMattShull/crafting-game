@@ -259,10 +259,11 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   },
   {
     id: 'breather_mk2',
-    cost: { cobalt: 2, sea_glass: 1, alloy: 1, circuit: 1 },
+    cost: { copper_cable: 2, latex: 1, alloy: 1, circuit: 1 },
     station: 'menders_bench',
-    unlock: 250_000,
     from: 'breather',
+    // only in the Drowned City (Matt, 2026-12-28): one made before that stays with its owner
+    drownedOnly: true,
   },
   {
     id: 'pack_mk3',
