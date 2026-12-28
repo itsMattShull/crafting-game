@@ -3,6 +3,7 @@
  * added up by item (one tile per item with its count), and a line per linked locker. With no locker linked it says
  * how to link one. See sim/nearby.ts for how far each machine reaches.
  */
+import { recipeIcon } from '../render/icons';
 import { tagSlot } from './drag';
 import { slotEl, type Tip } from './slots';
 
@@ -12,7 +13,7 @@ export interface NearInfo {
   /** it also draws on Extractors next to it (the Assembler): they are listed with the lockers */
   extractors?: boolean;
   items: Record<string, number>;
-  lockers: { label: string; used: number; slots: number }[];
+  lockers: { type: string; label: string; used: number; slots: number }[];
 }
 
 export const NEAR_SECTION = `<section class="bp-inv near"><h2>Nearby storage<small class="sub"></small></h2><div class="nr-grid bp-grid"></div><div class="nr-empty"></div><ul class="nr-lockers"></ul></section>`;
@@ -49,9 +50,21 @@ export function nearPanel(root: HTMLElement, tip: Tip) {
         : ids.length
           ? ''
           : `The ${info.extractors ? 'machines' : 'lockers'} ${beside} it are empty.`;
-      list.innerHTML = info.lockers
-        .map((l) => `<li><span>${l.label}</span><i>${l.used} / ${l.slots} slots</i></li>`)
-        .join('');
+      list.innerHTML = '';
+      for (const l of info.lockers) {
+        const li = document.createElement('li');
+        li.title = `${l.label}: ${l.used} of ${l.slots} slots used`;
+        const img = document.createElement('img');
+        img.alt = l.label;
+        img.draggable = false;
+        recipeIcon('machine', l.type)
+          .then((url) => (img.src = url))
+          .catch(() => {});
+        const n = document.createElement('i');
+        n.textContent = `${l.used}/${l.slots}`;
+        li.append(img, n);
+        list.appendChild(li);
+      }
     },
   };
 }

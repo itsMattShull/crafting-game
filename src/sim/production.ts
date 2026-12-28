@@ -82,6 +82,8 @@ const ZONE_EXTRAS: {
   { item: 'latex', near: (x, z) => isDrowned() && inLatexGround(x, z), weight: [1, 1.5] },
   { item: 'memory_core', near: (x, z) => isDrowned() && inCoreGround(x, z), weight: [0.3, 0.5] },
 ];
+/** Everything a level 3 Extractor could be set to dig anywhere (for drawing their pictures ahead of time). */
+export const allExtractChoices = (): string[] => [...EXTRACT_CHOICES, ...ZONE_EXTRAS.map((e) => e.item)];
 /** The game's world seed: only the Frost Spine's shore line moves with it. */
 const DEFAULT_SEED = 1337;
 const zoneExtras = (m: Pick<Machine, 'x' | 'z'>, seed: number) =>

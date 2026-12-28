@@ -127,6 +127,8 @@ body.hud-off #vitals {
 /* ---- backpack ---- */
 #backpack {
   position: fixed;
+  overflow-y: auto;
+  align-content: safe center;
   inset: 0;
   z-index: 30;
   display: grid;
@@ -151,11 +153,13 @@ body.hud-off #vitals {
 .bp-frame {
   position: relative;
   width: min(1180px, 96vw);
-  height: min(680px, 92vh);
+  /* as tall as what is in it, so the hint line under it is never written over anything */
+  min-height: min(680px, 92vh);
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 40px;
-  padding: 30px 60px;
+  grid-template-rows: 1fr auto;
+  gap: 16px 40px;
+  padding: 30px 60px 10px;
   box-sizing: border-box;
 }
 .bp-frame h2 {
@@ -174,7 +178,7 @@ body.hud-off #vitals {
   display: grid;
   grid-template-columns: repeat(4, 76px);
   gap: 10px;
-  max-height: 520px;
+  max-height: min(520px, 62vh);
   overflow-y: auto;
   padding: 4px;
 }
@@ -224,13 +228,13 @@ body.hud-off #vitals {
 }
 .bp-figure {
   position: relative;
-  height: 520px;
+  min-height: 520px;
 }
 .warden {
   position: absolute;
   left: 50%;
   top: 0;
-  height: 100%;
+  height: 520px;
   transform: translateX(-50%);
   opacity: 0.55;
 }
@@ -281,10 +285,7 @@ body.hud-off #vitals {
   opacity: 0.75;
 }
 .bp-hint {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 6px;
+  grid-column: 1 / -1;
   text-align: center;
   font-size: 12px;
   opacity: 0.5;
@@ -303,13 +304,13 @@ body.ui-modal #start {
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
 }
 
-/* ---- backpack crafting ---- */
+/* ---- backpack crafting: a picture per thing, with what it takes under it ---- */
 .bp-craft {
-  position: absolute;
+  position: relative;
   left: 50%;
-  top: 340px;
+  padding-top: 334px;
   transform: translateX(-50%);
-  width: 344px;
+  width: 420px;
 }
 .bp-craft h3 {
   margin: 0 0 8px;
@@ -318,77 +319,171 @@ body.ui-modal #start {
   letter-spacing: 0.06em;
   opacity: 0.85;
 }
-.bp-recipe {
-  display: grid;
-  grid-template-columns: 1fr auto;
+.bp-craft-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bp-recipe,
+.cr-recipe {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 4px 12px;
-  width: 100%;
-  padding: 10px 14px;
-  margin-bottom: 8px;
+  gap: 6px;
+  padding: 8px 4px;
   color: inherit;
-  text-align: left;
   font: inherit;
-  background: linear-gradient(145deg, rgba(150, 150, 150, 0.45), rgba(100, 100, 100, 0.4));
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  background: linear-gradient(145deg, rgba(150, 150, 150, 0.4), rgba(100, 100, 100, 0.35));
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
   cursor: pointer;
 }
-.bp-recipe.ok {
+.bp-recipe {
+  width: 99px;
+}
+.bp-recipe.ok,
+.cr-recipe.ok {
   border-color: #9fe0b0;
   background: linear-gradient(145deg, rgba(90, 150, 110, 0.6), rgba(60, 110, 80, 0.55));
 }
-.bp-recipe.ok:hover {
+.bp-recipe.ok:hover,
+.cr-recipe.ok:hover {
   filter: brightness(1.2);
 }
 .bp-recipe.short,
-.bp-recipe.owned {
+.bp-recipe.owned,
+.cr-recipe.short {
   cursor: default;
 }
-.bp-recipe .nm {
-  font: 600 17px system-ui;
-}
-.bp-recipe .cost {
-  display: flex;
-  gap: 6px;
-  grid-row: span 2;
-}
-.bp-recipe .cost span {
+.bp-recipe .out,
+.cr-recipe .out {
   position: relative;
-  width: 44px;
-  height: 44px;
-  background: rgba(0, 0, 0, 0.25);
-  border-radius: 4px;
+  width: 62px;
+  height: 62px;
 }
-.bp-recipe .cost span.lack {
-  outline: 1px solid #ff8a7a;
-  opacity: 0.6;
-}
-.bp-recipe .cost img.ic,
-.bp-recipe .cost svg {
+.bp-recipe .out > img.ic,
+.bp-recipe .out > svg,
+.cr-recipe .out > img.ic,
+.cr-recipe .out > svg {
   position: absolute;
-  inset: 2px;
-  width: 40px;
-  height: 40px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
-.bp-recipe .cost i {
+.bp-recipe .out em,
+.cr-recipe .out em {
   position: absolute;
-  right: 3px;
-  bottom: 0;
+  right: -6px;
+  top: -4px;
+  font: 800 18px system-ui;
+  font-style: normal;
+  color: #9fe0b0;
+  text-shadow: 0 1px 3px #000;
+}
+.cr-recipe .out em {
+  color: #ffd38a;
+}
+.cr-recipe .out em svg {
+  width: 18px;
+  height: 18px;
+}
+.cr-recipe .out b {
+  position: absolute;
+  left: -8px;
+  top: -4px;
   font:
     700 12px ui-monospace,
     monospace;
-  font-style: normal;
+  opacity: 0.8;
   text-shadow: 0 1px 2px #000;
 }
-.bp-recipe .st {
-  font-size: 12px;
-  opacity: 0.75;
+.bp-recipe .cost,
+.cr-recipe .cost,
+.pk-opt .cost {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+}
+.bp-recipe .cost span,
+.cr-recipe .cost span,
+.pk-opt .cost span {
+  position: relative;
+  width: 22px;
+  height: 26px;
+}
+.bp-recipe .cost span.lack,
+.cr-recipe .cost span.lack {
+  background: rgba(255, 110, 90, 0.35);
+  border-radius: 4px;
+}
+/* a cost covered partly by the lockers next to the machine */
+.cr-recipe .cost span.near {
+  background: rgba(110, 210, 180, 0.3);
+  border-radius: 4px;
+}
+.bp-recipe .cost img.ic,
+.bp-recipe .cost svg,
+.cr-recipe .cost img.ic,
+.cr-recipe .cost svg,
+.pk-opt .cost img.ic,
+.pk-opt .cost svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 22px;
+  height: 22px;
+}
+.bp-recipe .cost i,
+.cr-recipe .cost i,
+.pk-opt .cost i {
+  position: absolute;
+  right: 0;
+  bottom: -2px;
+  font:
+    700 11px ui-monospace,
+    monospace;
+  font-style: normal;
+  text-shadow:
+    0 1px 2px #000,
+    0 0 3px #000;
+}
+/* what something takes, on its hover card */
+.rt-need {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 13px;
+}
+.rt-need li {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+.rt-need li.lack b {
+  color: #ffb4a8;
+}
+.rt-need img.ic,
+.rt-need svg {
+  width: 24px;
+  height: 24px;
+}
+.bp-tip .act.ok {
+  opacity: 1;
+  color: #bdf5cc;
+}
+.bp-tip .act.no {
+  opacity: 1;
+  color: #ffd0c4;
 }
 
 /* ---- container transfer screen (backpack left, container right) ---- */
 #container-ui {
   position: fixed;
+  overflow-y: auto;
+  align-content: safe center;
   inset: 0;
   z-index: 30;
   display: grid;
@@ -572,6 +667,8 @@ body.ui-modal #pack-meter {
 /* ---- workbench screen ---- */
 #crafter-ui {
   position: fixed;
+  overflow-y: auto;
+  align-content: safe center;
   inset: 0;
   z-index: 30;
   display: grid;
@@ -603,112 +700,24 @@ body.ui-modal #pack-meter {
   margin-top: 4px;
 }
 #crafter-ui .cr-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: 8px;
   max-height: 62vh;
   overflow-y: auto;
-}
-.cr-recipe {
-  display: grid;
-  grid-template-columns: 64px 1fr auto;
-  align-items: center;
-  gap: 12px;
   width: 100%;
-  padding: 8px 12px;
-  color: inherit;
-  text-align: left;
-  font: inherit;
-  background: linear-gradient(145deg, rgba(150, 150, 150, 0.35), rgba(100, 100, 100, 0.3));
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.cr-recipe.ok {
-  border-color: #9fe0b0;
-  background: linear-gradient(145deg, rgba(90, 150, 110, 0.6), rgba(60, 110, 80, 0.55));
-}
-.cr-recipe.ok:hover {
-  filter: brightness(1.2);
+  padding: 6px 4px;
+  box-sizing: border-box;
 }
 .cr-recipe.short {
-  cursor: default;
-  opacity: 0.8;
+  opacity: 0.75;
 }
 /* a gear upgrade the basin has not unlocked yet: costs stay readable so the player can plan the trip */
 .cr-recipe.locked {
-  opacity: 0.6;
+  opacity: 0.55;
   background: linear-gradient(145deg, rgba(70, 70, 80, 0.4), rgba(50, 50, 60, 0.35));
-}
-.cr-recipe .st .lock {
-  display: inline-block;
-  max-width: 110px;
-  font-size: 12px;
-  line-height: 1.25;
-  text-align: right;
-  text-transform: none;
-  letter-spacing: 0;
-  color: #ffd38a;
-}
-.cr-recipe .out {
-  position: relative;
-  width: 64px;
-  height: 64px;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 6px;
-}
-.cr-recipe .out img.ic,
-.cr-recipe .out svg {
-  position: absolute;
-  inset: 4px;
-  width: 56px;
-  height: 56px;
-}
-.cr-recipe .nm {
-  font: 600 16px system-ui;
-  margin-bottom: 6px;
-}
-.cr-recipe .nm small {
-  font-weight: 400;
-  opacity: 0.65;
-}
-.cr-recipe .cost {
-  display: flex;
-  gap: 6px;
-}
-.cr-recipe .cost span {
-  position: relative;
-  width: 38px;
-  height: 38px;
-  background: rgba(0, 0, 0, 0.25);
-  border-radius: 4px;
-}
-.cr-recipe .cost span.lack {
-  outline: 1px solid #ff8a7a;
-  opacity: 0.6;
-}
-.cr-recipe .cost img.ic,
-.cr-recipe .cost svg {
-  position: absolute;
-  inset: 2px;
-  width: 34px;
-  height: 34px;
-}
-.cr-recipe .cost i {
-  position: absolute;
-  right: 3px;
-  bottom: 0;
-  font:
-    700 12px ui-monospace,
-    monospace;
-  font-style: normal;
-  text-shadow: 0 1px 2px #000;
-}
-.cr-recipe .st {
-  font: 600 13px system-ui;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  opacity: 0.85;
 }
 #crafter-ui .bp-full {
   margin-top: 6px;
@@ -924,25 +933,133 @@ body.perf-detail #hud #stats {
 }
 #container-ui .bp-choices {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
+  justify-content: center;
+  margin-top: 8px;
 }
 #container-ui .bp-choices:empty {
   display: none;
 }
-#container-ui .bp-choices button {
-  padding: 4px 10px;
-  border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.06);
-  color: #e8eee9;
-  font: 600 12px system-ui;
+#container-ui .bp-status {
+  text-align: center;
+}
+.bp-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+.bp-chips > span {
+  display: inline-flex;
+  align-items: center;
+}
+.bp-chips img.ic,
+.bp-chips svg {
+  width: 22px;
+  height: 22px;
+}
+.bp-chips i {
+  font:
+    700 12px ui-monospace,
+    monospace;
+  font-style: normal;
+}
+
+/* a machine's setting as one picture that opens a menu of pictures (ui/picker.ts) */
+.pk {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.pk-tile {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  padding: 6px;
+  color: inherit;
+  background: rgba(120, 220, 150, 0.2);
+  border: 2px solid rgba(140, 240, 170, 0.7);
+  border-radius: 10px;
   cursor: pointer;
 }
-#container-ui .bp-choices button.on {
-  background: rgba(120, 220, 150, 0.28);
-  border-color: rgba(140, 240, 170, 0.7);
+.pk-tile:hover {
+  filter: brightness(1.2);
+}
+.pk-tile > img.ic,
+.pk-tile > svg {
+  width: 100%;
+  height: 100%;
+}
+.pk-caret {
+  position: absolute;
+  right: 4px;
+  bottom: 0;
+  font-size: 14px;
+  opacity: 0.8;
+}
+.pk-cap {
+  font: 600 12px system-ui;
+  opacity: 0.7;
+}
+.pk-menu {
+  position: absolute;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  padding: 10px;
+  background: rgba(24, 32, 28, 0.98);
+  border: 1px solid rgba(160, 230, 190, 0.45);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  z-index: 6;
+}
+.pk-menu[hidden] {
+  display: none;
+}
+.pk-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 64px);
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.pk-grid:has(.recipe) {
+  grid-template-columns: repeat(4, 104px);
+}
+.pk-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.pk-opt:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+.pk-opt.on {
+  background: rgba(120, 220, 150, 0.3);
+  border-color: rgba(140, 240, 170, 0.8);
+}
+.pk-opt .pic,
+.pk-opt .pic > * {
+  display: block;
+  width: 46px;
+  height: 46px;
+}
+.pk-name {
+  min-height: 16px;
+  margin-top: 6px;
+  text-align: center;
+  font: 600 13px system-ui;
 }
 
 /* the Destroyer's button and its "Destroy when full" switch */
@@ -955,21 +1072,6 @@ body.perf-detail #hud #stats {
 }
 #container-ui .bp-actions:empty {
   display: none;
-}
-#container-ui .bp-actions label.pick {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: 600 13px system-ui;
-  color: #e8eee9;
-}
-#container-ui .bp-actions select {
-  padding: 5px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: #1d2420;
-  color: #f3f5f2;
-  font: 600 13px system-ui;
 }
 #container-ui section.noslots :is(.take-all, small, .bp-grid, .bp-count) {
   display: none;
@@ -1086,23 +1188,32 @@ body.perf-detail #hud #stats {
   display: none;
 }
 .nr-lockers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
   list-style: none;
   margin: 12px 0 0;
   padding: 0;
   width: 100%;
   max-width: 334px;
-  font-size: 12px;
 }
 .nr-lockers li {
   display: flex;
-  justify-content: space-between;
-  padding: 3px 2px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  opacity: 0.7;
-}
-.nr-lockers li i {
-  font-style: normal;
+  flex-direction: column;
+  align-items: center;
+  width: 54px;
   opacity: 0.8;
+}
+.nr-lockers img {
+  width: 40px;
+  height: 40px;
+}
+.nr-lockers i {
+  font:
+    600 11px ui-monospace,
+    monospace;
+  font-style: normal;
 }
 #crafter-ui .cr-status {
   margin: -8px 0 12px;
@@ -1112,10 +1223,6 @@ body.perf-detail #hud #stats {
 }
 #crafter-ui .cr-status[hidden] {
   display: none;
-}
-/* a cost covered partly by the lockers next to the machine */
-.cr-recipe .cost span.near {
-  outline: 1px solid #8fd8c0;
 }
 #crafter-ui .bp-frame.three .cr-list {
   width: 100%;
@@ -1238,24 +1345,25 @@ body.perf-detail #hud #stats {
   border-color: #9fe0b0;
 }
 .ark-mats {
-  display: grid;
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 .ark-mat {
-  display: grid;
-  grid-template-columns: 36px 1fr 64px 86px;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 3px 6px;
-  background: rgba(255, 255, 255, 0.04);
+  gap: 2px;
+  width: 92px;
+  padding: 8px 4px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
   font: 15px system-ui;
 }
 .ark-mat .ic {
-  position: relative;
-  width: 34px;
-  height: 34px;
-  background: rgba(0, 0, 0, 0.25);
-  border-radius: 4px;
+  width: 52px;
+  height: 52px;
 }
 .ark-mat .ic img,
 .ark-mat .ic svg {
@@ -1264,10 +1372,11 @@ body.perf-detail #hud #stats {
 }
 .ark-mat .n {
   font-weight: 600;
-  text-align: right;
 }
 .ark-mat .pk {
-  font-size: 13px;
+  position: static;
+  min-height: 16px;
+  font-size: 12px;
   opacity: 0.7;
 }
 .ark-mat.full .n {
@@ -1515,26 +1624,32 @@ body.cinematic {
   opacity: 0.85;
 }
 .bp-log {
-  padding: 3px 10px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 4px;
   color: inherit;
-  font: 13px system-ui;
+  font: 600 15px system-ui;
   background: rgba(233, 214, 170, 0.14);
   border: 1px solid rgba(233, 214, 170, 0.45);
-  border-radius: 3px;
+  border-radius: 6px;
   cursor: pointer;
+}
+.bp-log svg {
+  width: 26px;
+  height: 26px;
 }
 .bp-log:hover {
   background: rgba(233, 214, 170, 0.3);
 }
 .bp-log.missing {
-  min-width: 26px;
   cursor: default;
   opacity: 0.45;
 }
 .bp-log.key {
   cursor: default;
   border-color: rgba(201, 146, 58, 0.8);
-  color: #f0c27a;
 }
 /* ---- "New blueprint unlocked" card (right side, src/ui/unlocks.ts) ---------------------------------------- */
 #unlock-pop {
@@ -1927,46 +2042,6 @@ body.hud-off #beacon-tags {
   cursor: pointer;
 }
 
-/* the Assembler's parts to pick from: picture, name, and what one takes */
-#container-ui .bp-choices button.recipe {
-  display: grid;
-  grid-template-columns: 34px 1fr;
-  grid-template-rows: auto auto;
-  column-gap: 8px;
-  align-items: center;
-  flex: 1 1 150px;
-  padding: 6px 8px;
-  text-align: left;
-}
-#container-ui .bp-choices button.recipe .pic {
-  grid-row: 1 / 3;
-  width: 34px;
-  height: 34px;
-}
-#container-ui .bp-choices button.recipe .cost {
-  display: flex;
-  gap: 5px;
-}
-#container-ui .bp-choices button.recipe .cost > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-}
-#container-ui .bp-choices button.recipe .cost i {
-  font:
-    700 11px ui-monospace,
-    monospace;
-}
-#container-ui .bp-choices button.recipe .pic > * {
-  width: 34px;
-  height: 34px;
-}
-#container-ui .bp-choices button.recipe .cost > span > img,
-#container-ui .bp-choices button.recipe .cost > span > svg {
-  width: 20px;
-  height: 20px;
-}
-
 /* ---- Terra Scanner screen ------------------------------------------------------------------------ */
 #scanner-panel .lore-panel {
   width: min(760px, 94vw);
@@ -2022,6 +2097,10 @@ body.hud-off #beacon-tags {
   fill: #f3d98b;
 }
 #scanner-panel .sc-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 8px;
   margin: 0;
   padding: 0;
   max-height: 360px;
@@ -2029,21 +2108,21 @@ body.hud-off #beacon-tags {
   list-style: none;
 }
 #scanner-panel .sc-list li {
-  display: grid;
-  grid-template-columns: 12px 1fr auto;
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  padding: 8px 2px;
-  font: 400 14px system-ui;
-  border-bottom: 1px solid rgba(233, 214, 170, 0.14);
+  width: 76px;
+  padding: 4px 0;
+  border: 2px solid;
+  border-radius: 8px;
+  font: 400 11px system-ui;
 }
-#scanner-panel .sc-list i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
+#scanner-panel .sc-list img {
+  width: 48px;
+  height: 48px;
 }
 #scanner-panel .sc-list b {
-  font-weight: 600;
+  font: 700 14px system-ui;
 }
 #scanner-panel .sc-list span {
   font-variant-numeric: tabular-nums;

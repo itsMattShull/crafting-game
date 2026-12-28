@@ -1,7 +1,7 @@
 /**
  * The Terra Scanner's screen (left click or E): a dial seen from above, north up, with the Scanner in the middle. A
  * find lights up its whole patch of the dial (an eighth of the circle, one distance band deep), so it says which way
- * to walk and roughly how far, never the exact spot. The list beside it says the same in words.
+ * to walk and roughly how far, never the exact spot. The list beside it pictures each find with its direction and distance.
  */
 import {
   DIRECTIONS,
@@ -15,6 +15,7 @@ import {
   type ScanHit,
 } from '../sim/scanner';
 import type { Machine } from '../sim/machines';
+import { cacheIcon } from '../render/icons';
 import type { WorldState } from '../sim/world';
 import { closeMenu, escClosesMenus, openMenu } from './uistate';
 
@@ -128,12 +129,26 @@ export function createScannerPanel(hooks: {
     if (m.working && !done) s += `<circle r="${dialR(sweepRadius(m)).toFixed(1)}" class="sweep"/>`;
     s += '<circle r="5" class="me"/>';
     dial.innerHTML = s;
+    // one picture per find, ringed in its colour on the dial; its name on hover. Redrawn only when the finds
+    // change, so the pictures do not blink as the sweep goes round.
+    const sig = JSON.stringify(hits);
+    if (list.dataset.sig === sig) return explain(m, hits, done);
+    list.dataset.sig = sig;
     list.innerHTML = hits
       .map(
         (h) =>
-          `<li><i style="background:${KINDS[h.kind].color}"></i><b>${KINDS[h.kind].label}</b><span>${DIRECTIONS[h.dir]} · ${bandLabel(h.band)}</span></li>`,
+          `<li title="${KINDS[h.kind].label}" style="border-color:${KINDS[h.kind].color}"><img data-kind="${h.kind}" alt="${KINDS[h.kind].label}" draggable="false"/><b>${DIRECTIONS[h.dir]}</b><span>${bandLabel(h.band)}</span></li>`,
       )
       .join('');
+    for (const img of list.querySelectorAll<HTMLImageElement>('img'))
+      cacheIcon(img.dataset.kind as ScanHit['kind'])
+        .then((url) => (img.src = url))
+        .catch(() => {});
+    explain(m, hits, done);
+  }
+
+  /** The line under the list. */
+  function explain(m: Machine, hits: ScanHit[], done: boolean) {
     note.textContent = !m.working
       ? "The zone's machines need more energy than its generators make."
       : hits.length

@@ -8,6 +8,7 @@ import type { Slot } from '../sim/layout';
 import { slotDrag, tagSlot, type DragRef } from './drag';
 import { NEAR_SECTION, nearPanel, type NearInfo } from './nearpanel';
 import { itemMeta } from './itemmeta';
+import { createPicker, type PickOption } from './picker';
 import { iconHtml, makeTip, slotEl } from './slots';
 import { closeMenu, openMenu } from './uistate';
 
@@ -51,7 +52,12 @@ export interface ContainerHooks {
 
 export interface MachineInfo {
   status: string;
-  choices?: { id: string; label: string; on: boolean; cost?: Record<string, number> }[];
+  /** things the status is about, shown in pictures after it (what an Assembler is short of) */
+  chips?: { label?: string; items: Record<string, number> }[];
+  /** what it can be set to, picked from a menu of pictures; `pick` is the word under the current one */
+  choices?: PickOption[];
+  choice?: string | null;
+  pick?: string;
   actions?: { id: string; label: string; disabled?: boolean; danger?: boolean }[];
   toggles?: { id: string; label: string; on: boolean }[];
   /** one choice from a long list (what drones keep in a locker): picking one calls `choose` */
@@ -161,6 +167,8 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
     }, 1800);
   }
 
+  const menuOpen = (el: HTMLElement) => !!el.querySelector<HTMLElement>('.pk-menu:not([hidden])');
+
   let lastSig = '';
   /** Redraw; the slot grids only when their contents changed, so a click is never lost to a rebuild. */
   function render() {
@@ -230,47 +238,51 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
     machineEl.hidden = !info;
     if (info) {
       statusEl.textContent = info.status;
-      const sig = (info.choices ?? []).map((c) => `${c.id}${c.on ? '*' : ''}`).join(',');
+      for (const c of info.chips ?? []) {
+        const span = document.createElement('span');
+        span.className = 'bp-chips';
+        span.innerHTML = `${c.label ?? ''}${Object.entries(c.items)
+          .map(([id, n]) => `<span title="${itemMeta(id).label}">${iconHtml(id)}<i>${n}</i></span>`)
+          .join('')}`;
+        statusEl.appendChild(span);
+      }
+      const sig = JSON.stringify([k, info.choices ?? [], info.choice ?? null]);
       if (choicesEl.dataset.sig !== sig) {
         choicesEl.dataset.sig = sig;
+        const open = menuOpen(choicesEl);
         choicesEl.innerHTML = '';
-        for (const c of info.choices ?? []) {
-          const b = document.createElement('button');
-          b.textContent = c.label;
-          b.className = c.on ? 'on' : '';
-          b.dataset.id = c.id;
-          if (c.cost) {
-            // a recipe (the Assembler): its picture, name and what one takes
-            b.classList.add('recipe');
-            const needs = Object.entries(c.cost);
-            b.title = `${c.label}: ${needs.map(([k, n]) => `${n} ${itemMeta(k).label}`).join(', ')}`;
-            b.innerHTML = `<span class="pic">${iconHtml(c.id)}</span><span class="nm">${c.label}</span><span class="cost">${needs.map(([k, n]) => `<span>${iconHtml(k)}<i>${n}</i></span>`).join('')}</span>`;
-          }
-          b.addEventListener('click', () => {
-            hooks.choose?.(k, c.id);
-            render();
-          });
-          choicesEl.appendChild(b);
-        }
+        if (info.choices)
+          choicesEl.appendChild(
+            createPicker({
+              caption: info.pick ?? '',
+              value: info.choice ?? null,
+              options: info.choices,
+              open,
+              onPick: (id) => {
+                hooks.choose?.(k, id);
+                render();
+              },
+            }),
+          );
       }
       const asig = JSON.stringify([k, info.actions ?? [], info.toggles ?? [], info.select ?? null]);
       if (actionsEl.dataset.sig !== asig) {
         actionsEl.dataset.sig = asig;
+        const open = menuOpen(actionsEl);
         actionsEl.innerHTML = '';
-        if (info.select) {
-          const l = document.createElement('label');
-          l.className = 'pick';
-          const sel = document.createElement('select');
-          for (const o of info.select.options) sel.add(new Option(o.label, o.id));
-          sel.value = info.select.value;
-          sel.addEventListener('change', () => {
-            hooks.choose?.(k, sel.value);
-            sel.blur();
-            render();
-          });
-          l.append(document.createTextNode(info.select.label), sel);
-          actionsEl.appendChild(l);
-        }
+        if (info.select)
+          actionsEl.appendChild(
+            createPicker({
+              caption: info.select.label,
+              value: info.select.value,
+              options: info.select.options,
+              open,
+              onPick: (id) => {
+                hooks.choose?.(k, id);
+                render();
+              },
+            }),
+          );
         for (const a of info.actions ?? []) {
           const b = document.createElement('button');
           b.textContent = a.label;
@@ -313,6 +325,8 @@ export function createContainerUI(parent: HTMLElement, hooks: ContainerHooks) {
     open(k: string, name: string) {
       key = k;
       lastSig = '';
+      choicesEl.innerHTML = actionsEl.innerHTML = '';
+      choicesEl.dataset.sig = actionsEl.dataset.sig = '';
       title.textContent = name;
       root.hidden = false;
       tip.hide();

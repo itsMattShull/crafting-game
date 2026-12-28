@@ -124,7 +124,7 @@ const partRows = (rows: PartRow[]) =>
   `<div class="ark-mats">${rows
     .map(
       (r) =>
-        `<div class="ark-mat ${r.got >= r.need ? 'full' : ''}"><span class="ic">${iconHtml(r.id)}</span><span class="nm">${esc(itemMeta(r.id).label)}</span><span class="n">${r.got} / ${r.need}</span><span class="pk">${r.got >= r.need ? 'done' : r.have ? `${r.have} ready` : ''}</span></div>`,
+        `<div class="ark-mat ${r.got >= r.need ? 'full' : ''}" title="${esc(itemMeta(r.id).label)}"><span class="ic">${iconHtml(r.id)}</span><span class="n">${r.got} / ${r.need}</span><span class="pk">${r.got >= r.need ? 'done' : r.have ? `${r.have} ready` : ''}</span></div>`,
     )
     .join('')}</div>`;
 

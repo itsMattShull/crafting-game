@@ -34,8 +34,9 @@ export function createBuildMenu(opts: BuildMenuOptions) {
   const root = document.createElement('div');
   root.id = 'buildmenu';
   root.innerHTML = `<h1>CONSTRUCTION</h1><div class="bm-sub">Choose something to build</div>
-    <div class="bm-scroll"></div><div id="bm-panel"></div><div id="bm-bar"></div>
-    <div id="bm-hint">Click to build · F to take things apart · Q or right-click to close</div>`;
+    <div class="bm-scroll"></div><div id="bm-panel"></div>
+    <div id="bm-foot"><div id="bm-bar"></div>
+    <div id="bm-hint">Click to build · F to take things apart · Q or right-click to close</div></div>`;
   document.body.appendChild(root);
   const toast = document.createElement('div');
   toast.id = 'bm-toast';
@@ -82,7 +83,8 @@ export function createBuildMenu(opts: BuildMenuOptions) {
     const rows = Object.entries(r.cost)
       .map(([id, n]) => {
         const have = world.items[id] ?? 0;
-        return `<div class="bm-cost${have < n && !world.free ? ' lack' : ''}">${hex(id)}<span class="nm">${ITEMS[id as keyof typeof ITEMS]?.label ?? id}</span><span class="ct">${n}<small> / ${have}</small></span></div>`;
+        const name = ITEMS[id as keyof typeof ITEMS]?.label ?? id;
+        return `<div class="bm-cost${have < n && !world.free ? ' lack' : ''}" aria-label="${name}">${hex(id, 46)}<span class="ct">${n}<small> / ${have}</small></span></div>`;
       })
       .join('');
     // energy: generators add to the zone's budget, machines draw from it; restorers add Vi per second
@@ -100,7 +102,7 @@ export function createBuildMenu(opts: BuildMenuOptions) {
     }
     panel.innerHTML = `<h3>${r.label}</h3>
       ${r.levels > 1 ? `<div class="lvl">LEVEL ${r.level} OF ${r.levels}</div>` : ''}
-      <div class="desc">${r.description}</div>${stats ? `<div class="bm-stats">${stats}</div>` : ''}${rows}
+      <div class="desc">${r.description}</div>${stats ? `<div class="bm-stats">${stats}</div>` : ''}<div class="bm-costs">${rows}</div>
       <div class="status ${lock ? 'lock' : ok ? 'ok' : 'no'}">${
         lock ? `Locked · ${why(r)}` : ok ? 'Click to build' : 'Not enough resources'
       }</div>`;
@@ -138,10 +140,16 @@ export function createBuildMenu(opts: BuildMenuOptions) {
       if (lock && !lockEl) el.insertAdjacentHTML('beforeend', '<span class="lock">🔒</span>');
       if (!lock && lockEl) lockEl.remove();
     }
-    bar.innerHTML = ITEM_ORDER.map(
-      (id) =>
-        `<span>${itemIcon(id) ? `<img class="dot pic" src="${itemIcon(id)}" alt=""/>` : `<span class="dot" style="background:${ITEMS[id].color}"></span>`}${ITEMS[id].label} <b>${world.items[id] ?? 0}</b></span>`,
-    ).join('');
+    // only what you carry, as pictures with counts: names on hover
+    bar.innerHTML = ITEM_ORDER.filter((id) => (world.items[id] ?? 0) > 0)
+      .map((id) => {
+        const url = itemIcon(id);
+        const art = url
+          ? `<img class="dot pic" src="${url}" alt="${ITEMS[id].label}" draggable="false"/>`
+          : `<span class="dot" style="background:${ITEMS[id].color}"></span>`;
+        return `<span title="${ITEMS[id].label}">${art}<b>${world.items[id]}</b></span>`;
+      })
+      .join('');
   }
 
   // icons are drawn a few at a time so opening the menu never stalls a frame
@@ -212,7 +220,7 @@ export function createBuildMenu(opts: BuildMenuOptions) {
       if (isOpen) return () => {};
       refresh();
       // hidden by a stylesheet rule, not the hidden attribute
-      root.style.display = 'block';
+      root.style.display = 'flex';
       const away = showFaintly(root);
       return () => {
         away();

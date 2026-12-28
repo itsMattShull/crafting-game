@@ -121,6 +121,7 @@ import {
   TOOL_UPGRADES,
   WORKBENCH_RECIPES,
   craftListed,
+  itemListed,
   craftsUnlockedBetween,
   starterItems,
   toolStats,
@@ -147,6 +148,8 @@ import { GroundItems, type GroundTarget } from './render/resources';
 import { createContainerUI, type MachineInfo } from './ui/container';
 import { createCrafterUI } from './ui/crafter';
 import { itemMeta } from './ui/itemmeta';
+import { iconHtml } from './ui/slots';
+import { TOOL_SVG } from './ui/toolicons';
 import { slotsUsed } from './sim/inventory';
 import { DIG_SECONDS } from './sim/caches';
 import { LANDMARK_BY_ID, SPAWN, inLanternLane, inVaultAir, nearLandmark } from './sim/landmark-data';
@@ -236,6 +239,7 @@ import {
   EXTRACTOR_SECONDS,
   FIBER_PER_COMPOST,
   extractChoices,
+  allExtractChoices,
   isCondenser,
   isHive,
   isAlgae,
@@ -292,6 +296,7 @@ import {
 import type { NearInfo } from './ui/nearpanel';
 import { RECIPE_BY_KEY, formatViShort, lockReason, unlockedBetween } from './sim/recipes';
 import { drawScreens } from './render/screens';
+import { createExtractorBoards } from './render/extractorboard';
 import { collectExtras, loadSave, restoreExtras, writeSave, type SaveData } from './save/store';
 import { createPauseMenu, hideLoading, runStartMenu, type StartChoice } from './ui/menus';
 import { ZONES, ZONE_IDS, setActiveZone, zoneOf, type ZoneId } from './sim/zone';
@@ -566,6 +571,7 @@ water.material.uniforms.uFogColor.value = env.fog.color;
 
 const machines = new MachineRenderer();
 scene.add(machines.group);
+const extractorBoards = createExtractorBoards();
 const beaconLights = new BeaconRenderer();
 scene.add(beaconLights.group);
 const decor = new DecorRenderer();
@@ -1588,18 +1594,18 @@ function baseMachineInfo(k: string): MachineInfo | null {
   const glass = extractChoices(m, world.seed).includes('sea_glass');
   const what =
     lvl >= 3
-      ? itemMeta(next).label
+      ? ''
       : lvl === 2
         ? `mostly Scrap Metal${glass ? ', some Sea Glass' : ''}`
         : `random basic resources${glass ? ' and Sea Glass' : ''}`;
   return {
     status: full
       ? `Full: take something out to keep digging`
-      : `Digging ${what} · next in ${Math.max(0, Math.ceil(period - (m.progress ?? 0)))}s`,
+      : `Digging${what && ` ${what}`} · next in ${Math.max(0, Math.ceil(period - (m.progress ?? 0)))}s`,
+    pick: 'Digging',
+    choice: next,
     choices:
-      lvl >= 3
-        ? extractChoices(m, world.seed).map((id) => ({ id, label: itemMeta(id).label, on: next === id }))
-        : undefined,
+      lvl >= 3 ? extractChoices(m, world.seed).map((id) => ({ id, label: itemMeta(id).label })) : undefined,
   };
 }
 const containerUI = createContainerUI(document.body, {
@@ -1708,15 +1714,17 @@ function withDrones(k: string, info: MachineInfo | null): MachineInfo | null {
   const fed = Object.entries(world.containers[feedKey(m)] ?? {}).filter(([, n]) => n > 0);
   return {
     ...info,
-    status: fed.length
-      ? `${info.status} · drones brought ${fed.map(([id, n]) => `${n} ${itemMeta(id).label}`).join(', ')}`
-      : info.status,
+    chips: fed.length
+      ? [...(info.chips ?? []), { label: 'Drones brought', items: Object.fromEntries(fed) }]
+      : info.chips,
     toggles: [...(info.toggles ?? []), { id: 'collect', label: 'Drones collect', on: !!m.collect }],
   };
 }
 function lockerInfo(m: Machine): MachineInfo {
   const here = Object.keys(world.containers[`machine:${m.id}`] ?? {});
-  const all = Object.keys(ITEMS).sort((a, b) => itemMeta(a).label.localeCompare(itemMeta(b).label));
+  const all = Object.keys(ITEMS)
+    .filter(itemListed)
+    .sort((a, b) => itemMeta(a).label.localeCompare(itemMeta(b).label));
   const items = [...here, ...all.filter((id) => !here.includes(id))];
   return {
     status: !m.stock
@@ -1820,29 +1828,27 @@ const FROZEN_STATUS = 'Frozen: it stands still until a heater reaches it. Nothin
 /** The Assembler's status line and its parts to pick from. */
 function assemblerInfo(m: Machine): MachineInfo {
   const s = assemblerState(m, world.machines, world.structures, world.containers);
-  const list = (items: Record<string, number>) =>
-    Object.entries(items)
-      .map(([k, n]) => `${n} ${itemMeta(k).label}`)
-      .join(', ');
   const status =
     s.kind === 'off'
       ? "No power: the zone's machines need more energy than its generators make"
       : s.kind === 'idle'
         ? 'Pick what it should make'
         : s.kind === 'full'
-          ? `Full: take something out to make more ${itemMeta(s.recipe.id).label}`
+          ? 'Full: take something out to make more'
           : s.kind === 'missing'
             ? s.sources
-              ? `Waiting: needs ${list(s.missing)} more`
+              ? 'Waiting for'
               : 'Waiting: no Storage locker or Extractor within reach'
-            : `Making ${itemMeta(s.recipe.id).label} · done in ${Math.max(0, Math.ceil(ASSEMBLER_SECONDS - (m.progress ?? 0)))}s`;
+            : `Making · done in ${Math.max(0, Math.ceil(ASSEMBLER_SECONDS - (m.progress ?? 0)))}s`;
   return {
     status,
-    // parts that are not unlocked yet (the Drone) stay off the list
+    chips: s.kind === 'missing' && s.sources ? [{ items: s.missing }] : undefined,
+    pick: 'Making',
+    choice: m.choice ?? null,
+    // parts that are not unlocked yet (the Drone) stay off the list; picking the current one stops it
     choices: ASSEMBLER_RECIPES.filter((r) => partUnlocked(world, r) || r.id === m.choice).map((r) => ({
       id: r.id,
-      label: itemMeta(r.id).label,
-      on: r.id === m.choice,
+      label: r.id === m.choice ? `${itemMeta(r.id).label} (click to stop)` : itemMeta(r.id).label,
       cost: r.cost,
     })),
   };
@@ -1887,6 +1893,7 @@ function nearInfo(m: Machine): NearInfo {
     extractors: isAssembler(m),
     items,
     lockers: from.map((s) => ({
+      type: s.type,
       label: `${MACHINE_DATA[s.type].label} · level ${MACHINE_DATA[s.type].level || 1}`,
       used: slotsUsed(world.containers[`machine:${s.id}`] ?? {}),
       slots: containerSlots(world, `machine:${s.id}`),
@@ -2262,14 +2269,6 @@ const toolSlots = () =>
   TOOL_ORDER.filter((t) => t !== 'grapple' || frost || drowned || world.tools.includes(t));
 const ownedTools = () => TOOL_ORDER.filter((t) => world.tools.includes(t));
 const toolKey = (t: ToolId) => String(TOOL_ORDER.indexOf(t) + 1);
-const TOOL_SVG: Record<ToolId, string> = {
-  reclaimer:
-    '<svg viewBox="0 0 28 28"><rect x="3" y="9" width="17" height="8" rx="2" fill="#d6d9db"/><rect x="18" y="10.5" width="7" height="5" rx="1" fill="#5ad1e6"/><path d="M7 17l-2 8h5l2-8z" fill="#3b3f44"/><circle cx="11" cy="13" r="2" fill="#5ad1e6"/></svg>',
-  shovel:
-    '<svg viewBox="0 0 28 28"><path d="M6 22l12-12" stroke="#a8875a" stroke-width="3" stroke-linecap="round"/><path d="M17 5l6 6-4 4-6-6z" fill="#9aa3ab"/><path d="M4 20l4 4" stroke="#3b3f44" stroke-width="3" stroke-linecap="round"/></svg>',
-  grapple:
-    '<svg viewBox="0 0 28 28"><rect x="3" y="11" width="14" height="7" rx="2" fill="#d6d9db"/><path d="M6 18l-2 8h5l2-8z" fill="#3b3f44"/><circle cx="9" cy="14.5" r="2" fill="#ff9a3c"/><path d="M17 14.5h4" stroke="#8b929a" stroke-width="2"/><path d="M26 9q-5 1-5 5.500t5 5.500" fill="none" stroke="#c8ccd2" stroke-width="2.200" stroke-linecap="round"/></svg>',
-};
 const TORCH_SVG =
   '<svg viewBox="0 0 16 12"><path d="M1 4.5h5v3H1z" fill="currentColor"/><path d="M6 3.5l3-2v9l-3-2z" fill="currentColor"/><path d="M11 2l4-1.5M11 6h4.5M11 10l4 1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" class="rays"/></svg>';
 const toolbar = document.createElement('div');
@@ -3793,6 +3792,11 @@ async function getReady(): Promise<void> {
   // the pictures the backpack shows, drawn now rather than when it first opens (after the warm-up: the first of them
   // waits on the GPU, which would have the whole queue above to get through)
   await Promise.race([warmIcons(), sleep(20_000)]).catch((e) => console.warn('icons', e));
+  // the Extractor's picture boards, from those pictures
+  await Promise.race([
+    extractorBoards.warm(renderer, allExtractChoices().filter(itemListed)),
+    sleep(5_000),
+  ]).catch((e) => console.warn('extractor pictures', e));
   // the build menu's pictures too (a slow download carries on once play starts rather than hold it up)
   await Promise.race([buildMenu.warm(), sleep(20_000)]).catch((e) => console.warn('build icons', e));
   // panels and warnings are painted once, too faint to see, so their first real appearance does not freeze
@@ -3938,6 +3942,7 @@ function frame(now: number) {
         p.ok ? 'good' : 'warn',
       );
     powerOk = p.ok;
+    extractorBoards.update(world.machines, machines.all, world.seed);
     // wall screens redraw twice a second
     if (
       ++screenTick % 5 === 0 &&
@@ -4240,9 +4245,12 @@ function frame(now: number) {
   }
   {
     const f = world.inventory;
-    // dishes cooked at the Kitchen join the line once you carry some
-    const meals = KITCHEN_RECIPES.reduce((n, r) => n + (world.items[r.id] ?? 0), 0);
-    const text = `Food · berries ${f.berry} · potatoes ${f.potato} · gourds ${f.gourd}${meals ? ` · meals ${meals}` : ''}`;
+    // only what you carry, dishes from the Kitchen included, as pictures with counts
+    const food = [
+      ...(['berry', 'potato', 'gourd'] as const).map((id) => [id, f[id] + (world.items[id] ?? 0)] as const),
+      ...KITCHEN_RECIPES.map((r) => [r.id, world.items[r.id] ?? 0] as const),
+    ].filter(([, n]) => n > 0);
+    const text = food.map(([id, n]) => `${id}:${n}`).join();
     const aimDoor = aim && !aim.close ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
     // "F take apart" only while building; doors open by themselves
     const aimPiece = aim && !aim.machine && !aimDoor && buildMode ? aim.hit?.structure : null;
@@ -4269,7 +4277,9 @@ function frame(now: number) {
     const k = text + '|' + prompt;
     if (k !== hudKey) {
       hudKey = k;
-      machineHud.textContent = text;
+      machineHud.innerHTML = food
+        .map(([id, n]) => `<span title="${itemMeta(id).label}">${iconHtml(id)}<b>${n}</b></span>`)
+        .join('');
       machinePrompt.textContent = prompt;
     }
   }

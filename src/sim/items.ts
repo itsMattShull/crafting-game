@@ -356,6 +356,12 @@ export const SCIENCE_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.stat
 export const craftListed = (r: CraftRecipe): boolean =>
   (!r.frostOnly || isFrost() || isDrowned()) && (!r.drownedOnly || isDrowned());
 
+/** Resources that only exist from a later zone on: like its gear, they are not offered before you are there. */
+const FROST_ITEMS = ['emberstone', 'frost_lichen', 'ice_core', 'titanium'];
+const DROWNED_ITEMS = ['float_foam', 'copper_cable', 'latex', 'memory_core'];
+export const itemListed = (id: string): boolean =>
+  (!FROST_ITEMS.includes(id) || isFrost() || isDrowned()) && (!DROWNED_ITEMS.includes(id) || isDrowned());
+
 /** Station recipes whose Vi unlock lies in (from, to], in unlock order (for the "new blueprint" card). */
 export function craftsUnlockedBetween(from: number, to: number): CraftRecipe[] {
   if (!(to > from)) return [];
