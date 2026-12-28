@@ -82,10 +82,9 @@ export function missingOf(cost: Items, delivered: Items): Items {
   return out;
 }
 
-/** Has the player ever been to this zone (or is there, or the Ark is)? */
-export const zoneVisited = (w: TravelWorld, zone: ZoneId): boolean =>
-  zoneOf(w) === zone || !!w.away?.[zone] || travelOf(w).ark === zone;
-export const drownedVisited = (w: TravelWorld): boolean => zoneVisited(w, 'drowned');
+/** Has the player ever been to the Drowned City (or is there, or the Ark is)? */
+export const drownedVisited = (w: TravelWorld): boolean =>
+  zoneOf(w) === 'drowned' || !!w.away?.drowned || travelOf(w).ark === 'drowned';
 
 /**
  * The course to the Drowned City opens on Frost Spine's exit rule (its three logs and its Vi gate, counted from that

@@ -338,6 +338,10 @@ export const KITCHEN_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.stat
 /** What the Science Bench makes. */
 export const SCIENCE_RECIPES: CraftRecipe[] = CRAFT_RECIPES.filter((r) => r.station === 'science_bench');
 
+/** Whether a station lists it here: a zone's own gear and food show there and in later zones, never before it. */
+export const craftListed = (r: CraftRecipe): boolean =>
+  (!r.frostOnly || isFrost() || isDrowned()) && (!r.drownedOnly || isDrowned());
+
 /** Station recipes whose Vi unlock lies in (from, to], in unlock order (for the "new blueprint" card). */
 export function craftsUnlockedBetween(from: number, to: number): CraftRecipe[] {
   if (!(to > from)) return [];

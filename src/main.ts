@@ -118,11 +118,11 @@ import {
   TOOL_PATTERN_LOG,
   TOOL_UPGRADES,
   WORKBENCH_RECIPES,
+  craftListed,
   craftsUnlockedBetween,
   starterItems,
   toolStats,
   type ToolId,
-  type CraftRecipe,
 } from './sim/items';
 import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from './sim/assembler';
 import { isScanner, scanReport, sweepDone } from './sim/scanner';
@@ -885,6 +885,9 @@ const arkScene = new ArkScene(
   import.meta.env.BASE_URL,
   veil,
 );
+// declared before rescue(): a save under the ground calls toast() while the game is still booting
+let toastEl: HTMLElement | null = null;
+let toastT = 0;
 /** Somehow under the map: back to Vault Nine (the Seed Ark, or its landing site, in the other zones). */
 function rescue() {
   const aboard = !basin && arkScene.wakeAboard();
@@ -1145,7 +1148,10 @@ const backpack = createBackpack(document.body, {
   },
   toolLock: (tool) => {
     const pattern = TOOL_PATTERN_LOG[tool];
-    if (!pattern || world.free || world.unlockAll || world.logs?.includes(pattern)) return null;
+    if (!pattern || world.free || world.unlockAll) return null;
+    // nothing to grapple in the Dust Basin
+    if (basin) return 'hide';
+    if (world.logs?.includes(pattern)) return null;
     return frost ? 'Pattern not found yet: look for it at the Lock and Engine Works' : 'hide';
   },
   craft: (tool) => {
@@ -1785,9 +1791,6 @@ function nearInfo(m: Machine): NearInfo {
   };
 }
 const CROP_LABEL: Record<CropKind, string> = { berry: 'Berries', potato: 'Potatoes', gourd: 'Gourds' };
-/** A zone's own gear and food are listed once the player has been there. */
-const craftListed = (r: CraftRecipe) =>
-  (!r.frostOnly || frost || !!world.away?.frost) && (!r.drownedOnly || drowned || !!world.away?.drowned);
 const crafterUI = createCrafterUI(document.body, {
   pack: packItems,
   packSlots: () => inventorySlots(world.player),
@@ -2004,8 +2007,6 @@ cachePrompt.style.cssText =
   'position:fixed;left:50%;top:58%;transform:translateX(-50%);padding:6px 14px;border-radius:5px;background:rgba(0,0,0,.55);color:#fff;font:600 15px system-ui;z-index:15;pointer-events:none;display:none';
 document.body.appendChild(cachePrompt);
 
-let toastEl: HTMLElement | null = null;
-let toastT = 0;
 function toast(text: string, tone: 'warn' | 'good' = 'warn') {
   toastEl?.remove();
   const t = document.createElement('div');
