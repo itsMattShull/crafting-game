@@ -31,12 +31,11 @@ describe('survival', () => {
     a.gear[0] = 'breather';
     const b = createPlayerState();
     run(b, 30, false);
-    // 75 s of air without a Breather
-    expect(b.vitals.air).toBeLessThan(65);
-    expect(b.vitals.air).toBeGreaterThan(55);
-    run(b, 30, false);
-    run(a, 60, false);
-    run(b, 60, false);
+    // 45 s of air without a Breather
+    expect(b.vitals.air).toBeLessThan(38);
+    expect(b.vitals.air).toBeGreaterThan(28);
+    run(a, 30, false);
+    run(b, 10, false);
     expect(a.vitals.air).toBeGreaterThan(b.vitals.air);
     const c = createPlayerState();
     c.gear[0] = 'breather';

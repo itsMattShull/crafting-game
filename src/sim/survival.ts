@@ -44,13 +44,13 @@ export interface SurvivalContext {
   under?: boolean;
 }
 
-export const AIR_DRAIN = 100 / 75; // per second outside, no gear: 75 seconds of air (opening-hour design)
+export const AIR_DRAIN = 100 / 45; // per second outside, no gear: 45 seconds of air (Matt, 2026-12-28: faster)
 export const AIR_REFILL = 12;
-export const WATER_DRAIN = 100 / 900; // 15 minutes empty-to-dry
+export const WATER_DRAIN = 100 / 540; // 9 minutes from full to dry
 export const HAZARD_BUILD = 100 / 240; // at full ruin, no filter: 4 minutes to the limit
 export const HAZARD_CLEAR = 4;
-/** Health drains on its own, slower than water (Matt, 2026-12-17): 45 minutes from full; eating restores it. */
-export const HEALTH_DRAIN = 100 / 2700;
+/** Health drains on its own, slower than water (Matt, 2026-12-17): 25 minutes from full; eating restores it. */
+export const HEALTH_DRAIN = 100 / 1500;
 
 export function createPlayerState(): PlayerState {
   return {
