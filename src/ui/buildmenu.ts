@@ -2,7 +2,6 @@ import './buildmenu.css';
 import { itemIcon, loadRecipeModels, recipeIcon } from '../render/icons';
 import { ITEMS, ITEM_ORDER } from '../sim/items';
 import { GROUPS, RECIPES, canAfford, inBuildMenu, lockReason, type Recipe } from '../sim/recipes';
-import { zoneVisited } from '../sim/travel';
 import { worldVi, type WorldState } from '../sim/world';
 import { energyCost, energyMade, formatKw } from '../sim/energy';
 import { FACTORS, FACTOR_LABEL, machineRates } from '../sim/vitality';
@@ -54,9 +53,7 @@ export function createBuildMenu(opts: BuildMenuOptions) {
   const unlocked = (r: Recipe) => why(r) === null;
   const affordable = (r: Recipe) => !!world.free || canAfford(world.items, r.cost);
   // fixed for the page's life: travelling to another zone reloads it
-  const listed = RECIPES.filter((r) =>
-    inBuildMenu(r, (z) => zoneVisited(world, z), opts.unlockAll || !!world.free),
-  );
+  const listed = RECIPES.filter((r) => inBuildMenu(r, world.blueprints, opts.unlockAll || !!world.free));
 
   for (const g of GROUPS) {
     const list = listed.filter((r) => r.group === g);

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { MACHINE_DATA } from '../src/sim/machine-defs';
 import { PIECE_ORDER } from '../src/sim/build';
 import {
@@ -10,9 +10,8 @@ import {
   pieceCost,
   unlockedBetween,
 } from '../src/sim/recipes';
-import { zoneVisited } from '../src/sim/travel';
-import { setActiveZone, type ZoneId } from '../src/sim/zone';
-import { ITEMS } from '../src/sim/items';
+import { setActiveZone } from '../src/sim/zone';
+import { CRAFT_RECIPES, ITEMS, craftListed } from '../src/sim/items';
 import { applyCommand, createWorld } from '../src/sim/world';
 
 const stocked = (seed = 1337) => {
@@ -120,31 +119,33 @@ describe('unlockedBetween', () => {
   });
 });
 
-describe('the build menu across zones', () => {
-  const listed = (visited: ZoneId[], all = false) =>
-    RECIPES.filter((r) => inBuildMenu(r, (z) => visited.includes(z), all)).map((r) => r.type);
+describe('menus across zones', () => {
+  const built = (kept: string[] = [], all = false) =>
+    RECIPES.filter((r) => inBuildMenu(r, kept, all)).map((r) => r.type);
+  const crafts = () => CRAFT_RECIPES.filter(craftListed).map((r) => r.id);
+  const turbine = ['machine:wind_turbine'];
   const laterGenerators = ['biomass_burner', 'hydro_wheel', 'geothermal_plant', 'fuel_cell_stack'];
+  afterEach(() => setActiveZone('basin'));
 
-  it('hides what another zone unlocks until that zone has been visited', () => {
+  it('keeps every later zone thing out of the Dust Basin, even once unlocked', () => {
     setActiveZone('basin');
-    expect(listed(['basin'])).not.toContain('wind_turbine');
-    expect(listed(['basin', 'frost'])).toContain('wind_turbine');
-    for (const t of laterGenerators) expect(listed(['basin', 'frost', 'drowned'])).not.toContain(t);
+    expect(built(turbine)).not.toContain('wind_turbine');
+    for (const t of laterGenerators) expect(built(turbine)).not.toContain(t);
+    for (const id of ['lining_mk1', 'lichen_broth', 'swim_fins']) expect(crafts()).not.toContain(id);
     // things this zone unlocks later on stay listed, locked
-    expect(listed(['basin'])).toContain('weather_engine');
-    expect(listed(['basin'], true)).toContain('wind_turbine');
+    expect(built()).toContain('weather_engine');
+    expect(built([], true)).toContain('wind_turbine');
   });
-  it('lists the Wind Turbine in the Frost Spine', () => {
+  it('lists the Frost Spine things there, and not the Drowned City ones', () => {
     setActiveZone('frost');
-    expect(listed(['basin', 'frost'])).toContain('wind_turbine');
-    setActiveZone('basin');
+    expect(built()).toContain('wind_turbine');
+    expect(crafts()).toContain('lining_mk1');
+    expect(crafts()).not.toContain('swim_fins');
   });
-  it('knows a zone was visited once it has been left', () => {
-    const w = createWorld(1);
-    expect(zoneVisited(w, 'frost')).toBe(false);
-    applyCommand(w, { type: 'travel', zone: 'frost' });
-    applyCommand(w, { type: 'travel', zone: 'basin' });
-    expect(zoneVisited(w, 'frost')).toBe(true);
-    expect(zoneVisited(w, 'drowned')).toBe(false);
+  it('keeps earlier zone things in the Drowned City', () => {
+    setActiveZone('drowned');
+    expect(built(turbine)).toContain('wind_turbine');
+    expect(built()).not.toContain('wind_turbine');
+    for (const id of ['lining_mk1', 'swim_fins']) expect(crafts()).toContain(id);
   });
 });
