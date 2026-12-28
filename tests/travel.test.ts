@@ -12,6 +12,7 @@ import {
   inArkCabin,
   openCourses,
   platformOf,
+  recommendedFor,
 } from '../src/sim/travel';
 import { FROST_LOGS, FROST_VI_GATE } from '../src/sim/lore';
 import { applyCommand, arkState, containerSlots, createWorld, travelState } from '../src/sim/world';
@@ -130,5 +131,37 @@ describe('the Drowned City course', () => {
     expect(canLaunch(w, 'basin', BASE_INVENTORY_SLOTS)).toBe(true);
     // the Frost Spine's platform is its own
     expect(travelState(w).platform.built).toBe(true);
+  });
+});
+
+describe('Recommended Resources', () => {
+  const counts = (rows: { id: string; have: number }[]) =>
+    Object.fromEntries(rows.map((r) => [r.id, r.have]));
+
+  it('lists the platform and the flight back, counting each material once', () => {
+    const w = built();
+    w.items = { alloy: 10, scrap: 3 };
+    w.containers[ARK_HOLD] = { cell: 2 };
+    const r = recommendedFor(w, 'frost')!;
+    expect(Object.fromEntries(r.platform.map((x) => [x.id, x.need]))).toEqual(PLATFORM_COST);
+    expect(Object.fromEntries(r.back.map((x) => [x.id, x.need]))).toEqual(REFIT_COST);
+    expect(counts(r.platform)).toEqual({ alloy: 8, scrap: 3, clay: 0 });
+    expect(counts(r.back)).toEqual({ cell: 2, alloy: 2, circuit: 0 });
+    expect(recommendedFor(w, 'basin')).toBeNull();
+  });
+
+  it('drops the platform once it is built and sets aside this departure’s refit', () => {
+    const w = built();
+    fly(w, 'frost');
+    w.items = { ...PLATFORM_COST };
+    applyCommand(w, { type: 'deliverPlatform' });
+    w.items = { ...REFIT_COST };
+    applyCommand(w, { type: 'refitArk' });
+    fly(w, 'basin');
+    w.items = { cell: 8 };
+    const r = recommendedFor(w, 'frost')!;
+    expect(r.platform).toEqual([]);
+    // six of the eight cells are wanted to leave the basin first
+    expect(counts(r.back)).toEqual({ cell: 2, alloy: 0, circuit: 0 });
   });
 });
