@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The dirt in Farm Plots and Grow Cells no longer flickers, and neither does the trim on the Lithium Battery and Terra Scanner.',
   'Settings has a new Frame rate cap (30, 60 or Uncapped) to keep a warm laptop cooler, and new players now start on Medium visual quality.',
   'The Seed Ark’s flight chart now shows Recommended Resources for the Frost Spine and the Drowned City: what the landing platform there takes and what the flight back needs, with how much of it you already carry.',
   'The Breather Mk2 is now made only in the Drowned City, at the Mender’s Bench from a Breather, Copper Cable and Latex. If you already have one, you keep it.',
