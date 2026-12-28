@@ -157,6 +157,7 @@ import { DIG_SECONDS } from './sim/caches';
 import { LANDMARK_BY_ID, SPAWN, inLanternLane, inVaultAir, nearLandmark } from './sim/landmark-data';
 import { GEAR, sameGroupSlot } from './data/gear';
 import { getSettings, onSettingsChange } from './settings';
+import { frameLimiter } from './render/framecap';
 import { createBuildMenu } from './ui/buildmenu';
 import { audio } from './audio/engine';
 import { GameAudio, type Surface } from './audio/game-audio';
@@ -3830,10 +3831,15 @@ async function getReady(): Promise<void> {
 
 /** ms a frame for building the next ground chunk (render/terrain.ts). */
 const CHUNK_SLICE_MS = 2.5;
+const frameDue = frameLimiter();
 let frames = 0;
 let coverFrames = 0;
 function frame(now: number) {
   requestAnimationFrame(frame);
+  // loading and the benchmark run flat out; everything else keeps to the player's frame rate cap
+  const uncapped = booting || holdRender || arkScene.covered || bench.running;
+  const cap = uncapped ? 0 : getSettings().fpsCap;
+  if (!frameDue(now, cap)) return;
   if (travelling) return;
   if (++frames === 8) markZoneReady();
   // While the Esc menu is open nothing advances: dt is zero for the sim, physics, animation and shader clocks.
@@ -3910,9 +3916,11 @@ function frame(now: number) {
   });
   updateGrapple(dt);
   // terrain first: the colliders use the meshes it has built
-  terrain.update(player.pos.x, player.pos.z, 1, CHUNK_SLICE_MS);
+  // half as many frames at 30, so each builds twice as much ground to keep up with a sprint
+  const slice = cap === 30 ? CHUNK_SLICE_MS * 2 : CHUNK_SLICE_MS;
+  terrain.update(player.pos.x, player.pos.z, 1, slice);
   physics.update(player.pos.x, player.pos.z, 1);
-  city?.update(player.pos.x, player.pos.z, CHUNK_SLICE_MS);
+  city?.update(player.pos.x, player.pos.z, slice);
   farTerrain.update(...terrain.completeSquare(player.pos.x, player.pos.z));
   hud.update(world.player.vitals, world.player.wellFed, warmNow);
   coldFx?.update({

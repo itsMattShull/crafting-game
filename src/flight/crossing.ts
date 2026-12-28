@@ -4,6 +4,7 @@
  */
 import type { ZoneId } from '../sim/zone';
 import type { CrossingIn, CrossingOut } from './protocol';
+import { getSettings } from '../settings';
 
 /** The shortest a crossing plays, the first time and after. */
 export const CROSS_SECONDS = 14;
@@ -99,6 +100,7 @@ export function startCrossing(from: ZoneId, to: ZoneId, veil: Veil): Crossing | 
       from,
       to,
       seconds: CROSS_SECONDS,
+      fpsCap: getSettings().fpsCap,
       ...size(),
     },
     [offscreen],

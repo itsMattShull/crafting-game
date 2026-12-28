@@ -1,4 +1,5 @@
 import type { ZoneId } from '../sim/zone';
+import type { FpsCap } from '../render/framecap';
 
 /** Messages between the flight's main-thread controller and the crossing worker. */
 export type CrossingIn =
@@ -11,6 +12,8 @@ export type CrossingIn =
       to: ZoneId;
       /** how long the first pass of the crossing is meant to take */
       seconds: number;
+      /** the player's frame rate cap */
+      fpsCap: FpsCap;
       width: number;
       height: number;
       dpr: number;

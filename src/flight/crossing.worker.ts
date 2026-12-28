@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { ArkModel } from '../render/ark';
 import { FLIGHT_LOOKS, type ZoneLook } from './looks';
+import { frameLimiter } from '../render/framecap';
 import type { CrossingIn, CrossingOut } from './protocol';
 
 /** The dedicated worker's global, typed by the bits used (the project compiles against the DOM lib). */
@@ -710,9 +711,11 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
   let hudClock = 1;
   let progress = 0;
   const look = new THREE.Vector3();
-  const loop = () => {
+  const due = frameLimiter();
+  const loop = (frameTime: number) => {
     if (stopped) return;
     requestAnimationFrame(loop);
+    if (!due(frameTime, m.fpsCap)) return;
     const now = performance.now();
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
@@ -817,7 +820,7 @@ async function start(m: Extract<CrossingIn, { type: 'start' }>) {
       send({ type: 'white' });
     }
   };
-  loop();
+  requestAnimationFrame(loop);
 }
 
 scope.onmessage = (e: MessageEvent<CrossingIn>) => {
