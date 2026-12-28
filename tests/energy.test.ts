@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SIM_DT, applyCommand, createWorld, stepWorld, worldVi } from '../src/sim/world';
+import { SIM_DT, applyCommand, createWorld, packRoom, stepWorld, worldVi } from '../src/sim/world';
 import { energyCost, energyMade, powerState } from '../src/sim/energy';
 import { BASIN_VI, terraformFromVi } from '../src/sim/vitality';
 import {
@@ -135,6 +135,40 @@ describe('compost, grass and seeds', () => {
     expect(applyCommand(w, { type: 'transfer', container: key, id: 'fiber', dir: 'put' })).toBe(true);
     run(w, COMPOST_SECONDS + 1);
     expect(w.containers[key]).toEqual({ compost: 1 });
+  });
+  it('cutting grass also drops a seed about 40% of the time', () => {
+    const w = freeWorld();
+    place(w, 'grass_1', 0, 0);
+    const grass = w.machines[0];
+    let seeds = 0;
+    const cuts = 2000;
+    for (let i = 0; i < cuts; i++) {
+      w.tick += 37;
+      grass.grass = 1;
+      w.items = {};
+      expect(applyCommand(w, { type: 'cutGrass', id: grass.id })).toBe(true);
+      expect(w.items.fiber).toBe(1);
+      seeds += w.items.seed ?? 0;
+    }
+    expect(seeds / cuts).toBeGreaterThan(0.36);
+    expect(seeds / cuts).toBeLessThan(0.44);
+  });
+  it('leaves the seed on the ground when the fiber takes the last free slot', () => {
+    const w = freeWorld();
+    place(w, 'grass_1', 0, 0);
+    const grass = w.machines[0];
+    // fill every slot but one, then cut until a seed turns up
+    w.items = { scrap: packRoom(w, 'scrap') - 1 };
+    for (let i = 0; i < 100 && !w.drops.length; i++) {
+      w.tick += 37;
+      grass.grass = 1;
+      delete w.items.fiber;
+      applyCommand(w, { type: 'cutGrass', id: grass.id, at: [3, 0, 4] });
+    }
+    expect(w.items.seed ?? 0).toBe(0);
+    expect(w.drops).toHaveLength(1);
+    expect(w.drops[0].item).toBe('seed');
+    expect(Math.hypot(w.drops[0].x - 3, w.drops[0].z - 4)).toBeLessThan(1);
   });
   it('grass gets shorter as fiber is cut and taller as it regrows', () => {
     const w = freeWorld();

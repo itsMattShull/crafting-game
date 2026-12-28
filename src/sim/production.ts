@@ -173,6 +173,8 @@ export const ALGAE_SECONDS = 180;
 
 /** Chance that a harvest also gives back a seed. */
 export const SEED_RETURN_CHANCE = 0.6;
+/** Chance that cutting grass with the Shovel also gives a seed. */
+export const GRASS_SEED_CHANCE = 0.4;
 
 export const family = (m: Pick<Machine, 'type'>) => MACHINE_DATA[m.type]?.family;
 export const levelOfMachine = (m: Pick<Machine, 'type'>) => Math.max(1, MACHINE_DATA[m.type]?.level || 1);

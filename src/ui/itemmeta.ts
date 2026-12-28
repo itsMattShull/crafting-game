@@ -98,7 +98,7 @@ const ITEM_DESC: Record<string, string> = {
     'A light, strong metal. Found now and then on the ground, or made at a Workbench from dust silica and scrap metal.',
   drone: 'A spare mechanical dragonfly. Open a Drone Dock and add it: a dock holds up to 25.',
   fiber: 'Tough plant fiber, cut from Grass Spreader grass with the Shovel. Feeds the Compost Bin.',
-  seed: 'Plant one in a Grow Cell with one compost to grow food, or in a Grow Cell Mk2 or Farm Plot with one Fertilizer.',
+  seed: 'Plant one in a Grow Cell with one compost to grow food, or in a Grow Cell Mk2 or Farm Plot with one Fertilizer. Cutting grass with the Shovel sometimes drops one.',
   compost:
     'Rich soil from the Compost Bin. A Grow Cell needs one with every seed, and the Science Bench mixes it into Fertilizer.',
   algae:

@@ -2733,9 +2733,13 @@ function tryCutGrass(): boolean {
   audio.play('dig-stroke', { pos: [hx, hy + 0.1, hz] });
   cutting = window.setTimeout(() => {
     cutting = 0;
-    if (applyCommand(world, { type: 'cutGrass', id: m.id })) {
+    const seeds = world.items.seed ?? 0;
+    const drops = world.drops.length;
+    if (applyCommand(world, { type: 'cutGrass', id: m.id, at: [hx, hy, hz] })) {
       audio.play('pickup-small', { pos: [hx, hy + 0.2, hz] });
-      toast('+1 Plant Fiber', 'good');
+      if (world.drops.length > drops)
+        toast('+1 Plant Fiber. Your backpack is full, so a seed is on the ground', 'warn');
+      else toast((world.items.seed ?? 0) > seeds ? '+1 Plant Fiber · +1 Seed' : '+1 Plant Fiber', 'good');
     }
   }, 600 * digScale);
   return true;
