@@ -5,7 +5,8 @@
  * craft and feed machines without carrying everything.
  *
  * "Right next to" is one locker wide: a locker links when any part of it is within NEARBY_REACH (the width of a
- * level 1 Storage locker) of the machine's footprint, measured edge to edge. Both must be on the same side of a
+ * level 1 Storage locker) of the machine's footprint, measured edge to edge. The Assembler reaches further
+ * (ASSEMBLER_REACH, to lockers and Extractors alike). Both must be on the same side of a
  * wall: both outdoors, or both standing on building floors at the same height (joined buildings share open walls).
  * Pure data and maths: no DOM, no three.js.
  */
@@ -15,6 +16,16 @@ import { machineBox, type Machine, type MachineBox } from './machines';
 
 /** One Storage locker wide (the level 1 locker's long side), in metres. */
 export const NEARBY_REACH = MACHINE_DATA.storage_1?.w ?? 1.06;
+
+/**
+ * How far the Assembler reaches (Matt, 2026-12-28: 4x the area). Its 2 x 2.1 m footprint grown by this much, with
+ * rounded corners, covers 4x what it did at one locker wide.
+ */
+export const ASSEMBLER_REACH = 3.3;
+
+/** How far from its footprint machine `m` draws on what is around it, in metres. */
+export const reachOf = (m: Pick<Machine, 'type'>) =>
+  MACHINE_DATA[m.type]?.family === 'assembler' ? ASSEMBLER_REACH : NEARBY_REACH;
 
 /** Machine families whose screens draw on nearby storage. */
 export const USES_NEARBY: ReadonlySet<string> = new Set([
@@ -54,9 +65,9 @@ export function floorOf(
 
 type Placed = Pick<Machine, 'type' | 'x' | 'y' | 'z' | 'rot'>;
 
-/** Do machine `a` and locker `b` stand next to each other (one locker wide, same side of any wall)? */
+/** Is locker `b` within reach of machine `a`, on the same side of any wall? */
 export function linked(a: Placed, b: Placed, structures: readonly Structure[]): boolean {
-  if (boxGap(machineBox(a), machineBox(b)) > NEARBY_REACH + 1e-6) return false;
+  if (boxGap(machineBox(a), machineBox(b)) > reachOf(a) + 1e-6) return false;
   const fa = floorOf(a, structures);
   const fb = floorOf(b, structures);
   if (!fa !== !fb) return false; // one indoors, one outdoors: a wall is in between
@@ -79,7 +90,7 @@ export function nearbyStorage(
 }
 
 /**
- * Extractors within one locker of Assembler `m`, nearest first. A wall in between does not matter: an Assembler in the
+ * Extractors within reach of Assembler `m`, nearest first. A wall in between does not matter: an Assembler in the
  * base can be fed by an Extractor standing right outside.
  */
 export function extractorsBeside(m: Placed & { id?: number }, machines: readonly Machine[]): Machine[] {
@@ -88,7 +99,7 @@ export function extractorsBeside(m: Placed & { id?: number }, machines: readonly
   return machines
     .filter((x) => x.id !== m.id && MACHINE_DATA[x.type]?.family === 'extractor' && Math.abs(x.y - m.y) < 1.5)
     .map((x) => ({ x, d: boxGap(box, machineBox(x)) }))
-    .filter((p) => p.d <= NEARBY_REACH + 1e-6)
+    .filter((p) => p.d <= ASSEMBLER_REACH + 1e-6)
     .sort((p, q) => p.d - q.d || p.x.id - q.x.id)
     .map((p) => p.x);
 }

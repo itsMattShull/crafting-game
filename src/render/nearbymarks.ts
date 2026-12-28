@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import type { MachineBox } from '../sim/machines';
 
 /**
- * Ground outlines for nearby storage (sim/nearby.ts): the one-locker-wide band around a machine that takes
- * materials (a rounded rectangle at the reach distance), and a tight outline under each Storage locker it is linked
+ * Ground outlines for nearby storage (sim/nearby.ts): the band around a machine that takes materials (a rounded
+ * rectangle at the reach distance), and a tight outline under each Storage locker it is linked
  * to. Shown while looking at such a machine or a locker, and while placing either in build mode.
  */
 export interface Mark {
@@ -17,7 +17,8 @@ export interface Mark {
   width: number;
 }
 
-const POOL = 16;
+// enough for the Assembler's wider reach over a full storage corner
+export const MAX_MARKS = 32;
 
 export class NearbyMarks {
   readonly group = new THREE.Group();
@@ -25,7 +26,7 @@ export class NearbyMarks {
   private readonly keys: string[] = [];
 
   constructor(private readonly heightAt: (x: number, z: number) => number) {
-    for (let i = 0; i < POOL; i++) {
+    for (let i = 0; i < MAX_MARKS; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0x9fe8c4,
         transparent: true,
@@ -45,7 +46,7 @@ export class NearbyMarks {
   }
 
   show(marks: Mark[], t: number) {
-    for (let i = 0; i < POOL; i++) {
+    for (let i = 0; i < MAX_MARKS; i++) {
       const mk = marks[i];
       const mesh = this.meshes[i];
       if (!mk) {
