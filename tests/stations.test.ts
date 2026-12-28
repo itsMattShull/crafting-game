@@ -10,6 +10,9 @@ import { SCAN_RANGE, SCAN_SECONDS, cacheRevealed, scanReport } from '../src/sim/
 import { TOOL_UPGRADES, toolStats } from '../src/sim/items';
 import { RECIPE_BY_KEY } from '../src/sim/recipes';
 import { openObjectives } from '../src/sim/objectives';
+import { heightAt, normalAt } from '../src/sim/terrain';
+import { frostSurface } from '../src/sim/frost-terrain';
+import { setActiveZone } from '../src/sim/zone';
 
 const SEED = 1337;
 function put(w: WorldState, type: string, x: number, z: number): Machine {
@@ -106,6 +109,42 @@ describe('Assembler', () => {
     run(w, ASSEMBLER_SECONDS * 2);
     expect(state(w, a).kind).toBe('off');
     expect(w.containers[box]).toBeUndefined();
+  });
+});
+
+describe('buried caches in later zones', () => {
+  for (const [zone, need] of [
+    ['frost', 'cobalt_blade'],
+    ['drowned', 'titanium_edge'],
+  ] as const) {
+    it(`${zone}: there to be scanned, and dug only with the ${need}`, () => {
+      const w = createWorld(SEED);
+      w.zone = zone;
+      setActiveZone(zone);
+      const sites = cacheSites(SEED);
+      const buried = sites.filter((c) => c.kind === 'dust_mound');
+      expect(buried.length).toBeGreaterThanOrEqual(6);
+      // added after every other cache, so ids in saves keep their meaning
+      expect(sites.slice(-buried.length)).toEqual(buried);
+      for (const c of buried) {
+        expect(normalAt(c.x, c.z, SEED)[1]).toBeGreaterThan(0.95);
+        if (zone === 'drowned') expect(heightAt(c.x, c.z, SEED)).toBeGreaterThan(1);
+        else expect(frostSurface(c.x, c.z, SEED).sea).toBeLessThan(0.05);
+      }
+      const id = buried[0].id;
+      w.scanned = [id];
+      w.upgrades = zone === 'drowned' ? ['cobalt_blade'] : [];
+      expect(applyCommand(w, { type: 'openCache', id })).toBe(false);
+      w.upgrades.push(need);
+      expect(applyCommand(w, { type: 'openCache', id })).toBe(true);
+      setActiveZone('basin');
+    });
+  }
+  it('leaves the Dust Basin ones open to the plain Shovel', () => {
+    const w = createWorld(SEED);
+    const mound = cacheSites(SEED).find((c) => c.kind === 'dust_mound')!;
+    w.scanned = [mound.id];
+    expect(applyCommand(w, { type: 'openCache', id: mound.id })).toBe(true);
   });
 });
 
@@ -213,7 +252,8 @@ describe("Mender's Bench", () => {
     w.items = { cobalt: 9, sea_glass: 4, alloy: 5, circuit: 5, polymer: 2 };
     expect(make(w, b, 'fast_coil')).toBe(false);
     w.tools.push('reclaimer');
-    for (const id of Object.keys(TOOL_UPGRADES)) {
+    // the ones offered in the Dust Basin; the later ones are below
+    for (const id of ['fast_coil', 'cobalt_blade', 'long_lens']) {
       expect(make(w, b, id)).toBe(true);
       const left = { ...w.items };
       expect(make(w, b, id)).toBe(false);
@@ -224,5 +264,17 @@ describe("Mender's Bench", () => {
     expect(s.pullSeconds).toBeLessThan(plain.pullSeconds);
     expect(s.reach).toBeGreaterThan(plain.reach);
     expect(s.digScale).toBe(0.5);
+  });
+  it('offers the Titanium Edge from the Frost Spine, on top of the Cobalt Blade', () => {
+    const { w, b } = at(300_000);
+    w.items = { cobalt: 2, titanium: 2, alloy: 3, circuit: 1 };
+    w.blueprints = ['cobalt_blade'];
+    expect(make(w, b, 'titanium_edge')).toBe(false); // not listed in the Dust Basin
+    w.zone = 'frost';
+    expect(make(w, b, 'titanium_edge')).toBe(false); // no Cobalt Blade yet
+    expect(make(w, b, 'cobalt_blade')).toBe(true);
+    expect(make(w, b, 'titanium_edge')).toBe(true);
+    expect(toolStats(w.upgrades).digScale).toBeLessThan(toolStats(['cobalt_blade']).digScale);
+    expect(TOOL_UPGRADES.titanium_edge.needs).toBe('cobalt_blade');
   });
 });

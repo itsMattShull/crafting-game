@@ -75,6 +75,22 @@ const OUTSIDE: [number, number, number, CacheKind, Items][] = [
   [108, -712, 4.2, 'field_locker', { circuit: 2, cell: 1, ice_core: 1 }],
 ];
 
+/**
+ * Buried caches a Terra Scanner finds; the Shovel needs its Cobalt Blade here (items.ts DIG_UPGRADE). World (x, z),
+ * facing and loot, on flat snow. Appended last: ids are saved.
+ */
+const BURIED: [number, number, number, Items][] = [
+  [-60, -45, 0.4, { alloy: 2, circuit: 1, frost_lichen: 2 }],
+  [30, -75, 2.1, { cell: 2, polymer: 2, emberstone: 2 }],
+  [75, -25, 4.0, { circuit: 2, alloy: 1, oxygen_canister: 1, frost_lichen: 1 }],
+  [-96, -18, 1.3, { titanium: 1, polymer: 2, water_flask: 1 }],
+  [215, -75, 5.2, { alloy: 3, cell: 1, ice_core: 1 }],
+  [385, -90, 0.9, { titanium: 1, circuit: 2, cell: 1 }],
+  [-250, -70, 3.3, { ice_core: 2, frost_lichen: 2, seed: 2 }],
+  [-330, -170, 2.7, { titanium: 1, alloy: 2, circuit: 1 }],
+  [-40, -240, 4.6, { ice_core: 1, emberstone: 2, cell: 2, polymer: 1 }],
+];
+
 export function frostCacheSites(seed: number): CacheSite[] {
   const out: CacheSite[] = [arrivalCrate(seed)];
   const inside = (id: FrostLandmarkId, lx: number, ly: number, lz: number) => {
@@ -103,6 +119,16 @@ export function frostCacheSites(seed: number): CacheSite[] {
     out.push({
       id: out.length + 1,
       kind,
+      x,
+      z,
+      y: heightAt(x, z, seed),
+      rot,
+      loot: mixSeeds(loot, out.length + 1, seed),
+    });
+  for (const [x, z, rot, loot] of BURIED)
+    out.push({
+      id: out.length + 1,
+      kind: 'dust_mound',
       x,
       z,
       y: heightAt(x, z, seed),

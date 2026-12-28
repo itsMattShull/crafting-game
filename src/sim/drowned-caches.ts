@@ -82,6 +82,19 @@ const OUTSIDE: [number, number | null, number, number, CacheKind, Items][] = [
   [-78, null, -50, 1.0, 'salvage_crate_b', { float_foam: 2, fiber: 2, clay: 2 }],
 ];
 
+/**
+ * Buried caches a Terra Scanner finds; the Shovel needs its Titanium Edge here (items.ts DIG_UPGRADE). World (x, z),
+ * facing and loot, on ground that is dry from the start. Appended last: ids are saved.
+ */
+const BURIED: [number, number, number, Items][] = [
+  [211, -41, 0.6, { float_foam: 3, copper_cable: 2, circuit: 1 }],
+  [246, -338, 2.4, { latex: 3, polymer: 2, seed: 2 }],
+  [320, -250, 4.1, { copper_cable: 3, cell: 2, alloy: 2 }],
+  [404, -420, 1.2, { latex: 2, memory_core: 1, circuit: 2 }],
+  [-127, -694, 5.0, { memory_core: 2, cell: 2, oxygen_canister: 1 }],
+  [-486, 316, 3.0, { copper_cable: 2, memory_core: 1, alloy: 3 }],
+];
+
 export function drownedCacheSites(seed: number): CacheSite[] {
   const out: CacheSite[] = [drownedCrate(seed)];
   const inside = (id: DrownedLandmarkId, lx: number, ly: number, lz: number) => {
@@ -112,6 +125,16 @@ export function drownedCacheSites(seed: number): CacheSite[] {
       x,
       z,
       y: y ?? heightAt(x, z, seed),
+      rot,
+      loot: mixSeeds(loot, out.length + 1, seed),
+    });
+  for (const [x, z, rot, loot] of BURIED)
+    out.push({
+      id: out.length + 1,
+      kind: 'dust_mound',
+      x,
+      z,
+      y: heightAt(x, z, seed),
       rot,
       loot: mixSeeds(loot, out.length + 1, seed),
     });

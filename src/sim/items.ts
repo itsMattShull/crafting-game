@@ -1,5 +1,5 @@
 /** Resource items the player carries and spends. Pure data. */
-import { isDrowned, isFrost } from './zone';
+import { isDrowned, isFrost, type ZoneId } from './zone';
 export type ItemId =
   | 'scrap'
   | 'alloy'
@@ -141,6 +141,8 @@ export interface ToolUpgradeDef {
   desc: string;
   tool: ToolId;
   color: string;
+  /** the upgrade it is built on: that one has to be fitted first */
+  needs?: string;
 }
 export const TOOL_UPGRADES: Record<string, ToolUpgradeDef> = {
   fast_coil: {
@@ -151,9 +153,16 @@ export const TOOL_UPGRADES: Record<string, ToolUpgradeDef> = {
   },
   cobalt_blade: {
     label: 'Shovel: Cobalt Blade',
-    desc: 'A hard, sharp edge. Digging up buried caches and cutting grass takes half the time.',
+    desc: 'A hard, sharp edge. Digging up buried caches and cutting grass takes half the time, and it breaks the frozen ground over the buried caches of the Frost Spine.',
     tool: 'shovel',
     color: '#7f95c9',
+  },
+  titanium_edge: {
+    label: 'Shovel: Titanium Edge',
+    desc: 'A toothed titanium edge. It breaks through the crust over the buried caches of the Drowned City, and digs faster still.',
+    tool: 'shovel',
+    color: '#c4cbd4',
+    needs: 'cobalt_blade',
   },
   long_lens: {
     label: 'Reclaimer: Long Lens',
@@ -180,8 +189,22 @@ export function toolStats(upgrades: readonly string[] = []): ToolStats {
   return {
     pullSeconds: upgrades.includes('fast_coil') ? 0.42 : 0.75,
     reach: upgrades.includes('long_lens') ? 6 : 4,
-    digScale: upgrades.includes('cobalt_blade') ? 0.5 : 1,
+    digScale: upgrades.includes('titanium_edge') ? 0.35 : upgrades.includes('cobalt_blade') ? 0.5 : 1,
   };
+}
+
+/**
+ * The Shovel upgrade each zone's buried caches need (Matt, 2026-12-28: every zone after the first asks for the next
+ * one, fitted at the Mender's Bench). A new zone adds its line here and its upgrade above, listed from the zone before.
+ */
+export const DIG_UPGRADE: Partial<Record<ZoneId, string>> = {
+  frost: 'cobalt_blade',
+  drowned: 'titanium_edge',
+};
+/** The upgrade still missing to dig up a buried cache in this zone, or null when the Shovel is good enough. */
+export function digLock(zone: ZoneId, upgrades: readonly string[] = []): string | null {
+  const need = DIG_UPGRADE[zone];
+  return need && !upgrades.includes(need) ? need : null;
 }
 
 export interface CraftRecipe {
@@ -254,6 +277,14 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
     station: 'menders_bench',
     unlock: 50_000,
     upgrade: true,
+  },
+  // listed from the Frost Spine: what the Drowned City's buried caches need
+  {
+    id: 'titanium_edge',
+    cost: { titanium: 2, alloy: 2, circuit: 1 },
+    station: 'menders_bench',
+    upgrade: true,
+    frostOnly: true,
   },
   {
     id: 'long_lens',

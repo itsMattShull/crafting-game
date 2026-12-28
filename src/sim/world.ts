@@ -35,6 +35,7 @@ import {
   TOOL_PATTERN_LOG,
   TOOL_RECIPES,
   TOOL_UPGRADES,
+  digLock,
   type CraftRecipe,
   type Items,
   type ToolId,
@@ -978,6 +979,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
     case 'openCache': {
       const site = cacheSites(state.seed).find((c) => c.id === cmd.id);
       if (!site || state.collected.includes(site.id) || !cacheRevealed(state, site)) return false;
+      // later zones' buried caches need a better Shovel
+      if (site.kind === 'dust_mound' && !state.free && digLock(zoneOf(state), state.upgrades)) return false;
       state.collected.push(site.id);
       state.containers[`cache:${site.id}`] = { ...site.loot };
       // a later zone's arrival crate holds a Breather for a player who arrived without one
@@ -1159,7 +1162,9 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (r.upgrade) {
         // fitted to the tool itself, once
         const up = (state.upgrades ??= []);
-        if (up.includes(r.id) || !state.tools.includes(TOOL_UPGRADES[r.id].tool)) return false;
+        const { tool, needs } = TOOL_UPGRADES[r.id];
+        if (up.includes(r.id) || !state.tools.includes(tool)) return false;
+        if (needs && !up.includes(needs) && !state.free) return false;
         if (!state.free) spendNear(state, bench.id, r.cost);
         up.push(r.id);
         return true;

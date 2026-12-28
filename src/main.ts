@@ -122,6 +122,7 @@ import {
   type ItemId,
   TOOL_PATTERN_LOG,
   TOOL_UPGRADES,
+  digLock,
   WORKBENCH_RECIPES,
   craftListed,
   itemListed,
@@ -1893,6 +1894,15 @@ function nearInfo(m: Machine): NearInfo {
   };
 }
 const CROP_LABEL: Record<CropKind, string> = { berry: 'Berries', potato: 'Potatoes', gourd: 'Gourds' };
+/** Why the Mender's Bench cannot fit a tool upgrade yet: no tool, or the upgrade it builds on is missing. */
+function upgradeBlock(id: string, tool: ToolId | undefined): string | undefined {
+  if (!tool) return undefined;
+  if (!world.tools.includes(tool)) return `Craft a ${TOOLS[tool].label} first`;
+  const needs = TOOL_UPGRADES[id].needs;
+  if (needs && !world.free && !world.upgrades?.includes(needs))
+    return `Fit the ${TOOL_UPGRADES[needs].label} first`;
+  return undefined;
+}
 const crafterUI = createCrafterUI(document.body, {
   pack: packItems,
   packSlots: () => inventorySlots(world.player),
@@ -1929,7 +1939,7 @@ const crafterUI = createCrafterUI(document.body, {
             verb: 'Upgrade',
             // a fitted upgrade stays on the list, with nothing left to do
             locked: fitted ? 'Fitted' : lockedAt(r.unlock, r.id),
-            blocked: tool && !world.tools.includes(tool) ? `Craft a ${TOOLS[tool].label} first` : undefined,
+            blocked: upgradeBlock(r.id, tool),
           };
         }),
       };
@@ -2050,6 +2060,8 @@ const CACHE_NAMES: Record<string, string> = {
   warden_cache: 'Warden Cache',
 };
 let opening = 0;
+/** The upgrade the Shovel still needs for a buried cache here, or null. */
+const digNeeds = () => (world.free ? null : digLock(zoneOf(world), world.upgrades));
 function openCache(site: { id: number; kind: string; x: number; y: number; z: number; log?: LogId }) {
   const key = `cache:${site.id}`;
   const name = CACHE_NAMES[site.kind] ?? 'Cache';
@@ -2060,6 +2072,11 @@ function openCache(site: { id: number; kind: string; x: number; y: number; z: nu
   if (opening) return;
   if (site.kind === 'dust_mound' && viewmodel.held !== 'shovel') {
     toast(`Hold the Shovel to dig this up (press ${toolKey('shovel')})`);
+    return;
+  }
+  const needs = site.kind === 'dust_mound' ? digNeeds() : null;
+  if (needs) {
+    toast(`The ground is too hard: fit the ${TOOL_UPGRADES[needs].label} at a Mender's Bench`);
     return;
   }
   const digScale = toolStats(world.upgrades).digScale;
@@ -4056,7 +4073,9 @@ function frame(now: number) {
       text = opened
         ? `E  Open ${CACHE_NAMES[c.kind] ?? 'cache'}`
         : c.kind === 'dust_mound'
-          ? 'E  Dig up the mound'
+          ? digNeeds()
+            ? `Too hard to dig · needs the ${TOOL_UPGRADES[digNeeds()!].label} (Mender's Bench)`
+            : 'E  Dig up the mound'
           : `E  Open ${CACHE_NAMES[c.kind] ?? 'cache'}`;
     } else if (g) {
       const label = itemMeta(g.item).label;
