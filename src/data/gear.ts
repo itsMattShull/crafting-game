@@ -37,7 +37,7 @@ export const GEAR: Record<string, GearDef> = {
   breather: {
     id: 'breather',
     label: 'Breather',
-    desc: 'Black-cup mask that scrubs the thin air. Your air lasts four times as long outside (about 5 minutes).',
+    desc: 'Black-cup mask that scrubs the thin air. Your air lasts four times as long outside (about 3 minutes).',
     group: 'breather',
     tier: 1,
     airMult: 0.25,
@@ -46,7 +46,7 @@ export const GEAR: Record<string, GearDef> = {
   breather_mk2: {
     id: 'breather_mk2',
     label: 'Breather Mk2',
-    desc: 'The Breather rebuilt with a cobalt scrubber bed and a sea glass sight. Your air lasts eight times as long outside (about 10 minutes). Replaces the Breather.',
+    desc: 'The Breather rebuilt with a cobalt scrubber bed and a sea glass sight. Your air lasts eight times as long outside (about 6 minutes). Replaces the Breather.',
     group: 'breather',
     tier: 2,
     airMult: 0.125,

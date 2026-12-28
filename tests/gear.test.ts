@@ -93,9 +93,9 @@ describe('gear upgrades', () => {
       stepVitals(one, 0.1, { indoors: false, terraform: 0 });
       stepVitals(two, 0.1, { indoors: false, terraform: 0 });
     }
-    // 60 s outside: 20% of the air with the Breather, 10% with the Mk2
-    expect(100 - one.vitals.air).toBeCloseTo(20, 0);
-    expect(100 - two.vitals.air).toBeCloseTo(10, 0);
+    // 60 s outside: a third of the air with the Breather (3 minutes), a sixth with the Mk2 (6 minutes)
+    expect(100 - one.vitals.air).toBeCloseTo(33.3, 0);
+    expect(100 - two.vitals.air).toBeCloseTo(16.7, 0);
   });
 
   it('the Cooling Canteen slows water loss', () => {
