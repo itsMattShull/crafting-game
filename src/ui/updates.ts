@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Restoring is much faster: every machine that adds Air, Water, Soil or Life, Extractors included, now adds four times as much as before.',
   'The construction menu (Q) no longer lists things that unlock in a zone you have not been to yet.',
   'Restoring is faster again: every machine that adds Air, Water, Soil or Life, Extractors included, now adds twice as much as before.',
   'Restoring goes faster: every machine that adds Air, Water, Soil or Life now adds twice as much, and Extractors add a little Soil while they dig.',
