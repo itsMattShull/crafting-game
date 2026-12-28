@@ -4,7 +4,8 @@
  * hauls out to you when you whistle and barks when the tide turns to come in. One only. Pure: main.ts steps it.
  */
 import type { CacheSite } from './caches';
-import { isHaulOut, onMachine, surfaceAt, HAUL_SLOTS, type CompanionWorld } from './companions';
+import { isHaulOut, onMachine, surfaceAt, walkSurface, HAUL_SLOTS, type CompanionWorld } from './companions';
+import { navArea, waypoint, type NavOpts, type Route } from './petnav';
 import { tidePhase, type TidePhase } from './drowned-water';
 import type { Items, ItemId } from './items';
 import type { Machine } from './machines';
@@ -44,6 +45,8 @@ export interface SkerryState {
   fall?: number;
   /** seconds without getting any nearer the goal */
   stuck: number;
+  /** the way round walls, when the straight one is blocked */
+  route?: Route;
 }
 
 export interface SkerryWorld extends CompanionWorld {
@@ -136,7 +139,7 @@ function beside(w: SkerryWorld, p: SkerryState, input: SkerryInput, r: number) {
   for (const turn of [0, 0.6, -0.6, 1.3, -1.3, 2.2, -2.2, Math.PI]) {
     const x = input.player.x + Math.cos(from + turn) * r;
     const z = input.player.z + Math.sin(from + turn) * r;
-    const s = surfaceAt(w, x, z);
+    const s = walkSurface(w, x, z, input.player.y);
     if (swimmable(w, x, z, input.level) || (!s.solid && Math.abs(s.y - input.player.y) < 1.2))
       return { x, z };
   }
@@ -171,7 +174,7 @@ function setSkerry(p: SkerryState, mode: SkerryMode, errand?: SkerryErrand, goal
 
 /** Its height where it stands: on the ground or a roof, or afloat. */
 function settle(w: SkerryWorld, p: SkerryState, level: number, dt: number) {
-  const s = surfaceAt(w, p.x, p.z);
+  const s = walkSurface(w, p.x, p.z, p.y);
   const sea = !s.deck && s.y < level - 0.3;
   const want = sea ? level - SWIM_DEPTH : s.y;
   const d = want - p.y;
@@ -188,19 +191,42 @@ function settle(w: SkerryWorld, p: SkerryState, level: number, dt: number) {
   p.wet = sea && p.y < level + 0.3;
 }
 
+/** It takes to water and roofs, so only walls and things stop it. */
+const WAY: NavOpts = {
+  body: 0.3,
+  margin: 8,
+  maxOpen: 3000,
+  throughDoors: true,
+  walkable: (area, x, z) => !area.solid(x, z),
+};
+
 /** Step toward the goal, edging round anything too high to haul up on. True once there. */
 function travel(w: SkerryWorld, p: SkerryState, level: number, dt: number, near: number): boolean {
-  const g = p.goal!;
+  const goal = p.goal!;
+  const all = dist(p.x, p.z, goal.x, goal.z);
+  if (all <= near) return true;
+  const speed = p.wet ? SKERRY_SWIM : SKERRY_SLIDE * (all > 6 ? 1.6 : 1);
+  // the next corner of the way there (in by a doorway, round a locker). A long swim, or one with no way found, is
+  // steered straight as before, still keeping out of walls
+  const way =
+    !p.wet || all < 15 ? waypoint(w, (p.route ??= {}), [p.x, p.z], [goal.x, goal.z], dt, WAY) : null;
+  if (!way) delete p.route?.path;
+  const next = way ?? [goal.x, goal.z];
+  const g = { x: next[0], z: next[1] };
   const d = dist(p.x, p.z, g.x, g.z);
-  if (d <= near) return true;
-  const speed = p.wet ? SKERRY_SWIM : SKERRY_SLIDE * (d > 6 ? 1.6 : 1);
+  const area = navArea(w, [p.x, p.z], [p.x, p.z], 2, WAY);
+  // (built round it: any way out of that will do)
+  const shut = area.solid(p.x, p.z);
+  const clear = (a: number, far: number) =>
+    shut || !area.solid(p.x + Math.sin(a) * far, p.z + Math.cos(a) * far);
   const want = Math.atan2(g.x - p.x, g.z - p.z);
   for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]) {
     const a = want + turn;
     const probe = Math.max(0.7, speed * dt);
-    const s = surfaceAt(w, p.x + Math.sin(a) * probe, p.z + Math.cos(a) * probe);
+    const s = walkSurface(w, p.x + Math.sin(a) * probe, p.z + Math.cos(a) * probe, p.y);
     const top = Math.max(p.y, level - SWIM_DEPTH);
     if (s.y > top + 1.3 || (s.solid && s.y > level - 0.3)) continue;
+    if (!clear(a, Math.min(0.35, d))) continue;
     let diff = a - p.yaw;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     // a wide turn at a swim, a slow heave round on land
@@ -209,8 +235,9 @@ function travel(w: SkerryWorld, p: SkerryState, level: number, dt: number, near:
     diff = Math.atan2(Math.sin(a - p.yaw), Math.cos(a - p.yaw));
     const pace = speed * Math.max(0.25, Math.cos(diff));
     const step = Math.min(pace * dt, d);
-    const on = surfaceAt(w, p.x + Math.sin(p.yaw) * probe, p.z + Math.cos(p.yaw) * probe);
-    const way = on.y > top + 1.3 || (on.solid && on.y > level - 0.3) ? a : p.yaw;
+    const on = walkSurface(w, p.x + Math.sin(p.yaw) * probe, p.z + Math.cos(p.yaw) * probe, p.y);
+    const way =
+      on.y > top + 1.3 || (on.solid && on.y > level - 0.3) || !clear(p.yaw, Math.min(0.35, d)) ? a : p.yaw;
     p.x += Math.sin(way) * step;
     p.z += Math.cos(way) * step;
     p.speed = pace;

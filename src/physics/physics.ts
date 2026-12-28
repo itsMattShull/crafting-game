@@ -294,14 +294,40 @@ export class Physics {
   }
 
   private solidColliders = new Map<string, RAPIER.Collider[]>();
+  /** x0, x1, z0, z1 of each collider set by setSolids, so solidAt can pass most of them by */
+  private solidBounds = new WeakMap<RAPIER.Collider, readonly [number, number, number, number]>();
 
   /** Static triangle-mesh colliders (landmark models). Replaces any earlier set under the same key. */
   setSolids(key: string, solids: { positions: Float32Array; indices: Uint32Array }[]) {
     this.clearSolids(key);
     this.solidColliders.set(
       key,
-      solids.map((m) => this.world.createCollider(RAPIER.ColliderDesc.trimesh(m.positions, m.indices))),
+      solids.map((m) => {
+        const c = this.world.createCollider(RAPIER.ColliderDesc.trimesh(m.positions, m.indices));
+        let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
+        for (let i = 0; i < m.positions.length; i += 3) {
+          x0 = Math.min(x0, m.positions[i]);
+          x1 = Math.max(x1, m.positions[i]);
+          z0 = Math.min(z0, m.positions[i + 2]);
+          z1 = Math.max(z1, m.positions[i + 2]);
+        }
+        this.solidBounds.set(c, [x0, x1, z0, z1]);
+        return c;
+      }),
     );
+  }
+
+  /** Is a landmark (or the city's works) within `r` of this point? For the animals (sim/petnav.ts). */
+  solidAt(x: number, y: number, z: number, r: number): boolean {
+    let ball: RAPIER.Ball | null = null;
+    for (const list of this.solidColliders.values())
+      for (const c of list) {
+        const b = this.solidBounds.get(c);
+        if (b && (x < b[0] - r || x > b[1] + r || z < b[2] - r || z > b[3] + r)) continue;
+        ball ??= new RAPIER.Ball(r);
+        if (c.intersectsShape(ball, { x, y, z }, { x: 0, y: 0, z: 0, w: 1 })) return true;
+      }
+    return false;
   }
 
   clearSolids(key: string) {

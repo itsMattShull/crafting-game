@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { AnimalNav, Point, Walker } from '../sim/petnav';
 import {
   Creature,
   Spring,
@@ -145,7 +146,8 @@ const RUB_AT = { x: -1.0, z: 0.84, yaw: -Math.PI / 2 };
 const DRINK_AT = { x: 1.0, z: 1.27, yaw: Math.PI };
 
 type Step =
-  | { go: [number, number]; how?: 'trot' | 'strut' }
+  /** `direct` walks straight there (the few steps about its own shed); `routed` is one leg of a way found */
+  | { go: [number, number]; how?: 'trot' | 'strut'; direct?: boolean; routed?: boolean }
   | { face: number }
   | { act: Act; secs?: number; then?: () => void };
 
@@ -228,11 +230,8 @@ export class PufframFx {
   private tuftMesh: THREE.InstancedMesh;
   private clock = 0;
 
-  constructor(
-    private ground: (x: number, z: number) => number,
-    /** water, buildings or machines in the way */
-    private blocked: (x: number, y: number, z: number) => boolean,
-  ) {
+  /** `nav` knows what is solid, so they go round it and into buildings only by the doorways */
+  constructor(private nav: AnimalNav) {
     this.group.name = 'puffram';
     // a ragged little ball of wool
     const g = new THREE.SphereGeometry(1, 18, 12);
@@ -327,7 +326,7 @@ export class PufframFx {
     };
     if (yard(v)) return false;
     for (const L of this.live.values()) if (L.view.id !== v.id && yard(L.view)) return false;
-    return !this.blocked(x, this.ground(x, z), z);
+    return this.nav.open(x, z);
   }
   /** Is the straight way from a to b clear? */
   private clear(v: ShedView, x0: number, z0: number, x1: number, z1: number): boolean {
@@ -343,22 +342,17 @@ export class PufframFx {
       const a = p.yaw + (p.rand() - 0.5) * (1.4 + k * 0.4);
       const d = near + p.rand() * (far - near);
       const [x, z] = [p.x + Math.sin(a) * d, p.z + Math.cos(a) * d];
-      if (this.clear(v, p.x, p.z, x, z)) return [x, z];
+      if (this.open(v, x, z)) return [x, z];
     }
     return null;
   }
-  /** The way to the front of the shed from anywhere round it: past its sides, never through them. */
+  /** Out of its own yard or off the straw: straight to the front. From anywhere else the way is found. */
   private wayRound(v: ShedView, p: Puffram): Step[] {
     const [lx, lz] = this.toLocal(v, p.x, p.z);
     const steps: Step[] = [];
-    if (Math.abs(lx) < 1.5 && lz > -1.3) {
-      // in the yard already, or on the straw: straight out at the front
-      if (lz < 0.4) steps.push({ go: this.toWorld(v, clamp(lx, 0.6), 0.6) });
-      if (lz < FRONT_Z - 0.2) steps.push({ go: this.toWorld(v, lz < 0.4 ? clamp(lx, 0.6) : lx, FRONT_Z) });
-    } else if (lz < 1.5) {
-      const s = lx < 0 ? -2.1 : 2.1;
-      if (lz < -1 && Math.abs(lx) < 2) steps.push({ go: this.toWorld(v, s, -2) });
-      steps.push({ go: this.toWorld(v, s, FRONT_Z) });
+    if (Math.abs(lx) < 1.5 && lz > -1.3 && lz < FRONT_Z - 0.2) {
+      if (lz < 0.4) steps.push({ go: this.toWorld(v, clamp(lx, 0.6), 0.6), direct: true });
+      steps.push({ go: this.toWorld(v, lz < 0.4 ? clamp(lx, 0.6) : lx, FRONT_Z), direct: true });
     }
     return steps;
   }
@@ -417,15 +411,19 @@ export class PufframFx {
         this.start(p, { act: 'sleep' }, 0);
       } else this.set(p, [{ act: 'stand', secs: 2 }, ...this.comeOut(v, p)]);
     } else {
+      // never starting out shut in a building; with nowhere free, on the straw
+      [p.x, p.z] = this.toWorld(v, bx, bz);
       for (let k = 0; k < 20; k++) {
         const a = rand() * Math.PI * 2;
         const d = 2.6 + rand() * (SHED_RANGE - 3.5);
-        [p.x, p.z] = this.toWorld(v, Math.sin(a) * d, Math.cos(a) * d);
-        if (this.open(v, p.x, p.z)) break;
+        const [x, z] = this.toWorld(v, Math.sin(a) * d, Math.cos(a) * d);
+        if (!this.open(v, x, z) || this.nav.indoors(x, z)) continue;
+        [p.x, p.z] = [x, z];
+        break;
       }
       p.yaw = rand() * Math.PI * 2;
     }
-    p.y = this.ground(p.x, p.z);
+    p.y = this.nav.floor(p.x, p.z);
     this.group.add(body.root, shade);
     return p;
   }
@@ -483,6 +481,19 @@ export class PufframFx {
       p.low = true;
     }
     p.plan.shift();
+    if ('go' in s && !s.direct) {
+      const legs: Point[] | null = this.nav.path(p.x, p.z, s.go[0], s.go[1]);
+      if (!legs) {
+        // no way there: it stays put and thinks of something else
+        p.plan = [];
+        p.home = false;
+        this.start(p, { act: 'stand', secs: 1.5 });
+        return;
+      }
+      const run = { how: s.how, direct: true, routed: true };
+      p.plan.unshift(...legs.slice(1).map((go): Step => ({ ...run, go })));
+      s = { ...run, go: legs[0] };
+    }
     this.start(p, s);
   }
 
@@ -491,8 +502,8 @@ export class PufframFx {
     const [bx] = BEDS[p.i % BEDS.length];
     const a = (p.rand() - 0.5) * 1.6;
     return [
-      { go: this.toWorld(v, bx * 0.8, 0.5) },
-      { go: this.toWorld(v, bx * 0.6, FRONT_Z + 0.2) },
+      { go: this.toWorld(v, bx * 0.8, 0.5), direct: true },
+      { go: this.toWorld(v, bx * 0.6, FRONT_Z + 0.2), direct: true },
       { act: 'shake' },
       { go: this.toWorld(v, Math.sin(a) * 4, 2 + Math.cos(a) * 2) },
       { act: 'graze', secs: 6 + p.rand() * 8 },
@@ -504,8 +515,8 @@ export class PufframFx {
     return [
       ...this.wayRound(v, p),
       { go: this.toWorld(v, bx * 0.6, FRONT_Z) },
-      { go: this.toWorld(v, bx * 0.9, 0.3) },
-      { go: this.toWorld(v, bx, bz) },
+      { go: this.toWorld(v, bx * 0.9, 0.3), direct: true },
+      { go: this.toWorld(v, bx, bz), direct: true },
       { face: this.yawOf(v, (p.rand() - 0.5) * 0.5) },
       { act: 'sleep', secs: 60 },
     ];
@@ -549,17 +560,17 @@ export class PufframFx {
         return [
           ...this.wayRound(v, p),
           { go: this.toWorld(v, RUB_AT.x + 0.5, FRONT_Z) },
-          { go: this.toWorld(v, RUB_AT.x, RUB_AT.z) },
+          { go: this.toWorld(v, RUB_AT.x, RUB_AT.z), direct: true },
           { face: this.yawOf(v, RUB_AT.yaw) },
           { act: 'rub' },
-          { go: this.toWorld(v, RUB_AT.x + 0.7, FRONT_Z + 0.6) },
+          { go: this.toWorld(v, RUB_AT.x + 0.7, FRONT_Z + 0.6), direct: true },
         ];
       case 'drink':
         if (!free(DRINK_AT.x, DRINK_AT.z)) break;
         return [
           ...this.wayRound(v, p),
           { go: this.toWorld(v, DRINK_AT.x, FRONT_Z + 0.35) },
-          { go: this.toWorld(v, DRINK_AT.x, DRINK_AT.z) },
+          { go: this.toWorld(v, DRINK_AT.x, DRINK_AT.z), direct: true },
           { face: this.yawOf(v, DRINK_AT.yaw) },
           { act: 'drink', secs: 4 + p.rand() * 4 },
           { act: 'chew', secs: 2 },
@@ -604,6 +615,22 @@ export class PufframFx {
   }
 
   // ---- the player ------------------------------------------------------------------------------------
+  /** The ones on the move, for the doors. */
+  walkers(): Walker[] {
+    const out: Walker[] = [];
+    for (const L of this.live.values())
+      for (const p of L.puffs) {
+        const legs: Point[] = [];
+        if (p.now && 'go' in p.now)
+          for (const s of [p.now, ...p.plan]) {
+            if (!('go' in s)) break;
+            legs.push(s.go);
+          }
+        out.push({ x: p.x, z: p.z, legs });
+      }
+    return out;
+  }
+
   /** The one the player is looking at within reach. */
   aim(origin: THREE.Vector3, dir: THREE.Vector3, reach = 3): { id: number; i: number; dist: number } | null {
     let best: { id: number; i: number; dist: number } | null = null;
@@ -753,7 +780,7 @@ export class PufframFx {
       } else {
         // a loose tuft drifting down
         tmp.copy(t.from).addScaledVector(t.v, (1 - Math.exp(-t.t * 1.6)) / 1.6);
-        tmp.y = Math.max(this.ground(tmp.x, tmp.z) + t.size * 0.6, tmp.y - 0.16 * t.t);
+        tmp.y = Math.max(this.nav.floor(tmp.x, tmp.z) + t.size * 0.6, tmp.y - 0.16 * t.t);
         tmp.x += 0.05 * Math.sin(t.t * 2.1 + t.spin);
       }
       const s = t.size * (t.to ? 1 - 0.55 * u * u : Math.min(1, (t.life - t.t) * 1.5));
@@ -874,7 +901,7 @@ export class PufframFx {
         const a = Math.atan2(p.x - player.x, p.z - player.z);
         const to: [number, number] = [player.x + Math.sin(a) * 0.72, player.z + Math.cos(a) * 0.72];
         p.still = -1e9;
-        if (this.clear(v, p.x, p.z, ...to))
+        if (this.open(v, ...to))
           this.set(p, [
             { go: to },
             { face: a + Math.PI / 2 },
@@ -885,7 +912,7 @@ export class PufframFx {
         p.curious = 26 + p.rand() * 40;
         const a = Math.atan2(p.x - player.x, p.z - player.z);
         const to: [number, number] = [player.x + Math.sin(a) * 0.95, player.z + Math.cos(a) * 0.95];
-        if (!others && this.clear(v, p.x, p.z, ...to)) {
+        if (!others && this.open(v, ...to)) {
           this.set(p, [
             { act: 'chew', secs: 1.4 },
             { go: to },
@@ -918,8 +945,11 @@ export class PufframFx {
         p.z += (dz / d) * Math.min(d, go);
         p.speed = top;
       } else {
-        p.x += Math.sin(p.yaw) * go;
-        p.z += Math.cos(p.yaw) * go;
+        // (straight along the leg when the curve of its turn would take it into something)
+        const curve: Point = [p.x + Math.sin(p.yaw) * 0.45, p.z + Math.cos(p.yaw) * 0.45];
+        const way = s.routed && this.nav.solid(...curve) ? Math.atan2(dx, dz) : p.yaw;
+        p.x += Math.sin(way) * go;
+        p.z += Math.cos(way) * go;
         p.speed = go / dt;
       }
     } else if ('face' in s) {
@@ -962,10 +992,10 @@ export class PufframFx {
 
     const [lx, lz] = this.toLocal(v, p.x, p.z);
     const inside = Math.abs(lx) < 1.4 && lz < 0.3 && lz > -1.3;
-    const gy = this.ground(p.x, p.z);
+    const gy = this.nav.floor(p.x, p.z);
     const y = inside ? Math.max(gy, v.y + DECK) : gy;
     p.y += (y - p.y) * (dt > 0 ? 1 - Math.exp(-dt * 12) : 1);
-    const tilt = inside ? [0, 0] : groundTilt(this.ground, p.x, p.z, p.yaw, 0.45, 0.24);
+    const tilt = inside ? [0, 0] : groundTilt((x, z) => this.nav.floor(x, z), p.x, p.z, p.yaw, 0.45, 0.24);
     const k = Math.min(1, dt * 7);
     p.tilt[0] += (tilt[0] - p.tilt[0]) * k;
     p.tilt[1] += (tilt[1] * 0.6 - p.tilt[1]) * k;
