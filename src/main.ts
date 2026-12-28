@@ -31,7 +31,9 @@ import {
   woolSecondsLeft,
   type Puff,
 } from './sim/puffram';
-import { setPetObstacles } from './sim/petnav';
+import { animalNav, headingThrough, setAnimalSolids, setPetObstacles, type Walker } from './sim/petnav';
+import { insideShell } from './sim/drowned-city';
+import { shellAt } from './sim/companions';
 import { AlgaeFx, type AlgaeView } from './render/algae';
 import { isNursery, nurseryStatus, setGroveObstacles } from './sim/grove';
 import { Physics } from './physics/physics';
@@ -477,53 +479,38 @@ scene.add(hiveFx.group);
 // Algae Towers: crust on the ground and rocks, clear air, spores
 const algaeFx = new AlgaeFx((x, z) => heightAt(x, z, world.seed), ALGAE_RADIUS);
 scene.add(algaeFx.group);
+// The habitat animals go round walls, machines and scenery, and into buildings by the doorways (sim/petnav.ts)
+const walkerNav = (body: number) =>
+  animalNav(
+    () => world,
+    (x, z) => physics.field(x, z),
+    body,
+  );
 // Animal Habitats: dune hoppers grazing round them
-const habitatFx = new HabitatFx(
-  (x, z) => heightAt(x, z, world.seed),
-  (x, y, z) =>
-    y < waterLevel.value + 0.1 ||
-    nearStructure(world.structures, x, z, 0.6) ||
-    nearMachine(world.machines, x, z, 0.5),
-);
+const habitatFx = new HabitatFx(walkerNav(0.25));
 scene.add(habitatFx.group);
 void habitatFx.load();
 // Hen Coops: hens pecking about round them
-const coopFx = new CoopFx(
-  (x, z) => heightAt(x, z, world.seed),
-  (x, y, z) =>
-    y < waterLevel.value + 0.1 ||
-    nearStructure(world.structures, x, z, 0.6) ||
-    nearMachine(
-      world.machines.filter((m) => !isCoop(m)),
-      x,
-      z,
-      0.5,
-    ),
-);
+const coopFx = new CoopFx(walkerNav(0.2));
 scene.add(coopFx.group);
 void coopFx.load();
 // Puffram grazing round each Shearing Shed (sim/puffram.ts counts them and grows their wool)
-const pufframFx = new PufframFx(
-  (x, z) => heightAt(x, z, world.seed),
-  (x, y, z) =>
-    y < waterLevel.value + 0.1 ||
-    terrain.propAt(x, z, 0.2) ||
-    nearStructure(world.structures, x, z, 0.45) ||
-    nearMachine(
-      world.machines.filter((m) => !isShed(m)),
-      x,
-      z,
-      0.4,
-    ),
-);
+const pufframFx = new PufframFx(walkerNav(0.32));
 scene.add(pufframFx.group);
 void pufframFx.load();
 // Glimmer, the pet of the level 3 Habitat (sim/pet.ts walks it; this draws it)
 const glimmerFx = new GlimmerFx((x, z) => heightAt(x, z, world.seed));
 scene.add(glimmerFx.group);
 void glimmerFx.load();
-// it keeps out of rocks and dead trees as the player does, and does not go paddling in the lake
-setPetObstacles((x, z) => terrain.propAt(x, z, 0.15) || heightAt(x, z, world.seed) < waterLevel.value + 0.05);
+// animals do not go paddling in the lake, and keep out of rocks, dead trees and landmarks as the player does
+setPetObstacles((x, z) => heightAt(x, z, world.seed) < waterLevel.value + 0.05);
+setAnimalSolids((x, y, z) => {
+  if (terrain.propAt(x, z, 0.15) || physics.solidAt(x, y + 0.45, z, 0.2)) return true;
+  // the Drowned City's buildings are walls to anything not up on the roof
+  if (zone !== 'drowned' || !insideShell(x, z, world.seed, 0.15)) return false;
+  const shell = shellAt(x, z, world.seed);
+  return !shell || y < shell.roofY - 0.5;
+});
 // Sapling Nursery trees: the only living trees (sim/grove.ts); they keep out of rocks and the dead trees
 const grove = new GroveRenderer(terrain.terraform);
 scene.add(grove.group);
@@ -2534,13 +2521,31 @@ addEventListener(
   { passive: true },
 );
 
-/** Doors open by themselves when the player comes close and shut again once they have walked away. */
+/**
+ * Doors open by themselves when the player comes close and shut again once they have walked away. An animal on its way
+ * through one gets the same, and it is not shut on one standing in the doorway.
+ */
 const DOOR_OPEN_R = 2.6;
 const DOOR_CLOSE_R = 3.6;
+const DOOR_ANIMAL_R = 1.6;
+function animalsAbout(): Walker[] {
+  const out = [...habitatFx.walkers(), ...coopFx.walkers(), ...pufframFx.walkers()];
+  const seal = world.skerry;
+  if (seal)
+    out.push({
+      x: seal.x,
+      z: seal.z,
+      legs: seal.mode === 'go' || seal.mode === 'follow' ? (seal.route?.path ?? []) : [],
+    });
+  const sail = world.skimsail;
+  if (sail) out.push({ x: sail.x, z: sail.z, legs: sail.mode === 'walk' ? (sail.route?.path ?? []) : [] });
+  return out;
+}
 function updateDoors() {
   let changed = false;
   const px = player.pos.x;
   const pz = player.pos.z;
+  const animals = world.doors.length ? animalsAbout() : [];
   for (const d of world.doors) {
     if (isWindow(d)) continue;
     // Glimmer is let through as you are
@@ -2549,7 +2554,12 @@ function updateDoors() {
       Math.hypot(d.x - px, d.z - pz),
       pet && (pet.speed > 0 || pet.path) ? Math.hypot(d.x - pet.x, d.z - pet.z) + 0.8 : Infinity,
     );
-    const want = dist < DOOR_OPEN_R ? true : dist > DOOR_CLOSE_R ? false : d.open;
+    const animal = animals.some((a) => {
+      const near = Math.hypot(d.x - a.x, d.z - a.z);
+      if (d.open && near < 0.9) return true;
+      return near < DOOR_ANIMAL_R && headingThrough(d, [a.x, a.z], a.legs);
+    });
+    const want = dist < DOOR_OPEN_R || animal ? true : dist > DOOR_CLOSE_R ? false : d.open;
     if (want === d.open) continue;
     applyCommand(world, { type: 'toggleDoor', id: d.id });
     audio.play('hatch', { pos: [d.x, d.y + 1.2, d.z], volume: 0.6 });

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { AnimalNav, Walker } from '../sim/petnav';
 import {
   Creature,
   Spring,
@@ -86,6 +87,8 @@ interface Hen {
   /** waypoints still to walk */
   path: Leg[];
   running: boolean;
+  /** seconds before she looks for a way again, having found none */
+  think: number;
   /** walking the ramp (its height comes from the ramp, not the ground) */
   ramp: boolean;
   /** heading in for the night (or already inside) */
@@ -112,11 +115,8 @@ export class CoopFx {
   private live = new Map<number, Live>();
   private sounds: HenSound[] = [];
 
-  constructor(
-    private ground: (x: number, z: number) => number,
-    /** water, buildings or machines in the way */
-    private blocked: (x: number, y: number, z: number) => boolean,
-  ) {
+  /** `nav` knows what is solid, so they go round it and into buildings only by the doorways */
+  constructor(private nav: AnimalNav) {
     this.group.name = 'coop-hens';
   }
 
@@ -165,6 +165,7 @@ export class CoopFx {
       yaw: rand() * Math.PI * 2,
       wait: 1 + rand() * 3,
       path: [],
+      think: 0,
       running: false,
       ramp: false,
       home: false,
@@ -190,14 +191,15 @@ export class CoopFx {
     } else {
       const a = rand() * Math.PI * 2;
       const d = YARD + 0.5 + rand() * (COOP_RANGE * 0.55);
-      [h.x, h.z] = this.pick(v, v.x + Math.cos(a) * d, v.z + Math.sin(a) * d, rand);
+      // never starting out shut in a building
+      [h.x, h.z] = this.pick(v, v.x + Math.cos(a) * d, v.z + Math.sin(a) * d, rand, true);
     }
     this.group.add(body.root);
     return h;
   }
 
   /** Nearest open spot to (x, z) inside the range, off the coop itself: falls back to the foot of the ramp. */
-  private pick(v: CoopView, x: number, z: number, rand: () => number): [number, number] {
+  private pick(v: CoopView, x: number, z: number, rand: () => number, outdoors = false): [number, number] {
     for (let t = 0; t < 8; t++) {
       const dx = x - v.x;
       const dz = z - v.z;
@@ -206,7 +208,7 @@ export class CoopFx {
         x = v.x + (dx / d) * (COOP_RANGE - 0.5 - rand() * 2);
         z = v.z + (dz / d) * (COOP_RANGE - 0.5 - rand() * 2);
       }
-      if (this.open(v, x, z)) return [x, z];
+      if (this.open(v, x, z) && !(outdoors && this.nav.indoors(x, z))) return [x, z];
       x += (rand() - 0.5) * 3;
       z += (rand() - 0.5) * 3;
     }
@@ -216,7 +218,7 @@ export class CoopFx {
     const [lx, lz] = this.toLocal(v, x, z);
     // the coop body, its legs and the feeder stand inside about 1.2 m of the middle; the ramp runs out to the front
     const onCoop = Math.abs(lx) < 1.25 && lz > -0.7 && lz < 0.95;
-    return !onCoop && !this.blocked(x, this.ground(x, z), z);
+    return !onCoop && this.nav.open(x, z);
   }
 
   /** Where to potter next: a little way on, drifting back towards the others if she has strayed from them. */
@@ -251,6 +253,21 @@ export class CoopFx {
     else h.body.play('walk', { fade: 0.2, rate: WALK_SPEED / WALK_CLIP });
   }
 
+  /** The legs to (x, z) round whatever is in the way, or null when there is none. */
+  private route(x0: number, z0: number, x: number, z: number): Leg[] | null {
+    return this.nav.path(x0, z0, x, z)?.map(([px, pz]) => ({ x: px, z: pz })) ?? null;
+  }
+  /** Walk to (x, z); false (and she thinks a moment) when there is no way there. */
+  private walkTo(h: Hen, x: number, z: number, running = false, flapping = false): boolean {
+    const legs = this.route(h.x, h.z, x, z);
+    if (!legs) {
+      h.think = 1.5;
+      return false;
+    }
+    this.walk(h, legs, running, flapping);
+    return true;
+  }
+
   /** Stand and do something: peck at the ground, scratch, preen, shake, stretch, cluck or just look about. */
   private act(h: Hen, what: Act = pickWeighted(ACTS, h.rand())) {
     h.state = 'idle';
@@ -269,10 +286,7 @@ export class CoopFx {
     h.home = false;
     h.after = h.rand() < 0.5 ? 'stretch' : 'shake';
     const [nx, nz] = this.nextSpot(v, { ...h, x: fx, z: fz }, []);
-    this.walk(h, [
-      { x: fx, z: fz },
-      { x: nx, z: nz },
-    ]);
+    this.walk(h, [{ x: fx, z: fz }, ...(this.route(fx, fz, nx, nz) ?? [])]);
   }
 
   update(
@@ -327,27 +341,23 @@ export class CoopFx {
   ) {
     const pd = Math.hypot(player.x - h.x, player.z - h.z);
     const was = h.yaw;
+    h.think = Math.max(0, h.think - dt);
     // ---- decide
     if (night && !h.home && h.rand() < dt * 0.2) {
-      // dusk: to the foot of the ramp, up it and in through the pop door
-      h.home = true;
-      const legs: Leg[] = [];
-      // from behind or beside the coop, round its side first
-      const [lx, lz] = this.toLocal(v, h.x, h.z);
-      if (lz < 1.1) {
-        const side = lx < 0 ? -1.75 : 1.75;
-        legs.push(this.leg(this.toWorld(v, new THREE.Vector2(side, Math.max(-1.2, lz)))));
-        legs.push(this.leg(this.toWorld(v, new THREE.Vector2(side, RAMP_FOOT.y))));
+      // dusk: to the foot of the ramp (round the coop from behind it), up it and in through the pop door
+      const foot = this.leg(this.toWorld(v, RAMP_FOOT));
+      const way = this.route(h.x, h.z, foot.x, foot.z);
+      if (way) {
+        h.home = true;
+        this.walk(h, [...way, this.leg(this.toWorld(v, DOOR))]);
       }
-      legs.push(this.leg(this.toWorld(v, RAMP_FOOT)), this.leg(this.toWorld(v, DOOR)));
-      this.walk(h, legs);
     } else if (!night && h.state === 'in' && h.rand() < dt * 0.15) {
       // morning: out of the door and down
       h.body.root.visible = true;
       this.comeOut(v, h);
     } else if (!h.home && !h.ramp) {
       const scared = pd < SCARE_RANGE || (pd < 4 && playerSpeed > 4.5);
-      if (scared && !(h.state === 'walk' && h.running)) {
+      if (scared && h.think <= 0 && !(h.state === 'walk' && h.running)) {
         // a dash away from the player, wings going if they are right on top of her
         const ax = (h.x - player.x) / Math.max(0.1, pd);
         const az = (h.z - player.z) / Math.max(0.1, pd);
@@ -360,7 +370,7 @@ export class CoopFx {
         );
         const flapping = pd < SCARE_RANGE && (playerSpeed > 2 || h.rand() < 0.5);
         h.after = h.rand() < 0.5 ? 'shake' : 'cluck';
-        this.walk(h, [{ x, z }], true, flapping);
+        this.walkTo(h, x, z, true, flapping);
         if (flapping && pd < 14) this.sounds.push({ id: 'hen-flap', pos: [h.x, h.y + 0.3, h.z], dist: pd });
         this.sound(h, pd, 0.7);
       } else if (
@@ -388,7 +398,7 @@ export class CoopFx {
       h.wait -= dt;
       if (h.wait <= 0) {
         if (h.rand() < 0.65) this.act(h);
-        else this.walk(h, [this.leg(this.nextSpot(v, h, flock))]);
+        else if (!this.walkTo(h, ...this.nextSpot(v, h, flock))) this.act(h);
       }
     }
     if (h.state !== 'in') {
@@ -423,9 +433,15 @@ export class CoopFx {
       h.path.shift();
       // on the ramp only between its foot and the door
       if (h.home && h.path.length === 1) h.ramp = true;
-      else if (!h.home && h.ramp && h.path.length === 1) h.ramp = false;
+      else if (!h.home && h.ramp) h.ramp = false;
       if (!h.path.length) this.arrive(v, h);
-    } else if (h.ramp || h.home || d < 0.5) {
+    } else if (
+      h.ramp ||
+      h.home ||
+      d < 0.5 ||
+      this.nav.solid(h.x + Math.sin(h.yaw) * 0.3, h.z + Math.cos(h.yaw) * 0.3)
+    ) {
+      // (straight along the leg when her curve would take her into something)
       h.x += (dx / d) * s;
       h.z += (dz / d) * s;
     } else {
@@ -454,7 +470,7 @@ export class CoopFx {
   }
 
   private place(v: CoopView, h: Hen, dt: number, was: number, player: THREE.Vector3, eye: THREE.Vector3) {
-    const gy = this.ground(h.x, h.z);
+    const gy = this.nav.floor(h.x, h.z);
     const [lx, lz] = this.toLocal(v, h.x, h.z);
     let tilt: [number, number] = [0, 0];
     if (h.ramp && Math.abs(lx - DOOR.x) < 0.3) {
@@ -467,7 +483,7 @@ export class CoopFx {
     } else if (Math.hypot(h.x - v.x, h.z - v.z) < YARD) h.y = Math.max(gy, v.y + 0.04);
     else {
       h.y = gy;
-      tilt = groundTilt(this.ground, h.x, h.z, h.yaw, 0.3, 0.2);
+      tilt = groundTilt((x, z) => this.nav.floor(x, z), h.x, h.z, h.yaw, 0.3, 0.2);
     }
     const k = Math.min(1, dt * 8);
     h.pitch += (tilt[0] - h.pitch) * k;
@@ -545,6 +561,18 @@ export class CoopFx {
   private sound(h: Hen, dist: number, chance: number) {
     if (dist < 14 && h.rand() < chance + 0.2)
       this.sounds.push({ id: 'hen-cluck', pos: [h.x, h.y + 0.35, h.z], dist });
+  }
+
+  /** The ones on the move, for the doors. */
+  walkers(): Walker[] {
+    const out: Walker[] = [];
+    for (const L of this.live.values())
+      for (const h of L.hens) {
+        if (h.state === 'in') continue;
+        const legs = h.state === 'walk' ? h.path.map((l): [number, number] => [l.x, l.z]) : [];
+        out.push({ x: h.x, z: h.z, legs });
+      }
+    return out;
   }
 
   /** Where each hen is and what she is doing (for tests and the debug view). */
