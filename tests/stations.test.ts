@@ -177,16 +177,28 @@ describe("Mender's Bench", () => {
   const make = (w: WorldState, b: Machine, id: string) =>
     applyCommand(w, { type: 'craftItem', machine: b.id, id });
   it('needs the earlier tier, worn or carried', () => {
-    const { w, b } = at(300_000);
-    w.items = { cobalt: 2, sea_glass: 1, alloy: 1, circuit: 1 };
+    const { w, b } = at(0);
+    w.zone = 'drowned';
+    w.items = { copper_cable: 2, latex: 1, alloy: 1, circuit: 1 };
     expect(make(w, b, 'breather_mk2')).toBe(false);
-    expect(w.items.cobalt).toBe(2);
+    expect(w.items.copper_cable).toBe(2);
     w.items.breather = 1;
     expect(make(w, b, 'breather_mk2')).toBe(true);
     expect(w.items.breather ?? 0).toBe(0);
     expect(w.player.gear).toContain('breather_mk2');
     // the early "craft a Breather" step does not come back
     expect(openObjectives(w).some((o) => o.id === 'breather')).toBe(false);
+  });
+  it('makes the Breather Mk2 only in the Drowned City, and leaves an old one with its owner', () => {
+    const { w, b } = at(10_000_000);
+    w.items = { breather: 1, breather_mk2: 1, copper_cable: 2, latex: 1, alloy: 1, circuit: 1 };
+    w.blueprints = ['breather_mk2']; // unlocked in the basin before the move
+    for (const zone of ['basin', 'frost'] as const) {
+      w.zone = zone;
+      expect(make(w, b, 'breather_mk2')).toBe(false);
+    }
+    expect(applyCommand(w, { type: 'equipGear', id: 'breather_mk2' })).toBe(true);
+    expect(w.player.gear).toContain('breather_mk2');
   });
   it('upgrades a full pack without dropping anything', () => {
     const { w, b } = at(60_000);

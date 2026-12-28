@@ -343,7 +343,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   menders_bench: {
     cost: { scrap: 10, alloy: 3, circuit: 2 },
     unlock: 50_000,
-    text: 'Upgrade your gear and tools: bigger Packs, the Breather Mk2, a faster and longer-reaching Reclaimer, a sharper Shovel.',
+    text: 'Upgrade your gear and tools: bigger Packs, a faster and longer-reaching Reclaimer, a sharper Shovel.',
   },
   kitchen: {
     cost: { scrap: 10, alloy: 2, polymer: 2, circuit: 1 },

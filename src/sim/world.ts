@@ -29,6 +29,7 @@ import {
 } from './machines';
 import {
   CRAFT_RECIPES,
+  craftListed,
   GEAR_RECIPES,
   ITEMS,
   TOOL_PATTERN_LOG,
@@ -1150,7 +1151,8 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       const station = bench && MACHINE_DATA[bench.type]?.family;
       const r = CRAFT_RECIPES.find((x) => x.id === cmd.id && x.station === station);
       if (!bench || !r) return false;
-      if (!partUnlocked(state, r)) return false;
+      // a later zone's recipe cannot be made before you are there
+      if (!craftListed(r) || !partUnlocked(state, r)) return false;
       // the pattern comes with a Warden log (the Dive Tank's is at the Gatehouse)
       if (r.pattern && !state.free && !state.unlockAll && !state.logs?.includes(r.pattern)) return false;
       if (!canAffordNear(state, bench.id, r.cost)) return false;
