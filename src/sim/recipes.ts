@@ -32,6 +32,8 @@ export interface Recipe {
   frostOnly?: boolean;
   /** built only in the Drowned City: not offered before it */
   drownedOnly?: boolean;
+  /** offered from the Frost Spine on, never in the Dust Basin (Glimmer, Puffram and the wool rug) */
+  fromFrost?: boolean;
   /**
    * A higher level (Matt, 2026-12-27): offered from the Drowned City on, and every zone has to earn it again, so it
    * never carries over as an unlocked blueprint
@@ -107,6 +109,8 @@ interface FamilyInfo {
   frostOnly?: boolean;
   frostUnlock?: number;
   drownedOnly?: boolean;
+  /** levels from this one up are offered from the Frost Spine on (Recipe.fromFrost) */
+  frostFrom?: number;
   /** levels from this one up are higher levels (Recipe.zoneEarned); their cost is in `highCost`, as written */
   highFrom?: number;
   highCost?: Cost[];
@@ -399,6 +403,8 @@ const FAMILIES: Record<string, FamilyInfo> = {
       { scrap: 18, fiber: 24, alloy: 6, polymer: 4 },
     ],
     unlock: [250_000, 1_200_000, 2_500_000, 4_000_000, 3_000_000, 5_000_000],
+    // Matt (2026-12-27): Glimmer and Puffram (levels 3 and 4) belong to the second zone, not the Dust Basin
+    frostFrom: 3,
     // levels 5 and 6 are the Drowned City's two companions, made from what the city gives
     highFrom: 5,
     highCost: [
@@ -494,6 +500,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   fleece_rug: {
     cost: { wool: 4, clay: 1 },
     unlock: 4_000_000,
+    frostFrom: 1,
     text: 'A deep, soft rug of Puffram wool in its own colours. You can walk over it.',
   },
   plant_pot: {
@@ -609,7 +616,8 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
         ? shrink(fam.levelCost[level - 1] ?? fam.cost)
         : scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
   // Sea Glass and Cobalt are Dust Basin materials: nothing made for a later zone asks for them
-  const local = fam?.frostOnly || fam?.drownedOnly || high;
+  const fromFrost = !!fam?.frostFrom && level >= fam.frostFrom;
+  const local = fam?.frostOnly || fam?.drownedOnly || fromFrost || high;
   const glass = local ? 0 : seaGlassFor(d.family, unlock);
   if (glass > 0) cost.sea_glass = glass;
   const ore = local ? 0 : cobaltFor(d.family, unlock);
@@ -627,6 +635,7 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     frostOnly: fam?.frostOnly,
     frostUnlock: fam?.frostUnlock,
     drownedOnly: fam?.drownedOnly,
+    fromFrost,
     zoneEarned: high,
     hidden: RETIRED_MACHINES.has(id),
     level,
@@ -651,7 +660,10 @@ export const recipeUnlock = (r: Recipe): number =>
   isFrost() && r.frostUnlock !== undefined ? r.frostUnlock : r.unlock;
 /** Whether the current zone has this blueprint at all (buildable now or later). */
 export const inThisZone = (r: Recipe): boolean =>
-  !r.hidden && (!r.frostOnly || isFrost()) && (!(r.drownedOnly || r.zoneEarned) || isDrowned());
+  !r.hidden &&
+  (!r.frostOnly || isFrost()) &&
+  (!r.fromFrost || !isBasin()) &&
+  (!(r.drownedOnly || r.zoneEarned) || isDrowned());
 /**
  * Whether the build menu lists it. A later zone's things stay off until the player is there (Matt, 2026-12-28), even
  * ones already unlocked: the Wind Turbine shows in the Frost Spine and the zones after it, never in the Dust Basin.
@@ -672,6 +684,7 @@ export function lockReason(
 ): string | null {
   if (all) return null;
   if (r.frostOnly && !isFrost()) return 'Only in the Frost Spine';
+  if (r.fromFrost && isBasin()) return 'Not until the Frost Spine';
   if ((r.drownedOnly || r.zoneEarned) && !isDrowned()) return 'Only in the Drowned City';
   const known = !r.zoneEarned && !!kept?.includes(r.key);
   if (recipeUnlock(r) === LATER_ZONE && !known) return 'Unlocks in a later zone';
