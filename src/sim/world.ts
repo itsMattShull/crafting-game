@@ -71,6 +71,7 @@ import {
   extractChoices,
   pollenAt,
   SEED_RETURN_CHANCE,
+  GRASS_SEED_CHANCE,
   acceptsInput,
   destroyContents,
   destroyerFull,
@@ -435,8 +436,11 @@ export type Command =
   | { type: 'loadDrone'; id: number; all?: boolean }
   /** Take one waiting drone out of a dock into the pack (the two it came with stay). */
   | { type: 'unloadDrone'; id: number }
-  /** Cut a Grass Spreader's grass with the Shovel: one plant fiber into the pack. */
-  | { type: 'cutGrass'; id: number }
+  /**
+   * Cut a Grass Spreader's grass with the Shovel: one plant fiber into the pack, and sometimes a seed. `at` is the
+   * spot that was cut, where the seed lands if the pack has no room for it.
+   */
+  | { type: 'cutGrass'; id: number; at?: [number, number, number] }
   /** Press a Destroyer's button: everything in its slots is destroyed (needs power). */
   | { type: 'destroyItems'; id: number }
   /** Turn a Destroyer's "Destroy when full" on or off. */
@@ -811,7 +815,7 @@ export function ensureFactors(state: WorldState): Factors {
   return (state.factors ??= factorsForTerraform(state.terraform));
 }
 export const worldVi = (state: WorldState): number => viTotal(ensureFactors(state));
-/** Refunds a cost into the pack; whatever does not fit is dropped on the ground around (x, z). */
+/** Puts items (a refund, a find) into the pack; whatever does not fit is dropped on the ground around (x, z). */
 function refundOrDrop(state: WorldState, cost: Items, x: number, y: number, z: number): void {
   let k = 0;
   for (const [id, n] of Object.entries(cost)) {
@@ -1300,6 +1304,11 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       if (!m || MACHINE_DATA[m.type]?.family !== 'grass' || (m.grass ?? 0) < 1) return false;
       if (!state.tools.includes('shovel') || giveToPack(state, 'fiber', 1) < 1) return false;
       m.grass = (m.grass ?? 0) - 1;
+      // the grass left is part of the roll, so two cuts in one tick do not share it
+      if (hash2(m.id * 17 + Math.floor(m.grass * 1000), state.tick, state.seed + 11) < GRASS_SEED_CHANCE) {
+        const [x, y, z] = cmd.at ?? [m.x, m.y, m.z];
+        refundOrDrop(state, { seed: 1 }, x, y, z);
+      }
       return true;
     }
     case 'visit': {
