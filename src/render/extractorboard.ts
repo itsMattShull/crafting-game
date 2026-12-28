@@ -16,13 +16,16 @@ const OUT = 0.7;
 const PX = 256;
 
 const pictures = new Map<string, THREE.MeshBasicMaterial>();
+/** Settles once an item's picture has been drawn onto its texture. */
+const painted = new Map<string, Promise<void>>();
 
 function picture(item: string): THREE.MeshBasicMaterial {
   let mat = pictures.get(item);
   if (mat) return mat;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = PX;
-  const g = canvas.getContext('2d')!;
+  // kept in ordinary memory: reading a GPU canvas back to upload it stalls a frame
+  const g = canvas.getContext('2d', { willReadFrequently: true })!;
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -42,8 +45,14 @@ function picture(item: string): THREE.MeshBasicMaterial {
   const url = itemIcon(item);
   if (url) {
     const img = new Image();
-    img.onload = () => paint(img);
     img.src = url;
+    painted.set(
+      item,
+      img
+        .decode()
+        .then(() => paint(img))
+        .catch(() => {}),
+    );
   }
   mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
   // an item whose picture is not ready yet is tried again the next time it is asked for
@@ -94,6 +103,18 @@ function build() {
 export function createExtractorBoards() {
   const boards = new WeakMap<THREE.Group, { faces: THREE.Mesh[]; item: string }>();
   return {
+    /**
+     * Draws and uploads the pictures while loading still covers the screen: several uploaded in the frame the first
+     * boards appeared stalled it for 100 ms.
+     */
+    async warm(renderer: THREE.WebGLRenderer, items: readonly string[]) {
+      for (const item of items) {
+        const mat = picture(item);
+        await painted.get(item);
+        if (mat.map) renderer.initTexture(mat.map);
+        await new Promise(requestAnimationFrame);
+      }
+    },
     /** Hang boards on new level 3 Extractors and repaint those whose resource changed. */
     update(machines: readonly Machine[], instances: ReadonlyMap<number, MachineInstance>, seed: number) {
       for (const m of machines) {
