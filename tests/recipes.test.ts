@@ -4,8 +4,10 @@ import { PIECE_ORDER } from '../src/sim/build';
 import {
   GROUPS,
   RECIPES,
+  RECIPE_BY_KEY,
   inBuildMenu,
   isUnlocked,
+  lockReason,
   machineCost,
   pieceCost,
   unlockedBetween,
@@ -135,6 +137,26 @@ describe('menus across zones', () => {
     // things this zone unlocks later on stay listed, locked
     expect(built()).toContain('weather_engine');
     expect(built([], true)).toContain('wind_turbine');
+  });
+  it('offers Glimmer, Puffram and the wool rug from the Frost Spine on, not in the Dust Basin', () => {
+    const zone2 = ['animal_habitat_3', 'animal_habitat_4', 'fleece_rug'];
+    const all = (t: string) => RECIPE_BY_KEY.get(`machine:${t}`)!;
+    setActiveZone('basin');
+    for (const t of zone2) {
+      expect(built()).not.toContain(t);
+      // nor does a blueprint earned there before the change bring it back
+      expect(built([`machine:${t}`], true)).not.toContain(t);
+      expect(lockReason(all(t), 25_000_000, new Set())).toBe('Not until the Frost Spine');
+    }
+    expect(built()).toContain('animal_habitat_2');
+    for (const zone of ['frost', 'drowned'] as const) {
+      setActiveZone(zone);
+      for (const t of zone2) {
+        expect(built()).toContain(t);
+        expect(all(t).cost.sea_glass).toBeUndefined();
+        expect(all(t).cost.cobalt).toBeUndefined();
+      }
+    }
   });
   it('lists the Frost Spine things there, and not the Drowned City ones', () => {
     setActiveZone('frost');
