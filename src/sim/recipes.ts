@@ -3,7 +3,7 @@
  * Pure data. Machine costs are derived from a per-family base cost scaled by level.
  */
 import { MACHINE_DATA } from './machine-defs';
-import { isDrowned, isFrost } from './zone';
+import { isDrowned, isFrost, type ZoneId } from './zone';
 import { PIECE_ORDER, PIECES, type PieceType } from './build';
 import type { Items } from './items';
 import { GENERATOR_LEVEL, BASIN_GENERATOR_LEVELS, RETIRED_MACHINES } from './energy';
@@ -636,9 +636,16 @@ export function refund(items: Items, cost: Cost): void {
 /** Vi this blueprint needs in the zone the player is in. */
 export const recipeUnlock = (r: Recipe): number =>
   isFrost() && r.frostUnlock !== undefined ? r.frostUnlock : r.unlock;
-/** Whether the build menu of the current zone lists it at all. */
+/** Whether the current zone has this blueprint at all (buildable now or later). */
 export const inThisZone = (r: Recipe): boolean =>
   !r.hidden && (!r.frostOnly || isFrost()) && (!(r.drownedOnly || r.zoneEarned) || isDrowned());
+/**
+ * Whether the build menu lists it. Something this zone never unlocks stays off until the zone that does has been
+ * visited (Matt, 2026-12-28): the Wind Turbine after the Frost Spine, and generators of zones not built yet never.
+ */
+export const inBuildMenu = (r: Recipe, visited: (z: ZoneId) => boolean, all = false): boolean =>
+  inThisZone(r) &&
+  (all || recipeUnlock(r) !== LATER_ZONE || (r.frostUnlock !== undefined && visited('frost')));
 export const isUnlocked = (r: Recipe, vi: number, all = false) => all || vi + 1e-9 >= recipeUnlock(r);
 
 /** Why a recipe cannot be built yet, or null when it can (affordability aside). */

@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { MACHINE_DATA } from '../src/sim/machine-defs';
 import { PIECE_ORDER } from '../src/sim/build';
-import { GROUPS, RECIPES, isUnlocked, machineCost, pieceCost, unlockedBetween } from '../src/sim/recipes';
+import {
+  GROUPS,
+  RECIPES,
+  inBuildMenu,
+  isUnlocked,
+  machineCost,
+  pieceCost,
+  unlockedBetween,
+} from '../src/sim/recipes';
+import { zoneVisited } from '../src/sim/travel';
+import { setActiveZone, type ZoneId } from '../src/sim/zone';
 import { ITEMS } from '../src/sim/items';
 import { applyCommand, createWorld } from '../src/sim/world';
 
@@ -107,5 +117,34 @@ describe('unlockedBetween', () => {
     expect(all.some((r) => r.type === 'wind_turbine')).toBe(false);
     expect(unlockedBetween(5_000, 5_000)).toEqual([]);
     expect(unlockedBetween(5_000, 4_000)).toEqual([]);
+  });
+});
+
+describe('the build menu across zones', () => {
+  const listed = (visited: ZoneId[], all = false) =>
+    RECIPES.filter((r) => inBuildMenu(r, (z) => visited.includes(z), all)).map((r) => r.type);
+  const laterGenerators = ['biomass_burner', 'hydro_wheel', 'geothermal_plant', 'fuel_cell_stack'];
+
+  it('hides what another zone unlocks until that zone has been visited', () => {
+    setActiveZone('basin');
+    expect(listed(['basin'])).not.toContain('wind_turbine');
+    expect(listed(['basin', 'frost'])).toContain('wind_turbine');
+    for (const t of laterGenerators) expect(listed(['basin', 'frost', 'drowned'])).not.toContain(t);
+    // things this zone unlocks later on stay listed, locked
+    expect(listed(['basin'])).toContain('weather_engine');
+    expect(listed(['basin'], true)).toContain('wind_turbine');
+  });
+  it('lists the Wind Turbine in the Frost Spine', () => {
+    setActiveZone('frost');
+    expect(listed(['basin', 'frost'])).toContain('wind_turbine');
+    setActiveZone('basin');
+  });
+  it('knows a zone was visited once it has been left', () => {
+    const w = createWorld(1);
+    expect(zoneVisited(w, 'frost')).toBe(false);
+    applyCommand(w, { type: 'travel', zone: 'frost' });
+    applyCommand(w, { type: 'travel', zone: 'basin' });
+    expect(zoneVisited(w, 'frost')).toBe(true);
+    expect(zoneVisited(w, 'drowned')).toBe(false);
   });
 });
