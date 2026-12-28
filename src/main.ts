@@ -311,6 +311,7 @@ import { createTideChip } from './ui/tide';
 import { frostSurface, type FrostSurface } from './sim/frost-terrain';
 import { markZoneReady, setArrival, stashTravel, takeTravel, whenZoneReady } from './zone-travel';
 import { closeMenu, escClosesMenus, isMenuOpen, isPaused, openMenu, setPaused } from './ui/state';
+import { wheelStepper } from './ui/wheel';
 
 const params = new URLSearchParams(location.search);
 // Debug/screenshot URLs skip the start menu and never write saves. ?menu=0 forces this.
@@ -2516,13 +2517,16 @@ addEventListener('contextmenu', (e) => {
   } else if (backpack.isOpen) backpack.close();
   else if (buildMenu.isOpen()) buildMenu.close();
 });
+const wheelStep = wheelStepper();
 addEventListener(
   'wheel',
   (e) => {
-    if (document.pointerLockElement !== canvas || buildMode || isMenuOpen()) return;
+    const playing = document.pointerLockElement === canvas && !buildMode && !isMenuOpen();
+    const step = wheelStep(e, e.timeStamp, playing);
+    if (!step) return;
     const list: (ToolId | 'hand')[] = ['hand', ...ownedTools()];
     const i = list.indexOf(viewmodel.held as ToolId | 'hand');
-    const next = list[(i + (e.deltaY > 0 ? 1 : list.length - 1)) % list.length];
+    const next = list[(i + step + list.length) % list.length];
     viewmodel.equip(next);
     mouseHeld = false;
     renderToolbar();
