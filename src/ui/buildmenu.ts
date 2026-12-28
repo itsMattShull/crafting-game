@@ -1,7 +1,8 @@
 import './buildmenu.css';
 import { itemIcon, loadRecipeModels, recipeIcon } from '../render/icons';
 import { ITEMS, ITEM_ORDER } from '../sim/items';
-import { GROUPS, RECIPES, canAfford, inThisZone, lockReason, type Recipe } from '../sim/recipes';
+import { GROUPS, RECIPES, canAfford, inBuildMenu, lockReason, type Recipe } from '../sim/recipes';
+import { zoneVisited } from '../sim/travel';
 import { worldVi, type WorldState } from '../sim/world';
 import { energyCost, energyMade, formatKw } from '../sim/energy';
 import { FACTORS, FACTOR_LABEL, machineRates } from '../sim/vitality';
@@ -52,9 +53,13 @@ export function createBuildMenu(opts: BuildMenuOptions) {
     lockReason(r, worldVi(world), built(), opts.unlockAll || !!world.free, world.blueprints);
   const unlocked = (r: Recipe) => why(r) === null;
   const affordable = (r: Recipe) => !!world.free || canAfford(world.items, r.cost);
+  // fixed for the page's life: travelling to another zone reloads it
+  const listed = RECIPES.filter((r) =>
+    inBuildMenu(r, (z) => zoneVisited(world, z), opts.unlockAll || !!world.free),
+  );
 
   for (const g of GROUPS) {
-    const list = RECIPES.filter((r) => r.group === g && inThisZone(r));
+    const list = listed.filter((r) => r.group === g);
     if (!list.length) continue;
     const h = document.createElement('h2');
     h.textContent = g === 'Base Building' ? 'Base Building' : g;
@@ -143,7 +148,7 @@ export function createBuildMenu(opts: BuildMenuOptions) {
   }
 
   // icons are drawn a few at a time so opening the menu never stalls a frame
-  const iconQueue: Recipe[] = RECIPES.filter(inThisZone);
+  const iconQueue: Recipe[] = [...listed];
   let iconTimer = 0;
   let iconBusy = 0;
   function pumpIcons() {
