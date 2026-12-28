@@ -5,10 +5,11 @@
  * never a wingbeat. On the ground it is a cat, and follows you about on foot. One only. Pure: main.ts steps it, and
  * world.ts unloads it.
  */
-import { isRoost, onMachine, shellAt, surfaceAt, type CompanionWorld } from './companions';
+import { isRoost, onMachine, shellAt, surfaceAt, walkSurface, type CompanionWorld } from './companions';
 import type { Items } from './items';
 import { machineAt, type Machine } from './machines';
 import { isStorage } from './nearby';
+import { findPath, navArea, roomAt, waypoint, type NavOpts, type Route } from './petnav';
 
 export type SailMode = 'perch' | 'loop' | 'takeoff' | 'fly' | 'land' | 'walk' | 'wait' | 'pet';
 /** `away` is out of sight, on the way to a roost far off. */
@@ -44,6 +45,10 @@ export interface SailState extends Spot {
   /** the goal is you, wherever you go */
   after?: boolean;
   stuck?: number;
+  /** the way round walls, when the straight one is blocked */
+  route?: Route;
+  /** indoors, walking out by the door before it takes off for here */
+  out?: SailDest;
   /** just landed to a whistle: it chirps when it has come up to you */
   hail?: boolean;
   /** pottering about on the ground by its roost: walks still to take before it hops back up */
@@ -154,7 +159,54 @@ function flightAt(from: Spot, to: Spot, arc: number, bow: number, swoop: number,
   };
 }
 
-function flyTo(w: SailWorld, p: SailState, to: Spot, dest: SailDest) {
+/** On foot it goes where its paws can (footing sees to the height); walls and things it walks round. */
+const WAY: NavOpts = {
+  body: 0.2,
+  margin: 8,
+  maxOpen: 3000,
+  throughDoors: true,
+  walkable: (area, x, z) => !area.solid(x, z),
+};
+
+const indoors = (w: SailWorld, p: Spot) => {
+  const room = roomAt(w, p.x, p.z);
+  return !!room && p.y < room.y + 1.6;
+};
+
+/** The nearest spot out in the open that it can walk to, to take off from. */
+function doorstep(w: SailWorld, p: SailState): { x: number; z: number } | null {
+  for (let r = 1.5; r <= 9; r += 1.5)
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const x = p.x + Math.cos(a) * r;
+      const z = p.z + Math.sin(a) * r;
+      // clear of the eaves all round, so the leap does not take it through a roof
+      const open = [-1, 0, 1].every((dx) => [-1, 0, 1].every((dz) => !roomAt(w, x + dx, z + dz)));
+      if (!open || surfaceAt(w, x, z).solid) continue;
+      const path = findPath(w, [p.x, p.z], [x, z], WAY);
+      const end = path?.[path.length - 1];
+      if (end && Math.hypot(end[0] - x, end[1] - z) < 0.3) return { x, z };
+    }
+  return null;
+}
+
+/**
+ * Take off for `to`. From indoors it walks out by the door first (false: not in the air yet), unless there is no way
+ * out, or `now` says it has tried.
+ */
+function flyTo(w: SailWorld, p: SailState, to: Spot, dest: SailDest, now = false): boolean {
+  if (!now && p.mode !== 'perch' && indoors(w, p)) {
+    if (p.out) {
+      p.out = dest;
+      return false;
+    }
+    const step = doorstep(w, p);
+    if (step) {
+      walkTo(p, step);
+      p.out = dest;
+      return false;
+    }
+  }
   const d = dist(p, to);
   // from far off it arrives from a little way out: nobody waits half a minute
   if (d > SIGHT) {
@@ -197,15 +249,18 @@ function flyTo(w: SailWorld, p: SailState, to: Spot, dest: SailDest) {
   p.speed = 0;
   delete p.goal;
   delete p.rounds;
+  delete p.out;
+  delete p.route;
+  return true;
 }
 
 /** Off to its roost. If that is far, you see it glide away first. */
-function goHome(w: SailWorld, p: SailState, perch: Spot) {
+function goHome(w: SailWorld, p: SailState, perch: Spot, now = false): boolean {
   const d = dist(p, perch);
-  if (d <= SIGHT) return flyTo(w, p, perch, 'home');
+  if (d <= SIGHT) return flyTo(w, p, perch, 'home', now);
   const x = p.x + ((perch.x - p.x) / d) * 70;
   const z = p.z + ((perch.z - p.z) / d) * 70;
-  flyTo(w, p, { x, y: Math.max(p.y, surfaceAt(w, x, z).y) + 9, z }, 'away');
+  return flyTo(w, p, { x, y: Math.max(p.y, surfaceAt(w, x, z).y) + 9, z }, 'away', now);
 }
 
 /**
@@ -227,11 +282,20 @@ function hash(a: number, b: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** Can it put its paws down at (x, z), coming from height y? Gives the height there. */
-function footing(w: SailWorld, x: number, z: number, y: number, level?: number, step = STEP): number | null {
-  const s = surfaceAt(w, x, z);
+/** Can it put its paws down at (x, z), coming from height y? Gives the height there. `inside` lets it be indoors. */
+function footing(
+  w: SailWorld,
+  x: number,
+  z: number,
+  y: number,
+  level?: number,
+  step = STEP,
+  inside = false,
+): number | null {
+  if (!inside && roomAt(w, x, z)) return null;
+  const s = walkSurface(w, x, z, y);
   if (s.solid || Math.abs(s.y - y) > step || (level !== undefined && !s.deck && s.y < level)) return null;
-  if (machineAt(w.machines, x, y, z, 0.12)) return null;
+  if (machineAt(w.machines, x, y, z, 0.12) || navArea(w, [x, z], [x, z], 1, WAY).solid(x, z)) return null;
   return s.y;
 }
 
@@ -256,19 +320,30 @@ function landingBy(w: SailWorld, input: SailInput): Spot {
 
 /** On foot toward its goal, turning as it goes and edging round what is in the way. False when there is no way on. */
 function stepOnFoot(w: SailWorld, p: SailState, pace: number, dt: number, level?: number): boolean {
-  const g = p.goal!;
+  const all = dist(p, p.goal!);
+  const next = waypoint(w, (p.route ??= {}), [p.x, p.z], [p.goal!.x, p.goal!.z], dt, WAY);
+  const was = p.speed ?? 0;
+  if (!next) {
+    p.speed = Math.max(0, was - dt * 8);
+    p.stuck = (p.stuck ?? 0) + dt;
+    return false;
+  }
+  const g = { x: next[0], z: next[1] };
   const d = dist(p, g);
+  // (built round it: any way out of that will do)
+  const shut = navArea(w, [p.x, p.z], [p.x, p.z], 1, WAY).solid(p.x, p.z);
+  const step1 = (x: number, z: number) =>
+    shut ? walkSurface(w, x, z, p.y).y : footing(w, x, z, p.y, level, STEP, true);
   const want = Math.atan2(g.x - p.x, g.z - p.z);
   let way: number | null = null;
   for (const turn of [0, 0.5, -0.5, 1, -1, 1.6, -1.6]) {
     const x = p.x + Math.sin(want + turn) * 0.45;
     const z = p.z + Math.cos(want + turn) * 0.45;
-    if (footing(w, x, z, p.y, level) !== null) {
+    if (step1(x, z) !== null) {
       way = want + turn;
       break;
     }
   }
-  const was = p.speed ?? 0;
   if (way === null) {
     p.speed = Math.max(0, was - dt * 8);
     p.stuck = (p.stuck ?? 0) + dt;
@@ -278,12 +353,12 @@ function stepOnFoot(w: SailWorld, p: SailState, pace: number, dt: number, level?
   const rate = 3.2 + was * 1.1;
   p.yaw += Math.max(-rate * dt, Math.min(rate * dt, off));
   // it slows to turn, and as it comes up to where it is going
-  const target = pace * Math.max(0.25, Math.cos(off)) * (pace > SAIL_WALK ? Math.min(1, 0.3 + d * 0.5) : 1);
+  const target = pace * Math.max(0.25, Math.cos(off)) * (pace > SAIL_WALK ? Math.min(1, 0.3 + all * 0.5) : 1);
   p.speed = was + Math.max(-dt * 7, Math.min(dt * 5, target - was));
   const step = Math.min(d, p.speed * dt);
   const x = p.x + Math.sin(p.yaw) * step;
   const z = p.z + Math.cos(p.yaw) * step;
-  const y = footing(w, x, z, p.y, level);
+  const y = step1(x, z);
   if (y !== null) {
     p.x = x;
     p.z = z;
@@ -299,6 +374,8 @@ function sit(p: SailState) {
   p.speed = 0;
   p.stuck = 0;
   delete p.goal;
+  delete p.out;
+  delete p.route;
 }
 function walkTo(p: SailState, goal: { x: number; z: number }, after = false) {
   if (p.mode !== 'walk') p.t = 0;
@@ -306,6 +383,7 @@ function walkTo(p: SailState, goal: { x: number; z: number }, after = false) {
   p.stuck = 0;
   p.goal = { x: goal.x, z: goal.z };
   p.after = after;
+  delete p.out;
 }
 
 /** Somewhere to stroll to, `near`..`far` metres round a point, that it can walk to. */
@@ -325,7 +403,7 @@ function strollSpot(
     if (dist(p, g) < 0.8) continue;
     let y: number | null = p.y;
     for (let k = 1; k <= 5 && y !== null; k++)
-      y = footing(w, p.x + ((g.x - p.x) * k) / 5, p.z + ((g.z - p.z) * k) / 5, y, level);
+      y = footing(w, p.x + ((g.x - p.x) * k) / 5, p.z + ((g.z - p.z) * k) / 5, y, level, STEP, true);
     if (y !== null) return g;
   }
   return null;
@@ -376,8 +454,7 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       walkTo(p, player, true);
     } else if (!((p.mode === 'fly' || p.mode === 'takeoff') && p.dest === 'player')) {
       events.push({ type: 'chirp', ...at() });
-      flyTo(w, p, landingBy(w, input), 'player');
-      events.push({ type: 'takeoff', ...at() });
+      if (flyTo(w, p, landingBy(w, input), 'player')) events.push({ type: 'takeoff', ...at() });
     }
   }
   if (p.send) {
@@ -387,8 +464,8 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       if (load) events.push({ type: 'home' });
     } else {
       if (load) p.trip = true;
-      goHome(w, p, perch);
-      events.push({ type: 'chirp', ...at() }, { type: 'takeoff', ...at() });
+      events.push({ type: 'chirp', ...at() });
+      if (goHome(w, p, perch)) events.push({ type: 'takeoff', ...at() });
     }
   }
 
@@ -409,6 +486,16 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
         break;
       }
       if (p.t > LOOP_EVERY && !sailNight(input.time) && dist(p, player) < 50) {
+        // not round the roost if a building stands where it would fly
+        const built = [...Array(24).keys()].some((i) => {
+          const a = (i / 24) * Math.PI * 2;
+          const at = onMachine(home!, (1 - Math.cos(a)) * 7, 0, Math.sin(a) * 8);
+          return !!roomAt(w, at.x, at.z);
+        });
+        if (built) {
+          p.t = 0;
+          break;
+        }
         p.mode = 'loop';
         p.t = 0;
         p.from = { ...perch };
@@ -498,9 +585,16 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       const d = dist(p, player);
       const own = !p.after;
       if (!own) p.goal = { x: player.x, z: player.z };
-      else if (p.rounds === undefined && d > FOLLOW) walkTo(p, player, true);
+      else if (p.rounds === undefined && !p.out && d > FOLLOW) walkTo(p, player, true);
       const toGo = dist(p, p.goal!);
       const near = own ? 0.12 : SIT;
+      if (p.out && (toGo <= near || (p.stuck ?? 0) > 2)) {
+        // out of doors (or as far as it can get): off it goes
+        const flew =
+          p.out === 'player' ? flyTo(w, p, landingBy(w, input), 'player', true) : goHome(w, p, perch, true);
+        if (flew) events.push({ type: 'takeoff', ...at() });
+        break;
+      }
       if (toGo <= near) {
         // up to you: it sits, and says so if you whistled for it
         sit(p);
@@ -510,14 +604,14 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
       }
       const pace = own || toGo < 2.4 ? SAIL_WALK : toGo < 7 ? SAIL_TROT : SAIL_RUN;
       stepOnFoot(w, p, pace, dt, input.level);
+      if (p.out) break;
       if (
         (p.stuck ?? 0) > 1 ||
         (!own && (input.boating || d > FLY || Math.abs(p.y - player.y) > 1.2 + d * 0.5))
       ) {
         if (own) sit(p);
         else if (input.open) {
-          flyTo(w, p, landingBy(w, input), 'player');
-          events.push({ type: 'takeoff', ...at() });
+          if (flyTo(w, p, landingBy(w, input), 'player')) events.push({ type: 'takeoff', ...at() });
         } else sit(p);
       }
       break;
@@ -548,16 +642,13 @@ export function stepSail(w: SailWorld, input: SailInput, dt: number): SailEvent[
         const g = p.rounds-- > 0 ? strollSpot(w, p, onMachine(home, 0, 0, 3.4), 0.6, 2.6, input.level) : null;
         if (g) walkTo(p, g);
         else {
-          flyTo(w, p, perch, 'home');
-          events.push({ type: 'takeoff', ...at() });
+          if (flyTo(w, p, perch, 'home')) events.push({ type: 'takeoff', ...at() });
         }
       } else if (input.open && (input.boating ? d >= 2.5 : d > FLY || Math.abs(p.y - player.y) > 1.5)) {
         p.idle = 0;
-        flyTo(w, p, landingBy(w, input), 'player');
-        events.push({ type: 'takeoff', ...at() });
+        if (flyTo(w, p, landingBy(w, input), 'player')) events.push({ type: 'takeoff', ...at() });
       } else if (p.idle > WAIT_SECONDS && !sailCarrying(w)) {
-        goHome(w, p, perch);
-        events.push({ type: 'takeoff', ...at() });
+        if (goHome(w, p, perch)) events.push({ type: 'takeoff', ...at() });
       } else if (!input.boating && d > FOLLOW && p.t > 0.25) {
         if (d < FLY) p.idle = 0;
         walkTo(p, player, true);

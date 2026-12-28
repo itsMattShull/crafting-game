@@ -1,17 +1,21 @@
 /**
- * Where a small pet can walk (sim/pet.ts): round walls and furniture, through doorways, not into water or up cliffs.
- * A grid A* over the area between start and goal, then pulled into straight legs. Pure data and maths.
+ * Where animals can walk (Glimmer, the habitat animals, the Drowned City pair): round walls, machines and scenery, into
+ * buildings only by their doorways, not into water or up cliffs. A grid A* over the area between start and goal, then
+ * pulled into straight legs. Pure data and maths.
  */
 import {
   doorLeafBox,
   footprint,
   isWindow,
+  openingWidth,
+  rotXZ,
   terrainHeight,
   worldBoxes,
   type Door,
   type Structure,
 } from './build';
 import { machineBox, MACHINE_DATA, type Machine } from './machines';
+import { activeZone } from './zone';
 
 export interface NavWorld {
   seed: number;
@@ -23,8 +27,8 @@ export interface NavWorld {
 
 export type Point = [x: number, z: number];
 
-/** Half the pet's width: kept clear of walls and furniture. */
-const BODY = 0.17;
+/** Half an animal's width, kept clear of walls and furniture, unless a search says otherwise. */
+const BODY = 0.22;
 /** Grid cell, metres. Doorways are 2 m, so this finds them easily. */
 const CELL = 0.3;
 /** Steepest ground it walks: height change over half a metre. */
@@ -35,11 +39,30 @@ const LAKE_TOP = -4;
 const DOOR_COST = 4;
 /** Cells a search may open before giving up. */
 const MAX_OPEN = 14000;
+/** How far round the start and goal a search looks, metres. */
+const MARGIN = 9;
+/** Machine parts no taller than this are stepped onto (a low deck). */
+const STEP_OVER = 0.15;
 
-/** Rocks, logs and other props only the renderer knows; the game sets it, tests leave it empty. */
+/** Water the game knows of; a swimmer's search leaves it out. The game sets it, tests leave it empty. */
 let obstacles: (x: number, z: number) => boolean = () => false;
 export function setPetObstacles(fn: (x: number, z: number) => boolean): void {
   obstacles = fn;
+}
+/** Rocks, landmarks and other scenery only the game knows, at height y. Solid to every animal. */
+let scenery: (x: number, y: number, z: number) => boolean = () => false;
+export function setAnimalSolids(fn: (x: number, y: number, z: number) => boolean): void {
+  scenery = fn;
+}
+
+export interface NavOpts {
+  body?: number;
+  margin?: number;
+  maxOpen?: number;
+  /** replaces the ground rules (for one that swims or climbs); `area.solid` still has to be asked */
+  walkable?: (area: NavArea, x: number, z: number) => boolean;
+  /** shut doors do not break a straight leg: they open for it */
+  throughDoors?: boolean;
 }
 
 interface Rect {
@@ -75,35 +98,56 @@ export function floorAt(w: Pick<NavWorld, 'seed' | 'structures'>, x: number, z: 
 export class NavArea {
   private walls: Rect[] = [];
   private shut: { r: Rect; id: number }[] = [];
-  private rooms: Rect[] = [];
+  private rooms: (Rect & { y: number })[] = [];
   private ground: (x: number, z: number) => number;
 
-  constructor(w: NavWorld, area: Rect) {
+  constructor(
+    w: NavWorld,
+    area: Rect,
+    private opts: NavOpts = {},
+  ) {
+    const body = opts.body ?? BODY;
     this.ground = terrainHeight(w);
     const ctx = { structures: w.structures, doors: w.doors };
     for (const s of w.structures) {
       const f = footprint(s);
       if (!touches(f, area)) continue;
-      this.rooms.push(f);
+      this.rooms.push({ ...f, y: s.y });
       // walls and window sills block; floors, roofs and lintels over doorways do not
       for (const b of worldBoxes(s, ctx))
-        if (b.kind === 'wall' || b.kind === 'sill') this.walls.push(rect(b.cx, b.cz, b.hx, b.hz, BODY));
+        if (b.kind === 'wall' || b.kind === 'sill') this.walls.push(rect(b.cx, b.cz, b.hx, b.hz, body));
     }
     for (const d of w.doors) {
       if (isWindow(d) || d.open) continue;
       const b = doorLeafBox(d);
-      this.shut.push({ r: rect(b.cx, b.cz, b.hx, b.hz, BODY), id: d.id });
+      this.shut.push({ r: rect(b.cx, b.cz, b.hx, b.hz, body), id: d.id });
     }
     for (const m of w.machines) {
       const def = MACHINE_DATA[m.type];
       // rugs, wall things and its own nest are walked over or under
       if (def.solid === false) continue;
-      const b = machineBox(m);
-      const r = rect(b.cx, b.cz, b.hx, b.hz, BODY * 0.7);
-      if (touches(r, area)) this.walls.push(r);
+      // open-sided ones (sheds, perches) are only solid where their parts are
+      const parts = def.walls
+        ? def.walls
+            .filter((p) => p[4] > STEP_OVER)
+            .map(([x, z, wide, deep]) => {
+              const [ox, oz] = rotXZ(x, z, m.rot);
+              const swap = m.rot & 1;
+              return {
+                cx: m.x + ox,
+                cz: m.z + oz,
+                hx: (swap ? deep : wide) / 2,
+                hz: (swap ? wide : deep) / 2,
+              };
+            })
+        : [machineBox(m)];
+      for (const b of parts) {
+        const r = rect(b.cx, b.cz, b.hx, b.hz, body * 0.7);
+        if (touches(r, area)) this.walls.push(r);
+      }
     }
     for (const t of w.trees ?? []) {
-      const r = rect(t.x, t.z, 0.25, 0.25, BODY);
+      const r = rect(t.x, t.z, 0.25, 0.25, body);
       if (touches(r, area)) this.walls.push(r);
     }
   }
@@ -114,11 +158,18 @@ export class NavArea {
     return null;
   }
 
+  /** A wall, a machine, a tree or scenery here. */
+  solid(x: number, z: number): boolean {
+    for (const r of this.walls) if (inRect(r, x, z)) return true;
+    return scenery(x, this.rooms.find((r) => inRect(r, x, z))?.y ?? this.ground(x, z), z);
+  }
+
   walkable(x: number, z: number): boolean {
-    for (const r of this.walls) if (inRect(r, x, z)) return false;
+    if (this.opts.walkable) return this.opts.walkable(this, x, z);
+    if (this.solid(x, z)) return false;
     if (this.rooms.some((r) => inRect(r, x, z))) return true;
     const h = this.ground(x, z);
-    if (h < LAKE_TOP + 0.15) return false;
+    if (h < LAKE_TOP + 0.15 && activeZone() === 'basin') return false;
     if (Math.abs(this.ground(x + 0.5, z) - h) > MAX_RISE || Math.abs(this.ground(x, z + 0.5) - h) > MAX_RISE)
       return false;
     return !obstacles(x, z);
@@ -131,29 +182,51 @@ export class NavArea {
     for (let i = 1; i <= n; i++) {
       const x = a[0] + ((b[0] - a[0]) * i) / n;
       const z = a[1] + ((b[1] - a[1]) * i) / n;
-      if (!this.walkable(x, z) || this.doorAt(x, z) !== null) return false;
+      if (!this.walkable(x, z) || (!this.opts.throughDoors && this.doorAt(x, z) !== null)) return false;
     }
     return true;
   }
 }
 
-export function navArea(w: NavWorld, a: Point, b: Point, margin = 9): NavArea {
-  return new NavArea(w, {
-    x0: Math.min(a[0], b[0]) - margin,
-    x1: Math.max(a[0], b[0]) + margin,
-    z0: Math.min(a[1], b[1]) - margin,
-    z1: Math.max(a[1], b[1]) + margin,
-  });
+export function navArea(w: NavWorld, a: Point, b: Point, margin = MARGIN, opts?: NavOpts): NavArea {
+  return new NavArea(
+    w,
+    {
+      x0: Math.min(a[0], b[0]) - margin,
+      x1: Math.max(a[0], b[0]) + margin,
+      z0: Math.min(a[1], b[1]) - margin,
+      z1: Math.max(a[1], b[1]) + margin,
+    },
+    opts,
+  );
+}
+
+/** The nearest clear spot to one that has something built on it. */
+function wayOut(area: NavArea, [x, z]: Point): Point | null {
+  for (let r = 0.15; r <= 3; r += 0.15)
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const at: Point = [x + Math.cos(a) * r, z + Math.sin(a) * r];
+      if (area.walkable(at[0], at[1])) return at;
+    }
+  return null;
 }
 
 /**
  * The legs to walk from `from` to `to` (not including `from`), or null when there is no way. The goal may be inside
- * something (a nest against furniture, the player's feet): the path then ends as near as it can.
+ * something (a nest against furniture, the player's feet): the path then ends as near as it can. A start inside
+ * something (built round it) steps out to the nearest clear spot first.
  */
-export function findPath(w: NavWorld, from: Point, to: Point): Point[] | null {
-  const area = navArea(w, from, to);
+export function findPath(w: NavWorld, from: Point, to: Point, opts: NavOpts = {}): Point[] | null {
+  const margin = opts.margin ?? MARGIN;
+  const area = navArea(w, from, to, margin, opts);
+  if (area.solid(from[0], from[1])) {
+    const out = wayOut(area, from);
+    if (!out) return null;
+    const rest = findPath(w, out, to, opts);
+    return rest ? [out, ...rest] : [out];
+  }
   if (area.clear(from, to)) return [to];
-  const margin = 9;
   const x0 = Math.min(from[0], to[0]) - margin;
   const z0 = Math.min(from[1], to[1]) - margin;
   const nx = Math.ceil((Math.abs(to[0] - from[0]) + margin * 2) / CELL) + 1;
@@ -211,9 +284,10 @@ export function findPath(w: NavWorld, from: Point, to: Point): Point[] | null {
   cost[start] = 0;
   push(estimate(start), start);
   let opened = 0;
+  const reachable = walkable(goal);
   let best = start;
   let bestD = estimate(start);
-  while (heap.length && opened < MAX_OPEN) {
+  while (heap.length && opened < (opts.maxOpen ?? MAX_OPEN)) {
     const i = pop();
     if (done[i]) continue;
     done[i] = 1;
@@ -223,7 +297,8 @@ export function findPath(w: NavWorld, from: Point, to: Point): Point[] | null {
       bestD = d;
       best = i;
     }
-    if (i === goal) break;
+    // (a goal with something on it: beside it will do)
+    if (i === goal || (!reachable && d < 0.5)) break;
     const cx = i % nx;
     const cz = Math.floor(i / nx);
     for (let dz = -1; dz <= 1; dz++)
@@ -260,4 +335,87 @@ export function findPath(w: NavWorld, from: Point, to: Point): Point[] | null {
     i = j + 1;
   }
   return out.length ? out : [from];
+}
+
+/** What a wandering habitat animal asks of the world (render/habitat.ts, coop.ts, puffram.ts). */
+export interface AnimalNav {
+  /** may it stop here? */
+  open(x: number, z: number): boolean;
+  /** is a wall, a machine or scenery here? */
+  solid(x: number, z: number): boolean;
+  indoors(x: number, z: number): boolean;
+  /** height it stands at: a building's floor, else the ground */
+  floor(x: number, z: number): number;
+  /** the legs from one spot to another, or null when there is no way */
+  path(x0: number, z0: number, x1: number, z1: number): Point[] | null;
+}
+
+export function animalNav(
+  world: () => NavWorld,
+  ground: (x: number, z: number) => number,
+  body: number,
+): AnimalNav {
+  const opts: NavOpts = { body, margin: 6, maxOpen: 3000, throughDoors: true };
+  const at = (x: number, z: number) => navArea(world(), [x, z], [x, z], 1, opts);
+  return {
+    open: (x, z) => at(x, z).walkable(x, z),
+    solid: (x, z) => at(x, z).solid(x, z),
+    indoors: (x, z) => !!roomAt(world(), x, z),
+    floor: (x, z) => roomAt(world(), x, z)?.y ?? ground(x, z),
+    path: (x0, z0, x1, z1) => findPath(world(), [x0, z0], [x1, z1], opts),
+  };
+}
+
+/** A walker heading for somewhere that may move: its legs, kept between steps. */
+export interface Route {
+  path?: Point[];
+  goal?: Point;
+  /** seconds before it may look for another way, having just looked */
+  think?: number;
+}
+
+/** The next point to make for on the way from `from` to `to`, or null when there is no way. */
+export function waypoint(
+  w: NavWorld,
+  route: Route,
+  from: Point,
+  to: Point,
+  dt: number,
+  opts: NavOpts,
+): Point | null {
+  route.think = Math.max(0, (route.think ?? 0) - dt);
+  while (route.path?.length && Math.hypot(route.path[0][0] - from[0], route.path[0][1] - from[1]) < 0.15)
+    route.path.shift();
+  const moved = !route.goal || Math.hypot(route.goal[0] - to[0], route.goal[1] - to[1]) > 0.7;
+  if ((!route.path?.length || moved) && !route.think) {
+    const path = findPath(w, from, to, opts);
+    route.goal = [to[0], to[1]];
+    route.think = path ? 0.4 : 1.5;
+    route.path = path ?? undefined;
+  }
+  return route.path?.[0] ?? null;
+}
+
+/** Is one going this way about to walk through the doorway of this door? */
+export function headingThrough(d: Door, from: Point, legs: readonly Point[]): boolean {
+  if (isWindow(d)) return false;
+  // across the wall (u) and along it (v)
+  const local = ([x, z]: Point) => (d.rot === 0 ? [z - d.z, x - d.x] : [x - d.x, z - d.z]);
+  let a = local(from);
+  for (const leg of legs) {
+    const b = local(leg);
+    if (a[0] * b[0] <= 0 && a[0] !== b[0]) {
+      const v = a[1] + ((b[1] - a[1]) * a[0]) / (a[0] - b[0]);
+      if (Math.abs(v) < openingWidth(d) / 2) return true;
+    }
+    a = b;
+  }
+  return false;
+}
+
+/** An animal as a door sees it: where it is, and the legs it still means to walk. */
+export interface Walker {
+  x: number;
+  z: number;
+  legs: Point[];
 }

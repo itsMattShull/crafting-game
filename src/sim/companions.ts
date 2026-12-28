@@ -6,7 +6,8 @@
 import { MACHINE_DATA, type MachineDef } from './machine-defs';
 import { insideShell, nearbyShells, type Shell } from './drowned-city';
 import { deckAt } from './floating';
-import { footprint, rotXZ, type Structure } from './build';
+import { footprint, rotXZ, type Door, type Structure } from './build';
+import { roomAt } from './petnav';
 import { heightAt } from './terrain';
 import type { Machine, MachineType } from './machines';
 
@@ -29,6 +30,8 @@ export interface CompanionWorld {
   seed: number;
   structures: Structure[];
   decks?: Machine[];
+  doors: Door[];
+  machines: Machine[];
 }
 
 /** The city building under (x, z), if any. */
@@ -41,6 +44,15 @@ export function shellAt(x: number, z: number, seed: number): Shell | null {
     if (Math.abs(dx * c - dz * n) < s.w / 2 && Math.abs(dx * n + dz * c) < s.d / 2) return s;
   }
   return null;
+}
+
+/**
+ * What one going on foot at height `y` stands on: inside a building (in by its doorway; its walls are sim/petnav.ts's
+ * business) that is the floor, anywhere else whatever surfaceAt says.
+ */
+export function walkSurface(w: CompanionWorld, x: number, z: number, y: number) {
+  const room = roomAt(w, x, z);
+  return room && y < room.y + 1.6 ? { y: room.y, solid: false, deck: false } : surfaceAt(w, x, z);
 }
 
 /** What is highest under (x, z): the ground or lakebed, a city roof, a Float Deck, or a building the player put up. */

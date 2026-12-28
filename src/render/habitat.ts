@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { AnimalNav, Point, Walker } from '../sim/petnav';
 import { HABITAT_RADIUS } from '../sim/production';
 import {
   Creature,
@@ -117,6 +118,10 @@ interface Hopper {
   wait: number;
   act: Act;
   path: Path | null;
+  /** corners still to turn after this path, on the way round something */
+  legs: Point[];
+  /** seconds before it looks for a way again, having found none */
+  think: number;
   /** where to go after this path (a chain: porch then bed, porch then out) */
   then: { x: number; z: number; sleep: boolean } | null;
   home: boolean;
@@ -148,11 +153,8 @@ export class HabitatFx {
   private live = new Map<number, Live>();
   private sounds: HopperSound[] = [];
 
-  constructor(
-    private ground: (x: number, z: number) => number,
-    /** water, buildings or machines in the way */
-    private blocked: (x: number, y: number, z: number) => boolean,
-  ) {
+  /** `nav` knows what is solid, so they go round it and into buildings only by the doorways */
+  constructor(private nav: AnimalNav) {
     this.group.name = 'habitat-hoppers';
   }
 
@@ -188,7 +190,8 @@ export class HabitatFx {
     else {
       const a = rand() * Math.PI * 2;
       const d = 3 + rand() * (HABITAT_RADIUS * 0.6);
-      [x, z] = this.pick(v, v.x + Math.cos(a) * d, v.z + Math.sin(a) * d, rand);
+      // never starting out shut in a building
+      [x, z] = this.pick(v, v.x + Math.cos(a) * d, v.z + Math.sin(a) * d, rand, true);
     }
     const h: Hopper = {
       i,
@@ -196,11 +199,13 @@ export class HabitatFx {
       state: 'idle',
       x,
       z,
-      y: this.ground(x, z),
+      y: this.nav.floor(x, z),
       yaw: rand() * Math.PI * 2,
       wait: 1 + rand() * 3,
       act: 'sit',
       path: null,
+      legs: [],
+      think: 0,
       then: null,
       home: false,
       thumps: [],
@@ -218,14 +223,14 @@ export class HabitatFx {
     body.play('sit', { at: rand() * body.duration('sit') });
     if (fresh) {
       const [px, pz] = this.toWorld(v, PORCH);
-      this.go(h, px, pz, 1);
+      this.go(h, px, pz, 1, true);
     }
     this.group.add(body.root);
     return h;
   }
 
   /** Nearest open spot to (x, z) inside the radius: falls back to the Habitat's porch. */
-  private pick(v: HabitatView, x: number, z: number, rand: () => number): [number, number] {
+  private pick(v: HabitatView, x: number, z: number, rand: () => number, outdoors = false): [number, number] {
     for (let t = 0; t < 8; t++) {
       const dx = x - v.x;
       const dz = z - v.z;
@@ -234,7 +239,8 @@ export class HabitatFx {
         x = v.x + (dx / d) * (HABITAT_RADIUS - 1 - rand() * 3);
         z = v.z + (dz / d) * (HABITAT_RADIUS - 1 - rand() * 3);
       }
-      const ok = Math.hypot(x - v.x, z - v.z) > 2.2 && !this.blocked(x, this.ground(x, z), z);
+      const ok =
+        Math.hypot(x - v.x, z - v.z) > 2.2 && this.nav.open(x, z) && !(outdoors && this.nav.indoors(x, z));
       if (ok) return [x, z];
       x += (rand() - 0.5) * 4;
       z += (rand() - 0.5) * 4;
@@ -251,7 +257,7 @@ export class HabitatFx {
       const x = h.x + Math.cos(a) * d;
       const z = h.z + Math.sin(a) * d;
       if (Math.hypot(x - v.x, z - v.z) > HABITAT_RADIUS - 1 || Math.hypot(x - v.x, z - v.z) < 2.2) continue;
-      if (this.blocked(x, this.ground(x, z), z)) continue;
+      if (!this.nav.open(x, z)) continue;
       best = [x, z];
       if (v.grass.some((g) => Math.hypot(g.x - x, g.z - z) < g.r)) return best;
     }
@@ -261,9 +267,26 @@ export class HabitatFx {
     return this.pick(v, g ? g.x : v.x, g ? g.z : v.z + 4, h.rand);
   }
 
-  private go(h: Hopper, x: number, z: number, speed: number) {
+  /**
+   * Set off for (x, z), round whatever is in the way. `direct` is for the few steps about its own burrow. False when
+   * there is no way there.
+   */
+  private go(h: Hopper, x: number, z: number, speed: number, direct = false): boolean {
+    if (Math.hypot(x - h.x, z - h.z) < 0.05) return true;
+    const legs: Point[] | null = direct ? [[x, z]] : this.nav.path(h.x, h.z, x, z);
+    if (!legs) {
+      h.think = 1.5;
+      return false;
+    }
+    h.legs = legs;
+    this.leg(h, speed);
+    return true;
+  }
+
+  /** The next straight run of leaps. */
+  private leg(h: Hopper, speed: number) {
+    const [x, z] = h.legs.shift()!;
     const d = Math.hypot(x - h.x, z - h.z);
-    if (d < 0.05) return;
     const bolting = speed > 1;
     // facing well away from where it is going: one leap on the spot to come round first
     const pre = !bolting && Math.abs(angleTo(h.yaw, Math.atan2(x - h.x, z - h.z))) > 1.1 ? 1 : 0;
@@ -281,6 +304,7 @@ export class HabitatFx {
     h.state = 'idle';
     h.act = what;
     h.path = null;
+    h.legs.length = 0;
     h.thumps.length = 0;
     if (LOOPS.has(what)) {
       h.body.play(what, { fade: 0.3 });
@@ -304,6 +328,8 @@ export class HabitatFx {
 
   private watch(h: Hopper, seconds: number) {
     h.state = 'look';
+    h.path = null;
+    h.legs.length = 0;
     h.thumps.length = 0;
     h.body.play('look', { fade: 0.3 });
     h.wait = seconds;
@@ -363,21 +389,23 @@ export class HabitatFx {
     const pd = Math.hypot(player.x - h.x, player.z - h.z);
     const bed = BEDS[h.i % BEDS.length];
     const was = h.yaw;
+    h.think = Math.max(0, h.think - dt);
     // ---- decide
     if (night && !h.home && h.state !== 'hop' && h.rand() < dt * 0.25) {
-      // bed time: hop to the porch, then onto the straw
+      // bed time: hop to the porch, then onto the straw (with no way there just now, it tries again later)
       const [px, pz] = this.toWorld(v, PORCH);
       const [bx, bz] = this.toWorld(v, bed.p);
-      h.home = true;
-      h.then = { x: bx, z: bz, sleep: true };
-      this.go(h, px, pz, 1);
+      if (this.go(h, px, pz, 1)) {
+        h.home = true;
+        h.then = { x: bx, z: bz, sleep: true };
+      }
     } else if (!night && h.home && h.state === 'sleep' && h.rand() < dt * 0.2) {
       // morning: wake with a long stretch; it hops out when that is done
       h.home = false;
       this.doAct(h, 'stretch');
     } else if (!h.home && h.state !== 'sleep') {
       const scared = pd < SCARE_RANGE || (pd < 5 && playerSpeed > 4.5);
-      if (scared && !(h.state === 'hop' && h.path && h.path.speed > 1)) {
+      if (scared && h.think <= 0 && !(h.state === 'hop' && h.path && h.path.speed > 1)) {
         // scatter: bound away from the player, keeping inside the range
         const ax = (h.x - player.x) / Math.max(0.1, pd);
         const az = (h.z - player.z) / Math.max(0.1, pd);
@@ -389,7 +417,7 @@ export class HabitatFx {
           h.rand,
         );
         h.then = null;
-        this.go(h, x, z, FLEE_SPEED);
+        if (!this.go(h, x, z, FLEE_SPEED)) this.watch(h, 1.5);
         this.chirp(h, pd, 0.6);
         this.alarm(h, others);
       } else if (h.state === 'idle' && h.act !== 'thump' && pd < LOOK_RANGE && h.rand() < dt * 0.7) {
@@ -422,13 +450,13 @@ export class HabitatFx {
           const [x, z] = this.nextSpot(v, h);
           const [px, pz] = this.toWorld(v, PORCH);
           h.then = { x, z, sleep: false };
-          this.go(h, px, pz, 1);
+          this.go(h, px, pz, 1, true);
         } else if (h.act === 'groom' && h.rand() < 0.4) this.doAct(h, 'shake');
         else if (h.act === 'dig' && h.rand() < 0.5) this.doAct(h, 'sniff');
         else if (h.rand() < 0.7) this.doAct(h);
         else {
           const [x, z] = this.nextSpot(v, h);
-          this.go(h, x, z, 1);
+          if (!this.go(h, x, z, 1)) this.doAct(h);
         }
       }
       h.chirp -= dt;
@@ -471,9 +499,11 @@ export class HabitatFx {
       h.yaw += clamp(angleTo(h.yaw, Math.atan2(p.bx - p.ax, p.bz - p.az)), dt * (bolting ? 12 : 7));
     if (k < total) return;
     h.path = null;
+    if (h.legs.length) return this.leg(h, p.speed);
     const next = h.then;
     h.then = null;
-    if (next) this.go(h, next.x, next.z, next.sleep ? 0.8 : 1);
+    // porch to straw is a step or two, straight; porch to grass goes round what it must
+    if (next) this.go(h, next.x, next.z, next.sleep ? 0.8 : 1, next.sleep);
     // no next leg: settle down (asleep on the straw when it came home)
     if (!h.path) {
       if (h.home) this.sleep(h, v, bed);
@@ -493,10 +523,10 @@ export class HabitatFx {
   ) {
     const [bx, bz] = this.toWorld(v, bed.p);
     const onStraw = h.state !== 'hop' && Math.hypot(h.x - bx, h.z - bz) < 0.1;
-    const gy = this.ground(h.x, h.z);
+    const gy = this.nav.floor(h.x, h.z);
     const pad = nearPad(v, h.x, h.z);
     h.y = onStraw ? Math.max(gy, v.y + bed.y) : pad ? Math.max(gy, v.y + 0.06) : gy;
-    const tilt = pad ? [0, 0] : groundTilt(this.ground, h.x, h.z, h.yaw, 0.32, 0.18);
+    const tilt = pad ? [0, 0] : groundTilt((x, z) => this.nav.floor(x, z), h.x, h.z, h.yaw, 0.32, 0.18);
     const ease = Math.min(1, dt * 8);
     h.pitch += (tilt[0] - h.pitch) * ease;
     h.roll += (tilt[1] - h.roll) * ease;
@@ -546,6 +576,7 @@ export class HabitatFx {
     h.yaw = bed.r + (v.rot * Math.PI) / 2;
     h.state = 'sleep';
     h.path = null;
+    h.legs.length = 0;
     h.body.play('sleep', { fade: 1.1, at: h.rand() * h.body.duration('sleep') });
   }
 
@@ -555,6 +586,15 @@ export class HabitatFx {
   }
   private thud(h: Hopper, dist: number) {
     if (dist < 9) this.sounds.push({ id: 'hopper-hop', pos: [h.x, h.y, h.z], dist });
+  }
+
+  /** The ones on the move, for the doors. */
+  walkers(): Walker[] {
+    const out: Walker[] = [];
+    for (const L of this.live.values())
+      for (const h of L.hoppers)
+        out.push({ x: h.x, z: h.z, legs: h.path ? [[h.path.bx, h.path.bz], ...h.legs] : [] });
+    return out;
   }
 
   /** Where each hopper is and what it is doing (for tests and the debug view). */
