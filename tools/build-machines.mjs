@@ -233,6 +233,8 @@ const glbs = fs
   .filter((f) => f.endsWith('.glb'))
   .map((f) => path.join(dst, f));
 execFileSync('python', [path.join(root, 'tools', 'shrink_glb_textures.py'), ...glbs], { stdio: 'inherit' });
+// faces the kit left at the same depth flicker in game (needs the --no-save packages in its header)
+execFileSync(process.execPath, [path.join(root, 'tools', 'fix_coplanar.mjs')], { stdio: 'inherit' });
 const total = fs.readdirSync(dst).reduce((s, f) => s + fs.statSync(path.join(dst, f)).size, 0);
 console.log(
   `${MACHINES.length} machines, ${EXTRA_GLBS.length} crop/food models, ${(total / 1048576).toFixed(1)} MB`,

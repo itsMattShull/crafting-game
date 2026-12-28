@@ -127,11 +127,11 @@ def _bed(K, n, cx, cy, w, d, h, frame="panel", soilz=None):
     """A raised bed: walls, rim and soil; returns the soil top height."""
     K.box(f"{n}_wall", (w, d, h), (cx, cy, h / 2), frame, 0.03)
     K.box(f"{n}_rim", (w + 0.03, d + 0.03, 0.04), (cx, cy, h), "brass" if frame == "panel" else "dark", 0.015)
-    K.box(f"{n}_soil", (w - 0.12, d - 0.12, 0.05), (cx, cy, h - 0.005), "soil", 0.015)
+    K.box(f"{n}_soil", (w - 0.12, d - 0.12, 0.05), (cx, cy, h + 0.005), "soil", 0.015)  # 1 cm proud of the rim: level with it, the two flicker
     for k in range(5):
         a = k * 1.7
-        K.sph(f"{n}_clod{k}", 0.025, (cx + math.cos(a) * w * 0.3, cy + math.sin(a) * d * 0.28, h + 0.015), "soil", 6)
-    return h + 0.02
+        K.sph(f"{n}_clod{k}", 0.025, (cx + math.cos(a) * w * 0.3, cy + math.sin(a) * d * 0.28, h + 0.025), "soil", 6)
+    return h + 0.03
 
 
 def _m_grow_cell_mk2(K):
@@ -140,7 +140,7 @@ def _m_grow_cell_mk2(K):
     for i, x in enumerate((-0.66, 0.66)):
         K.box(f"trough{i}", (1.24, D - 0.1, 0.5), (x, 0, 0.37), "panel", 0.06)
         K.box(f"trough_rim{i}", (1.27, D + 0.02, 0.06), (x, 0, 0.64), "brass", 0.025)
-        K.box(f"soil{i}", (1.08, D - 0.25, 0.06), (x, 0, 0.64), "soil", 0.02)
+        K.box(f"soil{i}", (1.08, D - 0.25, 0.06), (x, 0, 0.65), "soil", 0.02)
         K.vent(f"vent{i}", (x - 0.3, -D / 2, 0.42), 0.36, 0.2, 5)
         K.box(f"scr_p{i}", (0.28, 0.02, 0.2), (x + 0.3, -D / 2, 0.42), "dark", 0.015)
         K.box(f"scr{i}", (0.23, 0.012, 0.15), (x + 0.3, -D / 2 - 0.012, 0.42), "screen", 0.006)

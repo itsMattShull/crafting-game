@@ -33,7 +33,7 @@ export const loadCropModel = (name: string) => {
 };
 
 /** Soil-bed layout in Grow Cell model space (metres): top of the soil and where the plants stand. */
-const BED_Y = 0.67;
+const BED_Y = 0.68;
 const SLOTS: Record<CropKind, [number, number][]> = {
   berry: [
     [-0.4, -0.05],
@@ -76,7 +76,7 @@ const LAYOUT: Record<string, { y: number; beds: [number, number][]; scale: numbe
     scale: 0.82,
   },
   farm_plot: {
-    y: 0.44,
+    y: 0.45,
     beds: [
       [-0.82, 0.68],
       [0.82, 0.68],
