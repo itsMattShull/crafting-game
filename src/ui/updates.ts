@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The Assembler now reaches much further: it takes materials from Storage lockers and Extractors within about 3 m of it, four times the area it covered before.',
   'The construction menu (Q) no longer lists things that unlock in a zone you have not been to yet.',
   'Restoring is faster again: every machine that adds Air, Water, Soil or Life, Extractors included, now adds twice as much as before.',
   'Restoring goes faster: every machine that adds Air, Water, Soil or Life now adds twice as much, and Extractors add a little Soil while they dig.',

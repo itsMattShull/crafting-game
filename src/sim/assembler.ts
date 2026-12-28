@@ -1,7 +1,7 @@
 /**
  * The Assembler (Matt, 2026-12-24): a hands-free Workbench. The player picks one part; whenever its materials are in
  * reach it makes one every ASSEMBLER_SECONDS into its own slots. Materials come out of Extractors and Storage
- * lockers standing within one locker of it. When its slots are full it stops, using nothing up, until the player
+ * lockers standing within ASSEMBLER_REACH of it (sim/nearby.ts). When its slots are full it stops, using nothing up, until the player
  * takes something out: it never puts what it makes into lockers.
  *
  * Materials are taken when an item is finished, not when it is started, so nothing is lost if the machine is moved

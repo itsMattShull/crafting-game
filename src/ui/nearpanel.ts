@@ -1,7 +1,7 @@
 /**
  * The "Nearby storage" column of a machine screen: everything in the Storage lockers standing next to the machine,
  * added up by item (one tile per item with its count), and a line per linked locker. With no locker linked it says
- * how to link one. See sim/nearby.ts for the one-locker-wide rule.
+ * how to link one. See sim/nearby.ts for how far each machine reaches.
  */
 import { tagSlot } from './drag';
 import { slotEl, type Tip } from './slots';
@@ -26,12 +26,14 @@ export function nearPanel(root: HTMLElement, tip: Tip) {
   return {
     render(info: NearInfo, extra: string, onClick?: (id: string) => void) {
       const n = info.lockers.length;
+      // the Assembler reaches further than "next to"
+      const beside = info.extractors ? 'near' : 'next to';
       const where = info.extractors ? 'Extractor or Storage locker' : 'Storage locker';
       sub.textContent = n
         ? info.extractors
-          ? `Drawn from ${n} machine${n > 1 ? 's' : ''} next to ${info.machine}`
+          ? `Drawn from ${n} machine${n > 1 ? 's' : ''} ${beside} ${info.machine}`
           : `${n} Storage locker${n > 1 ? 's' : ''} next to ${info.machine}`
-        : `No ${where} next to ${info.machine}`;
+        : `No ${where} ${beside} ${info.machine}`;
       grid.innerHTML = '';
       const ids = Object.keys(info.items).filter((k) => info.items[k] > 0);
       // with a click action the tiles can also be dragged into the machine (as inv 'near', by item)
@@ -42,11 +44,11 @@ export function nearPanel(root: HTMLElement, tip: Tip) {
       grid.hidden = ids.length === 0;
       empty.textContent = !n
         ? info.extractors
-          ? `Place a Storage locker or an Extractor within one locker's width of ${info.machine} and it takes what it needs from it. Lockers have to be on the same side of any wall; an Extractor can stand right outside.`
+          ? `Place a Storage locker or an Extractor within 3 m of ${info.machine} and it takes what it needs from it. Lockers have to be on the same side of any wall; an Extractor can stand right outside.`
           : `Place a Storage locker within one locker's width of ${info.machine} and it can use what is inside. Both have to be indoors, or both outdoors.`
         : ids.length
           ? ''
-          : `The ${info.extractors ? 'machines' : 'lockers'} next to it are empty.`;
+          : `The ${info.extractors ? 'machines' : 'lockers'} ${beside} it are empty.`;
       list.innerHTML = info.lockers
         .map((l) => `<li><span>${l.label}</span><i>${l.used} / ${l.slots} slots</i></li>`)
         .join('');

@@ -3,7 +3,7 @@ import { applyCommand, createWorld, stepWorld, type WorldState } from '../src/si
 import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from '../src/sim/assembler';
 import { ASSEMBLER_SLOTS } from '../src/sim/production';
 import { MACHINE_DATA, machineBox, type Machine } from '../src/sim/machines';
-import { NEARBY_REACH } from '../src/sim/nearby';
+import { ASSEMBLER_REACH } from '../src/sim/nearby';
 import { cacheSites } from '../src/sim/caches';
 import { LANDMARKS } from '../src/sim/landmark-data';
 import { SCAN_RANGE, SCAN_SECONDS, cacheRevealed, scanReport } from '../src/sim/scanner';
@@ -84,7 +84,7 @@ describe('Assembler', () => {
     const w = createWorld(SEED);
     power(w);
     const a = put(w, 'assembler', 0, 0);
-    const far = right(w, a, 'extractor', NEARBY_REACH + 0.4);
+    const far = right(w, a, 'extractor', ASSEMBLER_REACH + 0.4);
     w.containers[`machine:${far.id}`] = { water_crystal: 4 };
     applyCommand(w, { type: 'setAssembler', id: a.id, item: 'water_flask' });
     expect(state(w, a)).toMatchObject({ kind: 'missing', sources: 0 });

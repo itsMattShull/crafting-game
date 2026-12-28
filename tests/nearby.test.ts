@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand, createWorld, linkedStorage, nearbyItems, type WorldState } from '../src/sim/world';
 import { CROP_STAGE_SECONDS, MACHINE_DATA, machineBox, type Machine } from '../src/sim/machines';
-import { NEARBY_REACH, boxGap, linked, nearbyStorage, servedBy } from '../src/sim/nearby';
+import {
+  ASSEMBLER_REACH,
+  NEARBY_REACH,
+  boxGap,
+  linked,
+  nearbyStorage,
+  reachOf,
+  servedBy,
+} from '../src/sim/nearby';
 import { footprint, type Structure } from '../src/sim/build';
 import { inventorySlots } from '../src/sim/survival';
 
@@ -34,6 +42,20 @@ describe('nearby storage links', () => {
     expect(linkedStorage(w, bench.id).map((m) => m.id)).toEqual([near.id, edge.id]);
     expect(servedBy(far, w.machines, w.structures)).toEqual([]);
     expect(servedBy(near, w.machines, w.structures).map((m) => m.id)).toEqual([bench.id]);
+  });
+  it('the Assembler reaches four times the area, and only the Assembler', () => {
+    const w = createWorld(7);
+    const a = put(w, 'assembler', 0, 0);
+    const { w: wide, d: deep } = MACHINE_DATA.assembler;
+    const area = (r: number) => wide * deep + 2 * r * (wide + deep) + Math.PI * r * r;
+    expect(area(ASSEMBLER_REACH) / area(NEARBY_REACH)).toBeCloseTo(4, 1);
+    const edge = lockerRight(w, a, ASSEMBLER_REACH - 0.01);
+    const far = lockerRight(w, a, ASSEMBLER_REACH + 0.3);
+    expect(linkedStorage(w, a.id).map((m) => m.id)).toEqual([edge.id]);
+    expect(servedBy(edge, w.machines, w.structures).map((m) => m.id)).toEqual([a.id]);
+    expect(servedBy(far, w.machines, w.structures)).toEqual([]);
+    for (const t of ['workbench', 'compost_bin', 'grow_cell'])
+      expect(reachOf({ type: t })).toBe(NEARBY_REACH);
   });
   it('only machines that take materials use nearby storage', () => {
     const w = createWorld(7);
