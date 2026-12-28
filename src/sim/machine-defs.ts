@@ -263,6 +263,9 @@ function built(
   return { glb, family, level, label, category, w, d, h, cx, cz, tris: 20000, clips, emitters: [], ...extra };
 }
 
+// Storage level III: a slim column, much smaller on the floor than level II (Matt, 2026-12-28): art/tools/mach_storage.py
+out.storage_3 = built('mach_storage_3', 'storage', 3, 'Storage', 'logistics', [0.8, 0.66, 1.878, 0, 0], []);
+
 // ---- the Drowned City (Matt approved the plan, 2026-12-26): art/tools/mach_drowned.py ----
 // the Tide Wheel is the Hydro Wheel already modelled, floating
 out.tide_wheel = { ...out.hydro_wheel, family: 'tide_wheel', label: 'Tide Wheel', level: 0 };
@@ -394,6 +397,7 @@ function after(base: string, id: string): void {
   for (const k of Object.keys(out)) delete out[k];
   Object.assign(out, Object.fromEntries(entries));
 }
+after('storage_2', 'storage_3');
 after('grass_4', 'grass_5');
 after('flower_4', 'flower_5');
 after('algae_tower', 'algae_tower_2');

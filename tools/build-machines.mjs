@@ -23,7 +23,8 @@ const add = (id, label, category, family = id, level = 0, glb = `mach_${id}`) =>
   MACHINES.push({ id, glb, family, level, label, category });
 for (let l = 1; l <= 4; l++) add(`grass_${l}`, 'Grass Spreader', 'terraform', 'grass', l);
 for (let l = 1; l <= 4; l++) add(`flower_${l}`, 'Flower Bloomer', 'terraform', 'flower', l);
-for (let l = 1; l <= 3; l++) add(`storage_${l}`, 'Storage', 'logistics', 'storage', l);
+// Storage level III is built by art/tools/mach_storage.py and defined in src/sim/machine-defs.ts
+for (let l = 1; l <= 2; l++) add(`storage_${l}`, 'Storage', 'logistics', 'storage', l);
 add('solar_panel', 'Solar Panel', 'power');
 add('solar_cell_array', 'Solar Cell Array', 'power');
 add('wind_turbine', 'Wind Turbine', 'power');
