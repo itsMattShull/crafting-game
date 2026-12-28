@@ -1,8 +1,8 @@
 /**
  * The Vitality Index (Vi): how alive a zone is. Each zone has its own, counted from 0 (Matt, 2026-12-25). Vi is the sum of four factors, air, water, soil and life,
  * and each grows only from working machines (Matt, 2026-12-17: progress comes from what the player builds, not
- * from time). Rates are tuned so a full zone restore takes roughly 9 to 14 hours of building (doubled, Matt,
- * 2026-12-27): early machines add a Vi or two per second, the biggest terraformers a few dozen.
+ * from time). A full zone restore takes about 9 hours with a machine built every 9 minutes (rates doubled twice,
+ * Matt, 2026-12-27): early machines add a few Vi per second, the biggest terraformers over a hundred.
  */
 import { MACHINE_DATA } from './machine-defs';
 import type { Machine } from './machines';
@@ -27,32 +27,32 @@ export const VISUAL_POWER = 0.4;
 type Rates = Partial<Factors>;
 /** Vi per second a working machine adds to each factor, by family and level (index = level - 1). */
 const FAMILY_RATES: Record<string, Rates[]> = {
-  grass: [{ soil: 1 }, { soil: 2.2 }, { soil: 4.4 }, { soil: 8 }, { soil: 12 }],
-  flower: [{ life: 1.8 }, { life: 4 }, { life: 7.6 }, { life: 13 }, { life: 20 }],
+  grass: [{ soil: 2 }, { soil: 4.4 }, { soil: 8.8 }, { soil: 16 }, { soil: 24 }],
+  flower: [{ life: 3.6 }, { life: 8 }, { life: 15.2 }, { life: 26 }, { life: 40 }],
   // the Drowned City: pumping the flood away
   drain_pump: [
-    { water: 4.8, soil: 2.4 },
-    { water: 7.2, soil: 3.6 },
+    { water: 9.6, soil: 4.8 },
+    { water: 14.4, soil: 7.2 },
   ],
   // turning the ground over as it digs
-  extractor: [{ soil: 0.6 }, { soil: 1.2 }, { soil: 2.4 }],
-  breather: [{ air: 1.6 }],
-  water_condenser: [{ water: 1.2 }],
-  well_pump: [{ water: 3.6 }],
+  extractor: [{ soil: 1.2 }, { soil: 2.4 }, { soil: 4.8 }],
+  breather: [{ air: 3.2 }],
+  water_condenser: [{ water: 2.4 }],
+  well_pump: [{ water: 7.2 }],
   // Frost Spine: melts the snow beside a heater
-  melt_tower: [{ water: 8 }],
-  compost_bin: [{ soil: 0.4 }],
-  grow_cell: [{ life: 0.6 }],
-  grow_cell_mk2: [{ life: 1.6 }],
-  farm_plot: [{ life: 3.2 }],
-  algae_tower: [{ air: 4.8 }, { air: 7.2 }],
-  fungal_bed: [{ soil: 3.6, life: 1.2 }],
-  sapling_nursery: [{ life: 4.8, air: 3.2 }],
-  pollinator_hive: [{ life: 10 }],
-  animal_habitat: [{ life: 6 }, { life: 10 }, { life: 8 }, { life: 14 }, { life: 12 }, { life: 12 }],
-  mineral_spreader: [{ soil: 6.4 }],
-  cloud_seeder: [{ water: 18 }],
-  weather_engine: [{ water: 32, air: 32 }],
+  melt_tower: [{ water: 16 }],
+  compost_bin: [{ soil: 0.8 }],
+  grow_cell: [{ life: 1.2 }],
+  grow_cell_mk2: [{ life: 3.2 }],
+  farm_plot: [{ life: 6.4 }],
+  algae_tower: [{ air: 9.6 }, { air: 14.4 }],
+  fungal_bed: [{ soil: 7.2, life: 2.4 }],
+  sapling_nursery: [{ life: 9.6, air: 6.4 }],
+  pollinator_hive: [{ life: 20 }],
+  animal_habitat: [{ life: 12 }, { life: 20 }, { life: 16 }, { life: 28 }, { life: 24 }, { life: 24 }],
+  mineral_spreader: [{ soil: 12.8 }],
+  cloud_seeder: [{ water: 36 }],
+  weather_engine: [{ water: 64, air: 64 }],
 };
 
 /** What one working machine of this type adds per second. Empty for machines that do not restore anything. */

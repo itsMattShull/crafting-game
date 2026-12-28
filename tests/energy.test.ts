@@ -64,8 +64,8 @@ describe('Vi from factors', () => {
     place(w, 'breather', 0, 0);
     place(w, 'grass_1', 8, 0);
     run(w, 10);
-    expect(w.factors!.air).toBeCloseTo(16, 0);
-    expect(w.factors!.soil).toBeCloseTo(10, 0);
+    expect(w.factors!.air).toBeCloseTo(32, 0);
+    expect(w.factors!.soil).toBeCloseTo(20, 0);
     expect(w.factors!.water).toBe(0);
     expect(w.terraform).toBeCloseTo(terraformFromVi(worldVi(w)), 6);
     expect(terraformFromVi(BASIN_VI)).toBe(1);
@@ -87,7 +87,7 @@ describe('Extractor', () => {
     expect(w.factors!.soil).toBe(0);
     place(w, 'solar_panel', -8, 0);
     run(w, 10);
-    expect(w.factors!.soil).toBeCloseTo(6, 0);
+    expect(w.factors!.soil).toBeCloseTo(12, 0);
   });
 
   it('digs basic resources into its slots while powered, and only gives', () => {
