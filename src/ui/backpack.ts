@@ -4,6 +4,7 @@ import { inventorySlots, isConsumable, type PlayerState } from '../sim/survival'
 import { GEAR_RECIPES, MAX_STACK, TOOLS, TOOL_RECIPES, type ToolId } from '../sim/items';
 import { itemMeta } from './itemmeta';
 import { iconHtml, makeTip, slotEl } from './slots';
+import { costHtml } from './recipetile';
 import { slotDrag, tagSlot, type DragRef } from './drag';
 import type { Slot } from '../sim/layout';
 import { closeMenu, openMenu } from './uistate';
@@ -20,6 +21,13 @@ import { ZONE_IDS, activeZone } from '../sim/zone';
 import { showFaintly } from './prepaint';
 
 export const STACK = MAX_STACK;
+
+const LOG_ART =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z" fill="#e9d6aa" fill-opacity=".25" stroke="#e9d6aa" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 11h7M9 14.5h7M9 18h4" stroke="#e9d6aa" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const NOTE_ART =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v12H3z" fill="#e9d6aa" fill-opacity=".25" stroke="#e9d6aa" stroke-width="1.6" stroke-linejoin="round"/><path d="m3 7 9 7 9-7" fill="none" stroke="#e9d6aa" stroke-width="1.6"/></svg>';
+const KEY_ART =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="12" r="4" fill="none" stroke="#f0c27a" stroke-width="2.2"/><path d="M11 12h10M17 12v4M21 12v3" stroke="#f0c27a" stroke-width="2.2" stroke-linecap="round"/></svg>';
 
 export interface BackpackHooks {
   items(): Record<string, number>;
@@ -102,6 +110,21 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
   const tip = makeTip(root.querySelector<HTMLElement>('.bp-frame')!);
   const craftList = root.querySelector<HTMLElement>('.bp-craft-list')!;
   const logList = root.querySelector<HTMLElement>('.bp-logs')!;
+  /** A Warden log, the crate note or the Warden Key, as a small picture named on hover. */
+  function logTile(cls: string, art: string, title: string, about: string, read?: () => void) {
+    const b = document.createElement(read ? 'button' : 'span');
+    b.className = `bp-log${cls}`;
+    b.innerHTML = art;
+    b.setAttribute('aria-label', title);
+    hover(b, `<h3>${title}</h3><p>${about}</p>`);
+    if (read)
+      b.addEventListener('click', () => {
+        tip.hide();
+        api.close();
+        read();
+      });
+    logList.appendChild(b);
+  }
   function renderLogs() {
     const found = hooks.logs();
     const zone = activeZone();
@@ -112,39 +135,61 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
       .filter((l) => found.includes(l.id));
     logList.innerHTML = `<span class="bp-logs-h">Warden logs <b>${foundIn(found, zone)} / ${LOG_COUNT}</b></span>`;
     if (hooks.hasCrateNote()) {
-      const note = document.createElement('button');
-      note.className = 'bp-log';
-      note.textContent = zone === 'drowned' ? DROWNED_ARRIVAL_NOTE.title : FROST_ARRIVAL_NOTE.title;
-      note.title = 'The note from the arrival crate. Click to read';
-      note.addEventListener('click', () => {
-        api.close();
-        hooks.readCrateNote();
-      });
-      logList.appendChild(note);
+      const title = zone === 'drowned' ? DROWNED_ARRIVAL_NOTE.title : FROST_ARRIVAL_NOTE.title;
+      logTile(' note', NOTE_ART, title, 'The note from the arrival crate. Click to read', () =>
+        hooks.readCrateNote(),
+      );
     }
     for (const l of [...here, ...elsewhere]) {
-      const have = found.includes(l.id);
-      const b = document.createElement('button');
-      b.className = 'bp-log' + (have ? '' : ' missing');
-      b.textContent = have ? l.title : '?';
-      b.title = have ? `${l.title} · ${l.author}, found at ${l.place}. Click to read` : 'Not found yet';
-      if (have)
-        b.addEventListener('click', () => {
-          api.close();
-          hooks.readLog(l.id);
-        });
-      logList.appendChild(b);
+      if (found.includes(l.id))
+        logTile('', LOG_ART, l.title, `${l.author}, found at ${l.place}. Click to read`, () =>
+          hooks.readLog(l.id),
+        );
+      else logTile(' missing', '?', 'Warden log', 'Not found yet');
     }
-    if (hooks.keys().includes('warden_key')) {
-      const k = document.createElement('span');
-      k.className = 'bp-log key';
-      k.textContent = 'Warden Key';
-      k.title = 'Opens the Vault Annex blast door';
-      logList.appendChild(k);
-    }
+    if (hooks.keys().includes('warden_key'))
+      logTile(' key', KEY_ART, 'Warden Key', 'Opens the Vault Annex blast door');
   }
   const slot = (id: string | null, n: number, extra: string, onClick?: () => void) =>
     slotEl(tip, id, n, extra, onClick);
+
+  /** A hover card on `el` with its own content. */
+  function hover(el: HTMLElement, content: string) {
+    el.addEventListener('mouseenter', () => tip.html(el, content));
+    el.addEventListener('mouseleave', () => tip.hide());
+  }
+
+  /** One craftable thing as a picture with what it takes under it; the rest is on its hover card. */
+  function recipeCard(
+    id: string,
+    label: string,
+    desc: string,
+    cost: Record<string, number>,
+    state: 'ok' | 'short' | 'owned',
+    status: string,
+    onClick: () => void,
+  ) {
+    const items = hooks.items();
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `bp-recipe ${state}`;
+    card.dataset.id = id;
+    card.setAttribute('aria-label', label);
+    card.innerHTML = `<span class="out">${iconHtml(id)}${state === 'owned' ? '<em>✓</em>' : ''}</span>${costHtml(
+      cost,
+      (k, n) => ((items[k] ?? 0) >= n ? '' : 'lack'),
+    )}`;
+    const need = Object.entries(cost).map(
+      ([k, n]) =>
+        `<li class="${(items[k] ?? 0) >= n ? '' : 'lack'}">${iconHtml(k)}<span>${itemMeta(k).label}</span><b>${items[k] ?? 0} / ${n}</b></li>`,
+    );
+    hover(
+      card,
+      `<h3>${label}</h3><p>${desc}</p><ul class="rt-need">${need.join('')}</ul><p class="act">${status}</p>`,
+    );
+    card.addEventListener('click', onClick);
+    craftList.appendChild(card);
+  }
 
   function renderCraft() {
     const items = hooks.items();
@@ -154,22 +199,17 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
       const lock = owned ? null : hooks.toolLock(tool);
       if (lock === 'hide') continue;
       const ok = !owned && !lock && Object.entries(cost).every(([k, n]) => (items[k] ?? 0) >= n);
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'bp-recipe' + (owned ? ' owned' : ok ? ' ok' : ' short');
-      card.innerHTML = `<div class="nm">${TOOLS[tool].label}</div><div class="cost">${Object.entries(cost)
-        .map(
-          ([k, n]) =>
-            `<span class="${(items[k] ?? 0) >= n ? '' : 'lack'}" title="${itemMeta(k).label}">${iconHtml(k)}<i>${n}</i></span>`,
-        )
-        .join(
-          '',
-        )}</div><div class="st">${owned ? 'Crafted · on your hotbar' : (lock ?? (ok ? 'Click to craft' : 'Missing materials'))}</div>`;
-      card.title = TOOLS[tool].desc;
-      card.addEventListener('click', () => {
-        if (ok && hooks.craft(tool)) render();
-      });
-      craftList.appendChild(card);
+      recipeCard(
+        tool,
+        TOOLS[tool].label,
+        TOOLS[tool].desc,
+        cost,
+        owned ? 'owned' : ok ? 'ok' : 'short',
+        owned ? 'Crafted · on your hotbar' : (lock ?? (ok ? 'Click to craft' : 'Missing materials')),
+        () => {
+          if (ok && hooks.craft(tool)) render();
+        },
+      );
     }
     const p = hooks.player();
     for (const [id, cost] of Object.entries(GEAR_RECIPES)) {
@@ -180,30 +220,18 @@ export function createBackpack(parent: HTMLElement, hooks: BackpackHooks): Backp
       const worn = wornAt >= 0 && GEAR[p.gear[wornAt]!].tier >= def.tier;
       const owned = worn || (items[id] ?? 0) > 0;
       const ok = !owned && Object.entries(cost).every(([k, n]) => (items[k] ?? 0) >= n);
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'bp-recipe' + (owned ? ' owned' : ok ? ' ok' : ' short');
-      card.innerHTML = `<div class="nm">${def.label}</div><div class="cost">${Object.entries(cost)
-        .map(
-          ([k, n]) =>
-            `<span class="${(items[k] ?? 0) >= n ? '' : 'lack'}" title="${itemMeta(k).label}">${iconHtml(k)}<i>${n}</i></span>`,
-        )
-        .join('')}</div><div class="st">${
-        owned
-          ? worn
-            ? p.gear[wornAt] === id
-              ? 'Crafted · equipped'
-              : `Upgraded · ${GEAR[p.gear[wornAt]!].label} worn`
-            : 'Crafted · in your pack'
-          : ok
-            ? 'Click to craft'
-            : 'Missing materials'
-      }</div>`;
-      card.title = def.desc;
-      card.addEventListener('click', () => {
+      const status = owned
+        ? worn
+          ? p.gear[wornAt] === id
+            ? 'Crafted · equipped'
+            : `Upgraded · ${GEAR[p.gear[wornAt]!].label} worn`
+          : 'Crafted · in your pack'
+        : ok
+          ? 'Click to craft'
+          : 'Missing materials';
+      recipeCard(id, def.label, def.desc, cost, owned ? 'owned' : ok ? 'ok' : 'short', status, () => {
         if (ok && hooks.craftGear(id)) render();
       });
-      craftList.appendChild(card);
     }
   }
 

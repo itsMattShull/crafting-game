@@ -104,6 +104,19 @@ interface Live {
   ripple: THREE.Mesh | null;
 }
 
+/** A shut cache of this kind on its own, for pictures of it (the Terra Scanner's list). */
+export async function loadCacheModel(kind: CacheKind): Promise<THREE.Object3D> {
+  const t = await loader.loadAsync(`${import.meta.env.BASE_URL}models/caches/cache_${kind}.glb`);
+  // the models' rest pose is open
+  const shut = t.animations.find((c) => c.name === 'pose_closed');
+  if (shut) {
+    const mixer = new THREE.AnimationMixer(t.scene);
+    mixer.clipAction(shut).play();
+    mixer.update(0.001);
+  }
+  return t.scene;
+}
+
 export class CacheRenderer {
   readonly group = new THREE.Group();
   private templates = new Map<CacheKind, GLTF>();

@@ -183,7 +183,13 @@ body.playing #start {
   pointer-events: none;
 }
 
+#machine-hud:empty {
+  display: none;
+}
 #machine-hud {
+  display: flex;
+  gap: 12px;
+  align-items: center;
   position: fixed;
   top: 14px;
   right: 16px;
@@ -230,4 +236,14 @@ body.playing #start {
   background: rgba(10, 14, 16, 0.72);
   color: #e9f1ee;
   font: 600 15px system-ui;
+}
+#machine-hud span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+#machine-hud img,
+#machine-hud svg {
+  width: 30px;
+  height: 30px;
 }

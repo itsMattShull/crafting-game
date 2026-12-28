@@ -6,6 +6,8 @@ import { MACHINE_DATA } from '../sim/machine-defs';
 import type { StructureType } from '../sim/build';
 import { hasItemModel, itemModelIds, itemObject } from './itemmodels';
 import { loadCropModel } from './crops';
+import { loadCacheModel } from './caches';
+import type { CacheKind } from '../sim/caches';
 
 /**
  * Renders small icon pictures of pieces and machines for the build menu, from the real models, on a private
@@ -86,6 +88,21 @@ export async function recipeIcon(kind: 'piece' | 'machine', type: string): Promi
   const url = snap(obj);
   cache.set(key, url);
   return url;
+}
+
+/** Picture of a cache, as a data URL (the Terra Scanner's list). */
+const cachePictures = new Map<CacheKind, Promise<string>>();
+export function cacheIcon(kind: CacheKind): Promise<string> {
+  let p = cachePictures.get(kind);
+  if (!p) {
+    p = loadCacheModel(kind).then(async (obj) => {
+      setup();
+      await compile(obj);
+      return snap(obj);
+    });
+    cachePictures.set(kind, p);
+  }
+  return p;
 }
 
 /** Fetches the models the build menu pictures, all at once, so they can then be drawn one after another. */

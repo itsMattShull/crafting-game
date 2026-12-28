@@ -10,6 +10,7 @@ import type { Slot } from '../sim/layout';
 import { slotDrag, tagSlot } from './drag';
 import { itemMeta } from './itemmeta';
 import { NEAR_SECTION, nearPanel, type NearInfo } from './nearpanel';
+import { LOCK_SVG, costHtml } from './recipetile';
 import { iconHtml, makeTip, slotEl } from './slots';
 import { closeMenu, openMenu } from './uistate';
 
@@ -111,6 +112,7 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
     // a rebuild under a held item would drop it: wait until it is let go
     if (sig === lastSig || drag.active) return;
     lastSig = sig;
+    tip.hide();
     grid.innerHTML = '';
     const slots = hooks.packSlots();
     packGrid.forEach((c, i) =>
@@ -135,25 +137,33 @@ export function createCrafterUI(parent: HTMLElement, hooks: CrafterHooks) {
       const ok = enough && !blocked;
       const meta = itemMeta(r.out);
       const carried = items[r.out] ?? 0;
+      const stock = stored[r.out] ?? 0;
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'cr-recipe' + (ok ? ' ok' : ' short') + (r.locked ? ' locked' : '');
-      card.innerHTML = `<div class="out">${iconHtml(r.out)}</div><div class="body"><div class="nm">${r.label}<small>${
-        carried ? ` · ${carried} carried` : ''
-      }${stored[r.out] ? ` · ${stored[r.out]} stored` : ''}</small></div><div class="cost">${Object.entries(
-        r.cost,
-      )
-        .map(([k, n]) => {
-          const p = (items[k] ?? 0) + (r.worn?.[k] ?? 0);
-          const s = stored[k] ?? 0;
-          const from = p >= n ? '' : p + s >= n ? ' near' : ' lack';
-          const title = `${itemMeta(k).label}: needs ${n}, you have ${p} carried${s ? ` and ${s} stored nearby` : ''}`;
-          return `<span class="${from.trim()}" title="${title}">${iconHtml(k)}<i>${n}</i></span>`;
-        })
-        .join(
-          '',
-        )}</div></div><div class="st">${r.locked ? `<span class="lock">${r.locked}</span>` : r.blocked ? '' : enough ? r.verb : 'Missing'}</div>`;
-      card.title = r.locked ? `${meta.desc ?? ''}\n${r.locked}` : (r.blocked ?? meta.desc ?? '');
+      card.dataset.id = r.id;
+      card.setAttribute('aria-label', r.label);
+      const mark = (k: string, n: number) => {
+        const p = (items[k] ?? 0) + (r.worn?.[k] ?? 0);
+        return p >= n ? '' : p + (stored[k] ?? 0) >= n ? 'near' : 'lack';
+      };
+      card.innerHTML = `<span class="out">${iconHtml(r.out)}${carried ? `<b>${carried}</b>` : ''}${
+        r.locked ? `<em>${LOCK_SVG}</em>` : ''
+      }</span>${costHtml(r.cost, mark)}`;
+      const need = Object.entries(r.cost).map(
+        ([k, n]) =>
+          `<li class="${mark(k, n)}">${iconHtml(k)}<span>${itemMeta(k).label}</span><b>${(items[k] ?? 0) + (r.worn?.[k] ?? 0)}${
+            stored[k] ? ` + ${stored[k]}` : ''
+          } / ${n}</b></li>`,
+      );
+      const counts = [carried ? `${carried} carried` : '', stock ? `${stock} stored` : ''].filter(Boolean);
+      const state =
+        r.locked ?? r.blocked ?? (enough ? `Click to ${r.verb.toLowerCase()}` : 'Missing materials');
+      const content = `<h3>${r.label}</h3><p>${meta.desc ?? ''}</p><ul class="rt-need">${need.join('')}</ul>${
+        counts.length ? `<p class="act">${counts.join(' · ')}</p>` : ''
+      }<p class="act ${ok ? 'ok' : 'no'}">${state}</p>`;
+      card.addEventListener('mouseenter', () => tip.html(card, content));
+      card.addEventListener('mouseleave', () => tip.hide());
       card.addEventListener('click', () => {
         if (blocked) return say(blocked);
         if (!enough) return say('You are missing materials for that');

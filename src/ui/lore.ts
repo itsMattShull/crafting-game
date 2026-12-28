@@ -150,7 +150,7 @@ export function createArkConsole(hooks: {
         const have = v.pack[k] ?? 0;
         if (got < need) complete = false;
         if (got < need && have > 0) anyToGive = true;
-        return `<div class="ark-mat ${got >= need ? 'full' : ''}"><span class="ic">${iconHtml(k)}</span><span class="nm">${esc(itemMeta(k).label)}</span><span class="n">${got} / ${need}</span><span class="pk">${got >= need ? 'done' : have ? `${have} in pack` : ''}</span></div>`;
+        return `<div class="ark-mat ${got >= need ? 'full' : ''}" title="${esc(itemMeta(k).label)}"><span class="ic">${iconHtml(k)}</span><span class="n">${got} / ${need}</span><span class="pk">${got >= need ? 'done' : have ? `${have} in pack` : ''}</span></div>`;
       })
       .join('');
     let action: string;

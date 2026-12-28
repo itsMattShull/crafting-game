@@ -1,6 +1,7 @@
 /** Shared inventory slot rendering (backpack, containers): item pictures, counts and hover tooltips. */
 import { itemIcon } from '../render/icons';
 import { itemMeta, type ItemMeta } from './itemmeta';
+import { TOOL_SVG } from './toolicons';
 
 function svgIcon(m: ItemMeta): string {
   const c = m.color;
@@ -16,6 +17,7 @@ function svgIcon(m: ItemMeta): string {
 
 /** The picture for an item: a render of its 3D model when it has one, else a drawn glyph. */
 export function iconHtml(id: string): string {
+  if (id in TOOL_SVG) return TOOL_SVG[id as keyof typeof TOOL_SVG];
   let url: string | null;
   try {
     url = itemIcon(id);
@@ -36,6 +38,8 @@ if (typeof window !== 'undefined')
 
 export interface Tip {
   show(el: HTMLElement, id: string, extra: string): void;
+  /** The same card with its own content (a recipe, a log). */
+  html(el: HTMLElement, content: string): void;
   hide(): void;
 }
 
@@ -45,19 +49,26 @@ export function makeTip(frame: HTMLElement): Tip {
   tip.className = 'bp-tip';
   tip.hidden = true;
   frame.appendChild(tip);
+  const show = (el: HTMLElement, content: string) => {
+    tip.innerHTML = content;
+    tip.hidden = false;
+    const fr = frame.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const w = 280;
+    let x = r.left - fr.left + r.width * 0.6;
+    if (x + w > fr.width - 8) x = r.left - fr.left - w + r.width * 0.4;
+    tip.style.left = `${Math.max(8, x)}px`;
+    // under the thing, or above it when that would run off the bottom of the screen
+    const below = r.bottom - 6;
+    const top = below + tip.offsetHeight > innerHeight - 8 ? r.top + 6 - tip.offsetHeight : below;
+    tip.style.top = `${top - fr.top}px`;
+  };
   return {
     show(el, id, extra) {
       const m = itemMeta(id);
-      tip.innerHTML = `<h3>${m.label}</h3><p>${m.desc}</p>${extra ? `<p class="act">${extra}</p>` : ''}`;
-      tip.hidden = false;
-      const fr = frame.getBoundingClientRect();
-      const r = el.getBoundingClientRect();
-      const w = 280;
-      let x = r.left - fr.left + r.width * 0.6;
-      if (x + w > fr.width - 8) x = r.left - fr.left - w + r.width * 0.4;
-      tip.style.left = `${Math.max(8, x)}px`;
-      tip.style.top = `${r.bottom - fr.top - 6}px`;
+      show(el, `<h3>${m.label}</h3><p>${m.desc}</p>${extra ? `<p class="act">${extra}</p>` : ''}`);
     },
+    html: show,
     hide() {
       tip.hidden = true;
     },

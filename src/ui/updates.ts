@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Menus show pictures instead of lists of names (point at one to see its name), and the text at the bottom no longer overlaps. A level III Extractor shows what it is digging on a screen on the machine, and you change it by clicking its picture.',
   'New Drone Dock at 2 MVi: mechanical dragonflies carry what your machines make to the lockers you choose, and keep Assemblers and Compost Bins supplied. Switch on "Drones collect" on a machine, set what a locker holds, and add up to 25 drones to a dock.',
   'A later zone’s things now stay out of the menus until you are there: in the Dust Basin that means no Wind Turbine, Grapple or cold and diving gear, even after you have visited.',
   'The Assembler now reaches much further: it takes materials from Storage lockers and Extractors within about 3 m of it, four times the area it covered before.',
