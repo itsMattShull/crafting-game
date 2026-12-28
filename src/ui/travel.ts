@@ -4,7 +4,7 @@
  * A course is set by picking a place on the map or one of the buttons under it.
  */
 import type { Items } from '../sim/items';
-import type { LaunchCheck } from '../sim/travel';
+import type { BringRow, LaunchCheck } from '../sim/travel';
 import { ZONES, type ZoneId } from '../sim/zone';
 import { itemMeta } from './itemmeta';
 import { iconHtml } from './slots';
@@ -28,6 +28,8 @@ export interface ChartView {
   checks: LaunchCheck[];
   /** refit parts still being collected, or null when none is needed */
   refit: PartRow[] | null;
+  /** what to take for the destination, or null where the Ark needs no platform */
+  recommended: { platform: BringRow[]; back: BringRow[] } | null;
   holdUsed: number;
   holdSlots: number;
   /** the hold can only be opened beside the Ark */
@@ -128,6 +130,21 @@ const partRows = (rows: PartRow[]) =>
     )
     .join('')}</div>`;
 
+const bringGroup = (title: string, rows: BringRow[]) =>
+  rows.length
+    ? `<div class="tc-group"><h4>${title}</h4><div class="ark-mats">${rows
+        .map(
+          (r) =>
+            `<div class="ark-mat ${r.have >= r.need ? 'full' : ''}" title="${esc(itemMeta(r.id).label)}"><span class="ic">${iconHtml(r.id)}</span><span class="n">${r.need}</span><span class="pk">${r.have >= r.need ? '✓ ready' : `have ${r.have}`}</span></div>`,
+        )
+        .join('')}</div></div>`
+    : '';
+
+const recommendedHtml = (r: ChartView['recommended']) =>
+  r
+    ? `<h3>Recommended Resources</h3><div class="tc-bring">${bringGroup('Landing platform', r.platform)}${bringGroup('Flight back', r.back)}</div>`
+    : '';
+
 export const rowsOf = (cost: Items, delivered: Items, have: (id: string) => number): PartRow[] =>
   Object.entries(cost).map(([id, need]) => ({
     id,
@@ -181,7 +198,7 @@ export function createTravelScreen(hooks: {
       ${courses}
       <div class="tc-dest"><b>${ZONES[v.dest].name}</b><span>${note.sub}</span></div>
       ${note.warn ? `<div class="tc-warn">${note.warn}</div>` : ''}
-      ${checks}${refit}
+      ${checks}${refit}${recommendedHtml(v.recommended)}
       <div class="tc-actions">
         <button class="ark-btn" data-act="hold" ${v.arkHere ? '' : 'disabled'}>Cargo hold · ${v.holdUsed} / ${v.holdSlots}</button>
         <button class="ark-btn ${ready ? 'go' : ''}" data-act="launch" ${ready ? '' : 'disabled'}>Launch to the ${ZONES[v.dest].name}</button>
