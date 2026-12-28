@@ -125,6 +125,8 @@ import {
   craftsUnlockedBetween,
   starterItems,
   toolStats,
+  MACHINE_REACH,
+  PIECE_REACH,
   type ToolId,
 } from './sim/items';
 import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState, feedKey } from './sim/assembler';
@@ -2388,12 +2390,12 @@ addEventListener('keydown', (e) => {
   }
   if (document.pointerLockElement !== canvas || e.repeat) return;
   const aim = currentAim();
-  const m = aim.machine;
+  const m = aim.close;
   const door = doorAtRay(world.doors, aimOrigin, aimDir);
   if (e.code === 'KeyV') return whistle();
   if (e.code === 'KeyE' && !buildMode && boating) {
     if (boating.helm) return boating.leave();
-    const boat = !door ? helmTarget(m) : null;
+    const boat = !door ? helmTarget(aim.machine) : null;
     if (boat) {
       yaw = boating.board(boat);
       pitch = -0.12;
@@ -2551,20 +2553,26 @@ function updateDoors() {
   if (changed) syncStructures();
 }
 
+/** Is the building piece under the crosshair close enough to take apart? */
+function pieceInReach(hit: NonNullable<ReturnType<typeof aimRay>>): boolean {
+  const [x, y, z] = hit.point;
+  return Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z) <= PIECE_REACH;
+}
+
 /** F: take apart whatever built thing is under the crosshair; its cost comes back (overflow lands on the ground). */
 function deconstruct(aim: ReturnType<typeof currentAim>, door: ReturnType<typeof doorAtRay>) {
   const drops = world.drops.length;
   let what: string;
   let at: [number, number, number] = [aim.aimX, camera.position.y - 1, aim.aimZ];
-  if (aim.machine) {
-    what = MACHINE_DATA[aim.machine.type].label;
-    at = [aim.machine.x, aim.machine.y + 0.5, aim.machine.z];
-    if (!applyCommand(world, { type: 'removeMachine', id: aim.machine.id })) return;
+  if (aim.close) {
+    what = MACHINE_DATA[aim.close.type].label;
+    at = [aim.close.x, aim.close.y + 0.5, aim.close.z];
+    if (!applyCommand(world, { type: 'removeMachine', id: aim.close.id })) return;
   } else if (door) {
     what = isWindow(door) ? 'Window' : 'Door';
     at = [door.x, door.y + 1, door.z];
     if (!applyCommand(world, { type: 'removeDoor', id: door.id })) return;
-  } else if (aim.hit?.structure) {
+  } else if (!aim.machine && aim.hit?.structure && pieceInReach(aim.hit)) {
     what = PIECES[aim.hit.structure.type].label;
     if (!applyCommand(world, { type: 'remove', id: aim.hit.structure.id })) return;
   } else return;
@@ -2765,7 +2773,7 @@ function updateReclaimer(dt: number) {
   if (!same) reclaimT = 0;
   reclaimOn = t;
   // with nothing to pull, the beam reaches toward the crosshair (where the beam would land), dimmer
-  beamAim.copy(camera.position).addScaledVector(fwd, 4.5);
+  beamAim.copy(camera.position).addScaledVector(fwd, toolStats(world.upgrades).reach);
   groundItems.beam(active, t, handPos, beamAim, camera.position, dt);
   // a soft held buzz while the trigger is down, rising a touch in pitch as the pull completes
   audio.sustain('reclaim-beam', active, {
@@ -2799,21 +2807,20 @@ addEventListener('mousedown', (e) => {
     }
     if (e.button === 0) {
       // left click a Workbench: its crafting screen; an Extractor, Compost Bin, Water Condenser or locker: its slots
-      const m = currentAim().machine;
-      const close = m && Math.hypot(m.x - camera.position.x, m.z - camera.position.z) < 5;
-      if (m && close && opensCrafter(m)) {
+      const m = currentAim().close;
+      if (m && opensCrafter(m)) {
         crafterUI.open(m.id, MACHINE_DATA[m.type].label);
         return;
       }
-      if (m && close && opensSlots(m)) {
+      if (m && opensSlots(m)) {
         openMachineSlots(m);
         return;
       }
-      if (m && close && isScanner(m)) {
+      if (m && isScanner(m)) {
         scannerPanel.open(m.id);
         return;
       }
-      if (m && close && isBeacon(m)) {
+      if (m && isBeacon(m)) {
         beaconPanel.open(m.id, m.label ?? '', beaconColor(m));
         return;
       }
@@ -2880,7 +2887,10 @@ const aimOrigin: [number, number, number] = [0, 0, 0];
 const aimDir: [number, number, number] = [0, 0, 0];
 function currentAim(): {
   hit: ReturnType<typeof aimRay>;
+  /** what the crosshair is on, from up to 14 m: enough to name it and show what it covers */
   machine: Machine | null;
+  /** the same, only when close enough to use it */
+  close: Machine | null;
   aimX: number;
   aimZ: number;
 } {
@@ -2902,6 +2912,7 @@ function currentAim(): {
       )
     : Infinity;
   let machine = mh && mh.dist <= hitDist + 0.3 ? mh.machine : null;
+  let machineDist = machine ? mh!.dist : Infinity;
   let aimX = hit ? hit.point[0] : camera.position.x + fwd.x * 8;
   let aimZ = hit ? hit.point[2] : camera.position.z + fwd.z * 8;
   if (boating) {
@@ -2910,7 +2921,7 @@ function currentAim(): {
     let surface = Infinity;
     if (fh && fh.dist < hitDist - 0.15 && (!machine || fh.dist < mh!.dist)) {
       machine = fh.thing;
-      surface = fh.dist;
+      surface = machineDist = fh.dist;
     }
     // building: aim at the water (or a deck) rather than the bed under it
     if (buildMode) {
@@ -2924,7 +2935,7 @@ function currentAim(): {
       }
     }
   }
-  return { hit, machine, aimX, aimZ };
+  return { hit, machine, close: machineDist <= MACHINE_REACH ? machine : null, aimX, aimZ };
 }
 
 /** Hive wildflowers and bees, and their buzz when the player is close to a Hive with bees out. */
@@ -3180,6 +3191,11 @@ function algaeStatus(m: Machine): string {
   return `${crust[0].toUpperCase()}${crust.slice(1)} · ${next}`;
 }
 
+/** A machine seen from too far off to use: just what it is, so no key is offered that would do nothing. */
+function farMachineText(m: Machine): string {
+  const d = MACHINE_DATA[m.type];
+  return `${d.label}${d.level ? ` · level ${d.level}` : ''} · move closer`;
+}
 /** One line about the machine under the crosshair, and the food counter. */
 function machineText(m: Machine | null): string {
   if (!m) return '';
@@ -4235,7 +4251,7 @@ function frame(now: number) {
       ...KITCHEN_RECIPES.map((r) => [r.id, world.items[r.id] ?? 0] as const),
     ].filter(([, n]) => n > 0);
     const text = food.map(([id, n]) => `${id}:${n}`).join();
-    const aimDoor = aim && !aim.machine ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
+    const aimDoor = aim && !aim.close ? doorAtRay(world.doors, aimOrigin, aimDir) : null;
     // "F take apart" only while building; doors open by themselves
     const aimPiece = aim && !aim.machine && !aimDoor && buildMode ? aim.hit?.structure : null;
     const aimPuff = aim && !buildMode ? aimedPuff() : null;
@@ -4251,11 +4267,13 @@ function frame(now: number) {
               ? buildMode
                 ? `${isWindow(aimDoor) ? 'Window' : 'Door'} · F take apart`
                 : ''
-              : aim?.machine
-                ? machineText(aim.machine)
-                : aimPiece && Math.hypot(aim!.aimX - camera.position.x, aim!.aimZ - camera.position.z) < 9
-                  ? `${PIECES[aimPiece.type].label} · F take apart`
-                  : '';
+              : aim?.close
+                ? machineText(aim.close)
+                : aim?.machine
+                  ? farMachineText(aim.machine)
+                  : aimPiece && pieceInReach(aim!.hit!)
+                    ? `${PIECES[aimPiece.type].label} · F take apart`
+                    : '';
     const k = text + '|' + prompt;
     if (k !== hudKey) {
       hudKey = k;

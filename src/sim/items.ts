@@ -152,11 +152,16 @@ export const TOOL_UPGRADES: Record<string, ToolUpgradeDef> = {
   },
   long_lens: {
     label: 'Reclaimer: Long Lens',
-    desc: 'A sea glass lens that keeps the beam tight. The Reclaimer reaches 11 m instead of 7 m.',
+    desc: 'A sea glass lens that keeps the beam tight. The Reclaimer reaches 6 m instead of 4 m.',
     tool: 'reclaimer',
     color: '#86d8c4',
   },
 };
+/** Metres from the eye, along the crosshair, within which a machine can be opened, used or taken apart. */
+export const MACHINE_REACH = 3.5;
+/** The same for taking apart building pieces: a little longer, so a ceiling or the far end of a floor is not a stretch. */
+export const PIECE_REACH = 5;
+
 /** What the hand tools can do with the upgrades the player has fitted. */
 export interface ToolStats {
   /** seconds the Reclaimer takes to pull one resource in */
@@ -169,7 +174,7 @@ export interface ToolStats {
 export function toolStats(upgrades: readonly string[] = []): ToolStats {
   return {
     pullSeconds: upgrades.includes('fast_coil') ? 0.42 : 0.75,
-    reach: upgrades.includes('long_lens') ? 11 : 7,
+    reach: upgrades.includes('long_lens') ? 6 : 4,
     digScale: upgrades.includes('cobalt_blade') ? 0.5 : 1,
   };
 }
