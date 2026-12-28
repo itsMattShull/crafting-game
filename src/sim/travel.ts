@@ -7,7 +7,6 @@
  * origin on the deck under its centre. Every landing spot is unrotated, so Ark frame = world minus the spot.
  */
 import type { Items } from './items';
-import { slotsUsed } from './inventory';
 import { LANDMARK_BY_ID } from './landmark-data';
 import { heightAt, landmarkFloor } from './terrain';
 import { frostExitOpen } from './lore';
@@ -17,10 +16,6 @@ import { zoneOf, type ZoneId } from './zone';
 /** The hold's container key: `ark:` containers travel with the player (world.ts `travel`). */
 export const ARK_HOLD = 'ark:hold';
 export const ARK_HOLD_SLOTS = 24;
-/** Backpack slots that must be free to fly to the Frost Spine, for the arrival crate and the ice. */
-export const FROST_FREE_SLOTS = 8;
-/** Backpack slots that must be free the first time you fly to the Drowned City, for what its arrival crate holds. */
-export const DROWNED_FREE_SLOTS = 9;
 /** What every departure after the first costs (cold plan, approved by Matt 2026-12-25). Found in either zone. */
 export const REFIT_COST: Items = { cell: 6, alloy: 4, circuit: 2 };
 /** The landing platform the player builds in the Frost Spine or the Drowned City before the Ark can leave it. */
@@ -104,17 +99,13 @@ export function openCourses(w: TravelWorld): ZoneId[] {
 }
 
 export interface LaunchCheck {
-  id: 'built' | 'here' | 'open' | 'platform' | 'refit' | 'slots';
+  id: 'built' | 'here' | 'open' | 'platform' | 'refit';
   ok: boolean;
   label: string;
 }
 
 /** Everything that has to hold before the Ark can leave for `to`, with what to do about each. */
-export function launchChecks(
-  w: TravelWorld & { items: Items; inventory: Record<string, number> },
-  to: ZoneId,
-  packSlots: number,
-): LaunchCheck[] {
+export function launchChecks(w: TravelWorld, to: ZoneId): LaunchCheck[] {
   const t = travelOf(w);
   const zone = zoneOf(w);
   const out: LaunchCheck[] = [
@@ -129,22 +120,9 @@ export function launchChecks(
   if (PLATFORM_SITES[zone])
     out.push({ id: 'platform', ok: platformOf(t, zone).built, label: 'A landing platform is built' });
   if (t.flights > 0) out.push({ id: 'refit', ok: !t.spent, label: 'Refitted: fuel and lift gas topped up' });
-  if (to === 'frost')
-    out.push({
-      id: 'slots',
-      ok: packSlots - slotsUsed(w.items, w.inventory) >= FROST_FREE_SLOTS,
-      label: `${FROST_FREE_SLOTS} free backpack slots`,
-    });
-  if (to === 'drowned' && !drownedVisited(w))
-    out.push({
-      id: 'slots',
-      ok: packSlots - slotsUsed(w.items, w.inventory) >= DROWNED_FREE_SLOTS,
-      label: `${DROWNED_FREE_SLOTS} free backpack slots`,
-    });
   return out;
 }
-export const canLaunch = (w: Parameters<typeof launchChecks>[0], to: ZoneId, packSlots: number): boolean =>
-  launchChecks(w, to, packSlots).every((c) => c.ok);
+export const canLaunch = (w: TravelWorld, to: ZoneId): boolean => launchChecks(w, to).every((c) => c.ok);
 
 // ---- what to bring ------------------------------------------------------------------------------
 
