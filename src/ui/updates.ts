@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Restoring is faster again: every machine that adds Air, Water, Soil or Life, Extractors included, now adds twice as much as before.',
   'Restoring goes faster: every machine that adds Air, Water, Soil or Life now adds twice as much, and Extractors add a little Soil while they dig.',
   'The Pumphouse log now says how to find the Bone Orchard: southeast of the Vault, toward the morning sun.',
   'Fewer freezes and smoother flights: first opening the construction or pause menu, the first weeds in the Drowned City, your first Grass Spreader ring and walking out after landing stall far less. Loading takes a little longer.',
