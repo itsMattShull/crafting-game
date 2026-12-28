@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { STARTER_ID, cacheSites, type CacheKind, type CacheSite } from '../sim/caches';
 import { cacheRevealed } from '../sim/scanner';
+import { activeZone, type ZoneId } from '../sim/zone';
 import { makeRipple } from './ripples';
 
 /** Scavenge cache models (public/models/caches): spawned near the player, opened with their own clips. */
@@ -17,6 +18,7 @@ const KINDS: CacheKind[] = [
   'warden_cache',
 ];
 const SHOW_RADIUS = 110;
+const MOUND_COVER: Partial<Record<ZoneId, string>> = { frost: '#dbe6ee', drowned: '#8c7d5e' };
 
 function spriteTex(draw: (g: CanvasRenderingContext2D, w: number, h: number) => void, w: number, h: number) {
   const c = document.createElement('canvas');
@@ -125,6 +127,7 @@ export class CacheRenderer {
   ready = false;
   private beacon = makeBeacon();
   private beaconT = 0;
+  private cover: THREE.MeshStandardMaterial | null = null;
   /** ground height the ripples lie on (the rendered terrain) */
   height: (x: number, z: number) => number = () => 0;
 
@@ -172,6 +175,7 @@ export class CacheRenderer {
       if (m.isMesh) {
         m.castShadow = true;
         m.receiveShadow = true;
+        if (site.kind === 'dust_mound' && o.name.startsWith('sand')) this.coverIn(m);
       }
     });
     const mixer = new THREE.AnimationMixer(root);
@@ -187,6 +191,20 @@ export class CacheRenderer {
     this.pose(live, opened ? 'pose_open' : 'pose_closed');
     this.group.add(root);
     this.live.set(site.id, live);
+  }
+
+  /** The mound's sand becomes what the zone's ground is: snow in the Frost Spine, silt in the Drowned City. */
+  private coverIn(m: THREE.Mesh) {
+    const look = MOUND_COVER[activeZone()];
+    if (!look) return;
+    if (!this.cover) {
+      this.cover = (m.material as THREE.MeshStandardMaterial).clone();
+      this.cover.map = null;
+      this.cover.color.set(look);
+      this.cover.roughness = 1;
+      this.cover.metalness = 0;
+    }
+    m.material = this.cover;
   }
 
   private pose(l: Live, name: string) {

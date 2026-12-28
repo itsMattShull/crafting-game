@@ -15,6 +15,7 @@ import {
   type ScanHit,
 } from '../sim/scanner';
 import type { Machine } from '../sim/machines';
+import { activeZone, type ZoneId } from '../sim/zone';
 import { cacheIcon } from '../render/icons';
 import type { WorldState } from '../sim/world';
 import { closeMenu, escClosesMenus, openMenu } from './uistate';
@@ -24,6 +25,7 @@ const KINDS: Record<ScanHit['kind'], { label: string; many: string; color: strin
   field_locker: { label: 'Supply locker', many: 'supply lockers', color: '#7fd6ff' },
   seed_box: { label: 'Seed box', many: 'seed boxes', color: '#9be88a' },
 };
+const GROUND: Record<ZoneId, string> = { basin: 'the sand', frost: 'the snow', drowned: 'the silt' };
 const ORDER: ScanHit['kind'][] = ['dust_mound', 'field_locker', 'seed_box'];
 
 /** "3 buried caches and 1 seed box", or "" when there is nothing. */
@@ -81,7 +83,7 @@ export function createScannerPanel(hooks: {
     <div class="lore-found">Terra Scanner</div><h2 class="sc-title"></h2>
     <div class="sc-body"><svg class="sc-dial" viewBox="-172 -172 344 344" role="img" aria-label="Finds by direction and distance"></svg>
     <div class="sc-side"><ul class="sc-list"></ul><p class="sc-note"></p></div></div>
-    <div class="lore-hint">Buried caches show as a ripple in the sand: dig there with the Shovel. Move the Scanner to search somewhere new.</div></div>`;
+    <div class="lore-hint">Buried caches show as a ripple in ${GROUND[activeZone()]}: dig there with the Shovel. Move the Scanner to search somewhere new.</div></div>`;
   document.body.appendChild(root);
   const title = root.querySelector<HTMLElement>('.sc-title')!;
   const dial = root.querySelector<SVGElement>('.sc-dial')!;

@@ -51,7 +51,8 @@ const inReach = (m: Pick<Machine, 'x' | 'z'>, s: CacheSite, out: number): boolea
 /** Advance every working Scanner's sweep by `dt` seconds, marking what it passes over as found. */
 export function stepScanners(w: ScanWorld, dt: number): void {
   for (const m of w.machines) {
-    if (!isScanner(m) || !m.working || sweepDone(m)) continue;
+    if (!isScanner(m) || !m.working) continue;
+    // a finished sweep keeps marking, so a Scanner already standing finds caches a later update buried nearby
     m.progress = Math.min(SCAN_SECONDS, (m.progress ?? 0) + dt);
     const out = sweepRadius(m);
     for (const s of cacheSites(w.seed)) {
