@@ -5,6 +5,7 @@
  * leave, lights the way after dark and curls up in the nest at night. One per save; its name and state travel with the
  * player (world.pet), the nest belongs to its zone. Pure data and maths: render/glimmer.ts draws it.
  */
+import { rollSeed } from './seeds';
 import { terrainHeight, type Door, type Structure } from './build';
 import { nearLandmark } from './landmark-data';
 import { addTo, roomFor, slotsUsed } from './inventory';
@@ -241,7 +242,8 @@ function searchSpot(w: PetWorld, nest: Machine, p: PetState, attempt: number): P
 export function nextFind(seed: number, finds: number): string {
   const total = FINDS.reduce((s, [, n]) => s + n, 0);
   let r = hash2(finds * 17 + 3, 11, seed) * total;
-  for (const [id, n] of FINDS) if ((r -= n) < 0) return id;
+  for (const [id, n] of FINDS)
+    if ((r -= n) < 0) return id === 'seed' ? rollSeed(hash2(finds * 19 + 5, 13, seed)) : id;
   return FINDS[0][0];
 }
 

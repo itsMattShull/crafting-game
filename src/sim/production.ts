@@ -13,6 +13,7 @@
  *   fill up if "Destroy when full" is on (Matt, 2026-12-23).
  * Pure data and maths: no DOM, no three.js.
  */
+import { rollSeed, seedCount } from './seeds';
 import { BASIC_RESOURCES, type Items } from './items';
 import { addTo, roomFor, slotsUsed, takeFrom } from './inventory';
 import { MACHINE_DATA } from './machine-defs';
@@ -347,11 +348,12 @@ export function stepProduction(
       m.progress = Math.min(HIVE_SEED_SECONDS, (m.progress ?? 0) + dt);
       if (
         m.progress >= HIVE_SEED_SECONDS &&
-        (box.seed ?? 0) < HIVE_SEED_CAP &&
+        seedCount(box) < HIVE_SEED_CAP &&
         roomFor('seed', HIVE_SLOTS, box) > 0
       ) {
-        addTo(box, 'seed', 1);
-        m.made = (m.made ?? 0) + 1;
+        const made = (m.made ?? 0) + 1;
+        addTo(box, rollSeed(hash2(m.id, made, seed + 41)), 1);
+        m.made = made;
         m.progress = 0;
       }
       m.honey = Math.min(HIVE_HONEY_SECONDS, (m.honey ?? 0) + dt);

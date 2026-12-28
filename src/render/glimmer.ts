@@ -4,6 +4,7 @@
  * following the player, blinking, ears and tail on springs), the find in its mouth, the pile in its nest, the glow of
  * its tail light and spots, and its voice.
  */
+import { SEED_ITEMS } from '../sim/seeds';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { TROT, WALK, type PetMode } from '../sim/pet';
@@ -183,7 +184,7 @@ export class GlimmerFx {
     return [
       root,
       new THREE.Mesh(this.shade.geometry, this.shade.material),
-      ...['scrap', 'silica', 'clay', 'alloy', 'water_crystal', 'seed'].map((id) => itemObject(id)),
+      ...['scrap', 'silica', 'clay', 'alloy', 'water_crystal', ...SEED_ITEMS].map((id) => itemObject(id)),
     ];
   }
 

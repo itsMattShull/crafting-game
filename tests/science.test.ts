@@ -41,7 +41,7 @@ describe('Science Bench, Bacteria and Fertilizer', () => {
 });
 
 describe('Grow Cell Mk2 and Farm Plot', () => {
-  it('plant each bed with a seed and Fertilizer, grow faster and give more', () => {
+  it("plant each bed with the crop's seed, grow faster and give more", () => {
     for (const type of ['grow_cell_mk2', 'farm_plot']) {
       const w = world();
       expect(place(w, type, 0, 18)).toBe(true);
@@ -49,10 +49,17 @@ describe('Grow Cell Mk2 and Farm Plot', () => {
       m.working = true;
       const g = GROWERS[type];
       w.free = false;
-      w.items = { seed: 10, compost: 10 };
-      // compost will not do
+      w.items = { potato_seed: 10, compost: 10, fertilizer: 10 };
+      // another crop's seed will not do
       expect(applyCommand(w, { type: 'plantCrop', id: m.id, crop: 'berry' })).toBe(false);
-      w.items = { seed: 10, fertilizer: g.beds };
+      if (g.feed) {
+        w.items = { seed: 10, compost: 10 };
+        expect(applyCommand(w, { type: 'plantCrop', id: m.id, crop: 'berry' })).toBe(false);
+      }
+      // the Farm Plot takes only the seed
+      const fed = g.feed ? g.beds : 0;
+      // a few only: each seed takes a pack slot the harvest needs
+      w.items = { seed: 3, potato_seed: 3, fertilizer: fed };
       for (let i = 0; i < g.beds; i++)
         expect(applyCommand(w, { type: 'plantCrop', id: m.id, crop: i % 2 ? 'potato' : 'berry' })).toBe(true);
       expect(applyCommand(w, { type: 'plantCrop', id: m.id, crop: 'berry' })).toBe(false);
@@ -74,7 +81,7 @@ describe('Grow Cell Mk2 and Farm Plot', () => {
     const m = w.machines[0];
     m.working = true;
     w.free = false;
-    w.items = { seed: 1, compost: 1 };
+    w.items = { gourd_seed: 1, compost: 1 };
     expect(applyCommand(w, { type: 'plantCrop', id: m.id, crop: 'gourd' })).toBe(true);
     expect(m.crop?.kind).toBe('gourd');
     grow(w, CROP_STAGE_SECONDS * 3);

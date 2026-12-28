@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hash2 } from '../sim/rng';
 
@@ -221,7 +222,15 @@ function materials() {
       emissive: 0x4a2366,
       emissiveIntensity: 0.25,
     }),
-    seedHusk: std({ color: 0xc9a24a, roughness: 0.55 }),
+    // seed packets and the crop pictured on each
+    packetBerry: std({ color: 0xa3254f, roughness: 0.6 }),
+    packetPotato: std({ color: 0x3f7a45, roughness: 0.6 }),
+    packetGourd: std({ color: 0xd9771f, roughness: 0.6 }),
+    packetPaper: std({ color: 0xf1e7cc, roughness: 0.75 }),
+    berryPip: std({ color: 0xc02660, roughness: 0.25 }),
+    spudSkin: std({ color: 0xb4854a, roughness: 0.75 }),
+    gourdSkin: std({ color: 0xe8962a, roughness: 0.4 }),
+    gourdStem: std({ color: 0x5f7a2c, roughness: 0.6 }),
     // algae from an Algae Tower: a wet, glossy clump in deep greens and teal
     algae: std({ color: 0x2f6a34, roughness: 0.22, metalness: 0 }),
     algaeTeal: std({
@@ -231,7 +240,6 @@ function materials() {
       emissive: 0x0c2e26,
       emissiveIntensity: 0.25,
     }),
-    seedDark: std({ color: 0x5b4220, roughness: 0.7 }),
     water: std({
       color: 0x5fb7e5,
       roughness: 0.1,
@@ -446,6 +454,21 @@ const xf = (g: THREE.BufferGeometry, pos: number[], rot: number[] = [0, 0, 0], s
 };
 
 /** A hexagonal crystal: prism with a pyramid tip, slightly irregular. */
+/** An upright paper seed packet in the crop's colour, turned a little to the viewer, with `art` on its label. */
+function seedPacket(colour: string, art: [string, THREE.BufferGeometry][]): [string, THREE.BufferGeometry][] {
+  const parts: [string, THREE.BufferGeometry][] = [
+    [colour, new RoundedBoxGeometry(0.2, 0.26, 0.045, 3, 0.012)],
+    // the folded top and the label
+    ['packetPaper', new THREE.BoxGeometry(0.19, 0.022, 0.03).translate(0, 0.138, 0)],
+    [
+      'packetPaper',
+      new THREE.CylinderGeometry(0.076, 0.076, 0.006, 32).rotateX(Math.PI / 2).translate(0, -0.012, 0.022),
+    ],
+    ...art.map(([m, g]): [string, THREE.BufferGeometry] => [m, g.translate(0, -0.012, 0.042)]),
+  ];
+  return parts.map(([m, g]) => [m, g.rotateY(0.45).translate(0, 0.14, 0)]);
+}
+
 function crystal(r: number, h: number, seed: number) {
   const prism = new THREE.CylinderGeometry(r, r * 1.08, h, 6, 1);
   prism.translate(0, h / 2, 0);
@@ -928,18 +951,30 @@ const builders: Record<string, (v: number) => [string, THREE.BufferGeometry][]> 
     }
     return out;
   },
-  seed: () => {
-    const out: [string, THREE.BufferGeometry][] = [];
-    for (let i = 0; i < 3; i++) {
-      const g = new THREE.SphereGeometry(0.05, 18, 12);
-      g.scale(1.1, 2, 1.1);
-      out.push([
-        i === 1 ? 'seedDark' : 'seedHusk',
-        xf(g, [(i - 1) * 0.11, 0.06, (i % 2) * 0.07], [1.3, i, 0.2]),
-      ]);
-    }
-    return out;
+  // a seed packet for each crop: its own colour, with the crop on the label so it never reads as the food
+  seed: () =>
+    seedPacket(
+      'packetBerry',
+      [
+        [-0.028, -0.012],
+        [0.028, -0.012],
+        [0, 0.028],
+      ].map(([x, y]) => ['berryPip', new THREE.SphereGeometry(0.03, 18, 12).translate(x, y, 0)]),
+    ),
+  potato_seed: () => {
+    const spud = new THREE.SphereGeometry(0.047, 24, 16);
+    spud.scale(1.35, 0.9, 0.55);
+    return seedPacket('packetPotato', [['spudSkin', lumpy(spud, 0.006, 30, 3).rotateZ(0.35)]]);
   },
+  gourd_seed: () =>
+    seedPacket('packetGourd', [
+      ...[-0.03, 0, 0.03].map((x): [string, THREE.BufferGeometry] => {
+        const lobe = new THREE.SphereGeometry(x ? 0.036 : 0.042, 20, 14);
+        lobe.scale(0.85, 1.1, 0.6);
+        return ['gourdSkin', lobe.translate(x, -0.008, x ? 0 : 0.008)];
+      }),
+      ['gourdStem', new THREE.CylinderGeometry(0.007, 0.012, 0.028, 8).translate(0, 0.05, 0.008)],
+    ]),
   water_flask: () => [
     // a clear bottle with a blue cap, three-quarters full (Matt, 2026-12-23: this look replaced the old steel flask)
     ['water', new THREE.CylinderGeometry(0.052, 0.052, 0.2, 24).translate(0, 0.105, 0)],
