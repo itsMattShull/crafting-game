@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { zoneProgress } from '../src/save/store';
 import { applyCommand, createWorld } from '../src/sim/world';
 import { ZONE_IDS } from '../src/sim/zone';
-import { GLOBE_ZONES, zoneDirection } from '../src/ui/globe-zones';
+import { GLOBE_ZONES, worldPercent, zoneDirection } from '../src/ui/globe-zones';
 
 describe('zone progress on the menu planet', () => {
   it('gives every built zone a part of the planet', () => {
@@ -30,5 +30,21 @@ describe('zone progress on the menu planet', () => {
     expect(zoneProgress(w)).toEqual({ basin: 0.4, frost: 0.1 });
     applyCommand(w, { type: 'travel', zone: 'basin' });
     expect(zoneProgress(w)).toEqual({ basin: 0.4, frost: 0.1 });
+  });
+});
+
+describe('whole world percentage on the Continue list', () => {
+  const every = (t: number) => Object.fromEntries(GLOBE_ZONES.map((z) => [z.id, t]));
+
+  it('is 0 only with nothing terraformed and 100 only with every zone full', () => {
+    expect(worldPercent({ basin: 0 })).toBe(0);
+    expect(worldPercent({ basin: 0.001 })).toBe(1);
+    expect(worldPercent(every(1))).toBe(100);
+    expect(worldPercent({ ...every(1), scar: 0.99 })).toBe(99);
+  });
+
+  it('counts every zone on the planet the same', () => {
+    expect(worldPercent(every(0.5))).toBe(50);
+    expect(worldPercent({ basin: 1, frost: 1, drowned: 1 })).toBe(Math.floor(300 / GLOBE_ZONES.length));
   });
 });

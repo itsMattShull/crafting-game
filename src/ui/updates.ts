@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Each world in the Continue list now shows how terraformed the whole planet is, as one percentage. The planet beside the list still shows each zone’s own.',
   'Level III Storage has a new futuristic look: a slim glass-fronted column that takes about half the floor space of level II, still with 32 slots. Ones you already built change too.',
   'The Frost Spine and the Drowned City now have buried caches for the Terra Scanner to find. Digging them up takes a better Shovel from the Mender’s Bench: the Cobalt Blade in the Frost Spine, and in the Drowned City the new Titanium Edge, offered at the bench from the Frost Spine on.',
   'The Seed Ark no longer asks for free backpack slots before flying to the Frost Spine or the Drowned City: you can leave with a full pack, and what the arrival crate holds stays in it until you have room.',
