@@ -132,6 +132,19 @@ describe('Assembler', () => {
     expect(w.containers[`machine:${a.id}`]).toEqual({ circuit: 1 });
     expect(Object.values(w.containers[`machine:${near.id}`]).filter((n) => n > 0)).toEqual([]);
   });
+  it('draws Water Flasks from a Water Condenser beside it', () => {
+    const w = createWorld(SEED);
+    w.unlockAll = true;
+    power(w);
+    const a = put(w, 'assembler', 0, 0);
+    const condenser = right(w, a, 'water_condenser', 0.3);
+    w.containers[`machine:${condenser.id}`] = { water_flask: 1 };
+    applyCommand(w, { type: 'setAssembler', id: a.id, item: 'bacteria' });
+    w.containers[`feed:${a.id}`] = { algae: 1 };
+    stepAssemblers(w.machines, w.structures, w.containers, ASSEMBLER_SECONDS);
+    expect(w.containers[`machine:${a.id}`]).toEqual({ bacteria: 1 });
+    expect(w.containers[`machine:${condenser.id}`].water_flask ?? 0).toBe(0);
+  });
   it('takes compost from a Compost Bin and fiber from the grass of a Grass Spreader further off', () => {
     const w = createWorld(SEED);
     w.unlockAll = true;

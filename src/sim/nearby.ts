@@ -6,7 +6,8 @@
  *
  * "Right next to" is one locker wide: a locker links when any part of it is within NEARBY_REACH (the width of a
  * level 1 Storage locker) of the machine's footprint, measured edge to edge. The Assembler reaches further
- * (ASSEMBLER_REACH, to lockers, Extractors, Compost Bins, other Assemblers and Grass Spreader grass alike). A machine
+ * (ASSEMBLER_REACH, to lockers, Extractors, Compost Bins, Water Condensers, other Assemblers and Grass Spreader grass
+ * alike). A machine
  * and a locker must be on the same side of a wall: both outdoors, or both standing on building floors at the same height (joined buildings share open
  * walls).
  * Pure data and maths: no DOM, no three.js.
@@ -100,7 +101,8 @@ export function nearbyStorage(
 }
 
 /**
- * What Assembler `m` draws on besides lockers: Extractors, other Assemblers and Compost Bins within its reach, then
+ * What Assembler `m` draws on besides lockers: Extractors, other Assemblers, Compost Bins and Water
+ * Condensers within its reach, then
  * Grass Spreaders whose grass comes within its reach (the spreader itself may stand much further off). Each group is
  * nearest first. A wall in between does not matter: an Assembler in the base can be fed by an Extractor standing right
  * outside.
@@ -124,6 +126,7 @@ export function producersBeside(m: Placed & { id?: number }, machines: readonly 
     ...beside('extractor'),
     ...beside('assembler'),
     ...beside('compost_bin'),
+    ...beside('water_condenser'),
     ...grassWithin(m, machines, ASSEMBLER_REACH),
   ];
 }

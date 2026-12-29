@@ -48,7 +48,7 @@ export function nearPanel(root: HTMLElement, tip: Tip) {
       grid.hidden = ids.length === 0;
       empty.textContent = !n
         ? info.producers
-          ? `Place a Storage locker, Extractor, Compost Bin or another Assembler within 3 m of ${info.machine}, or a Grass Spreader whose grass comes that close, and it takes what it needs. Only lockers have to be on the same side of any wall.`
+          ? `Place a Storage locker, Extractor, Water Condenser, Compost Bin or another Assembler within 3 m of ${info.machine}, or a Grass Spreader whose grass comes that close, and it takes what it needs. Only lockers have to be on the same side of any wall.`
           : `Place a Storage locker within ${info.reach ? `${info.reach} m` : "one locker's width"} of ${info.machine} and it can use what is inside. Both have to be indoors, or both outdoors.`
         : ids.length
           ? ''
