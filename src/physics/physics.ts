@@ -7,6 +7,7 @@ import {
   type ChunkMeshData,
   type HeightFn,
 } from '../sim/terrain';
+import { CACHE_SOLIDS, type CacheSite } from '../sim/caches';
 import { cutsKey, doorLeafBox, rotXZ, worldBoxes, type Door, type Structure } from '../sim/build';
 import { MACHINE_DATA, machineBox, type Machine } from '../sim/machines';
 import { BOATS, DECK_BOXES, headingOf, isBoatType, toWorld } from '../sim/floating';
@@ -296,6 +297,26 @@ export class Physics {
   private solidColliders = new Map<string, RAPIER.Collider[]>();
   /** x0, x1, z0, z1 of each collider set by setSolids, so solidAt can pass most of them by */
   private solidBounds = new WeakMap<RAPIER.Collider, readonly [number, number, number, number]>();
+
+  /** The zone's scavenge caches, so neither the player nor an animal walks through them. */
+  setCaches(sites: readonly CacheSite[]) {
+    this.clearSolids('caches');
+    const list: RAPIER.Collider[] = [];
+    for (const s of sites) {
+      const size = CACHE_SOLIDS[s.kind];
+      if (!size) continue;
+      const [w, h, d] = size;
+      const c = this.world.createCollider(
+        RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2)
+          .setTranslation(s.x, s.y + h / 2, s.z)
+          .setRotation({ x: 0, y: Math.sin(s.rot / 2), z: 0, w: Math.cos(s.rot / 2) }),
+      );
+      const r = Math.hypot(w, d) / 2;
+      this.solidBounds.set(c, [s.x - r, s.x + r, s.z - r, s.z + r]);
+      list.push(c);
+    }
+    this.solidColliders.set('caches', list);
+  }
 
   /** Static triangle-mesh colliders (landmark models). Replaces any earlier set under the same key. */
   setSolids(key: string, solids: { positions: Float32Array; indices: Uint32Array }[]) {
