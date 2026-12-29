@@ -3,7 +3,7 @@
  * catchup.worker.ts and what it ran comes back. The time each zone is owed is in the save either way, so a failed or
  * skipped run loses nothing.
  */
-import type { WorldState } from './sim/world';
+import { refreshBlueprints, type WorldState } from './sim/world';
 
 type Result = Pick<WorldState, 'away' | 'nextId' | 'pet'>;
 
@@ -38,6 +38,7 @@ export function createAwayZones(world: WorldState, travelling: () => boolean) {
             world.nextId = Math.max(world.nextId, e.data.nextId);
             // the Glimmer is left alone while its nest is here: the game is running it
             if (!world.machines.some((m) => m.id === world.pet?.home)) world.pet = e.data.pet;
+            refreshBlueprints(world);
           }
           finish();
         };

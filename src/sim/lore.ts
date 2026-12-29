@@ -226,8 +226,8 @@ export const FROST_LOG_SITES: typeof LOG_SITES = [
   { log: 'frost_highcamp', landmark: 'high_camp', lx: -3.2, ly: 0, lz: -4.3, rot: 0 },
 ];
 
-/** Vi Frost Spine must reach (its own Index) before the Ark can head downriver: the same rule as the basin. */
-export const FROST_VI_GATE = 4_000_000;
+/** Vi Frost Spine must reach (its own Index) before the Ark can head downriver: twice the basin's. */
+export const FROST_VI_GATE = 8_000_000;
 
 /**
  * The way on from Frost Spine: all three of its logs and the Vi gate. The flight down to the Drowned City is
@@ -251,7 +251,7 @@ export const DROWNED_LOG_SITES: typeof LOG_SITES = [
 ];
 
 /** Vi the Drowned City must reach before the Ark can head on to the Glass Flats: the same rule again. */
-export const DROWNED_VI_GATE = 4_000_000;
+export const DROWNED_VI_GATE = 8_000_000;
 
 /**
  * The way on from the Drowned City: all three of its logs and the Vi gate. The Glass Flats are not built yet, so

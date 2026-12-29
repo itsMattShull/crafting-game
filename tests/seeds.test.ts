@@ -39,15 +39,15 @@ describe('Farm Plot unlock', () => {
     expect(cost.cobalt).toBeUndefined();
   });
 
-  it('unlocks at 2 MVi in the Frost Spine, whatever the basin unlocked before', () => {
+  it('unlocks at 4 MVi in the Frost Spine, whatever the basin unlocked before', () => {
     const kept = ['machine:farm_plot'];
     const none = new Set<string>();
     setActiveZone('basin');
     expect(inBuildMenu(farm(), kept)).toBe(false);
     setActiveZone('frost');
-    expect(recipeUnlock(farm())).toBe(2_000_000);
-    expect(lockReason(farm(), 1_999_000, none, false, kept)).toBe('Unlocks at 2 MVi');
-    expect(lockReason(farm(), 2_000_000, none, false, kept)).toBeNull();
+    expect(recipeUnlock(farm())).toBe(4_000_000);
+    expect(lockReason(farm(), 3_999_000, none, false, kept)).toBe('Unlocks at 4 MVi');
+    expect(lockReason(farm(), 4_000_000, none, false, kept)).toBeNull();
     setActiveZone('drowned');
     expect(lockReason(farm(), 0, none)).toBeNull();
     setActiveZone('basin');

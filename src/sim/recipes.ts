@@ -3,7 +3,7 @@
  * Pure data. Machine costs are derived from a per-family base cost scaled by level.
  */
 import { MACHINE_DATA } from './machine-defs';
-import { isBasin, isDrowned, isFrost } from './zone';
+import { isBasin, isDrowned, isFrost, zoneViScale } from './zone';
 import { PIECE_ORDER, PIECES, type PieceType } from './build';
 import type { Items } from './items';
 import { GENERATOR_LEVEL, BASIN_GENERATOR_LEVELS, RETIRED_MACHINES } from './energy';
@@ -39,6 +39,8 @@ export interface Recipe {
    * never carries over as an unlocked blueprint
    */
   zoneEarned?: boolean;
+  /** earning it in the Dust Basin does not carry over: every later zone's level has to be reached (Weather Engine) */
+  notFromBasin?: boolean;
   /** Frost Vi needed in the Frost Spine, where it differs from `unlock` */
   frostUnlock?: number;
   /** retired pieces that stay loadable from older saves but are not offered in the menu */
@@ -107,6 +109,7 @@ interface FamilyInfo {
   levelCost?: Cost[];
   requires?: string;
   frostUnlock?: number;
+  notFromBasin?: boolean;
   drownedOnly?: boolean;
   /** levels from this one up are offered from the Frost Spine on (Recipe.fromFrost) */
   frostFrom?: number;
@@ -457,6 +460,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   weather_engine: {
     cost: { alloy: 20, polymer: 12, circuit: 10 },
     unlock: 10_000_000,
+    notFromBasin: true,
     text: 'Drives a whole weather system. Greatly speeds restoration.',
   },
   vi_screen: {
@@ -655,6 +659,7 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     drownedOnly: fam?.drownedOnly,
     fromFrost,
     frostGate: fam?.frostGate,
+    notFromBasin: fam?.notFromBasin,
     zoneEarned: high,
     hidden: RETIRED_MACHINES.has(id),
     level,
@@ -677,7 +682,7 @@ export function refund(items: Items, cost: Cost): void {
 /** Vi this blueprint needs in the zone the player is in. */
 export const recipeUnlock = (r: Recipe): number => {
   if (r.frostGate && isDrowned()) return 0;
-  return isFrost() && r.frostUnlock !== undefined ? r.frostUnlock : r.unlock;
+  return (isFrost() && r.frostUnlock !== undefined ? r.frostUnlock : r.unlock) * zoneViScale();
 };
 /** Whether the current zone has this blueprint at all (buildable now or later). */
 export const inThisZone = (r: Recipe): boolean =>

@@ -3,6 +3,7 @@
  * and each grows only from working machines (Matt, 2026-12-17: progress comes from what the player builds, not
  * from time). A full zone restore takes about 4 hours with a machine built every 9 minutes (rates raised again,
  * Matt, 2026-12-28): early machines add around 10 Vi per second, the biggest terraformers several hundred.
+ * The zones after the Dust Basin ask for twice the Vi everywhere (ZONES.viScale in zone.ts; Matt, 2026-12-29).
  */
 import { MACHINE_DATA } from './machine-defs';
 import type { Machine } from './machines';
