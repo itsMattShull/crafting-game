@@ -678,6 +678,7 @@ const caches = new CacheRenderer(world.seed);
 caches.height = (x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed));
 scene.add(caches.group);
 void caches.load();
+physics.setCaches(caches.sites);
 // bags dropped where the player died (sim: world.bags, contents in containers['bag:<id>'])
 const bags = new BagRenderer();
 scene.add(bags.group);

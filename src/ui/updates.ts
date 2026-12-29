@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Supply lockers, salvage crates, seed boxes and Warden caches are now solid: you can no longer walk through them.',
   'Fixed Assemblers (and other machines) ignoring an Algae Tower, Extractor, locker or other machine standing inside their ring but up or down a slope.',
   'Assemblers now take Algae straight from Algae Towers within about 3 m, so with a Water Condenser beside them too they can keep growing Bacteria on their own.',
   'New Compost Bin Mk2 at 50 kVi: it composts by itself, cutting the Grass Spreader grass within 6 m of it. Build it from the Q menu, or press U on a Compost Bin.',

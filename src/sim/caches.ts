@@ -111,6 +111,19 @@ const COMMON: CacheKind[] = [
   'dust_mound',
 ];
 
+/**
+ * What of each cache model is solid: width along its front, height and depth, closed. Dust mounds are flat heaps
+ * that are walked over, so they have none.
+ */
+export const CACHE_SOLIDS: Partial<Record<CacheKind, readonly [w: number, h: number, d: number]>> = {
+  field_locker: [0.54, 1.79, 0.46],
+  salvage_crate_a: [0.9, 0.4, 0.42],
+  salvage_crate_b: [1.0, 0.47, 0.56],
+  salvage_crate_c: [0.71, 0.37, 0.37],
+  seed_box: [0.79, 0.55, 0.52],
+  warden_cache: [0.83, 0.62, 0.52],
+};
+
 /** Seconds a buried mound takes to dig out before its hatch opens. */
 export const DIG_SECONDS = 3;
 
