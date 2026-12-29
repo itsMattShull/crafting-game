@@ -86,7 +86,7 @@ import { createPost } from './render/post';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from './render/quality';
 import { Benchmark, Profiler } from './render/perf';
 import { FarTerrain, TerrainRenderer, waterLevel } from './render/terrain';
-import { installHeightFog } from './render/heightfog';
+import { installHeightFog, stormFog } from './render/heightfog';
 import { createWater } from './render/water';
 import { createFrostRiver, RIVER_THAW } from './render/frost-river';
 import { createSnowfall } from './render/snowfall';
@@ -213,7 +213,7 @@ import { ANNEX_DOOR, INTERIOR_LAMPS } from './render/landmarks';
 import './ui/ui.css';
 import { createFrozenTags } from './render/frozen';
 import { createColdFx } from './ui/coldfx';
-import { coldRate, isHeated, isHeater, isNight, zoneSurge } from './sim/cold';
+import { coldRate, isHeated, isHeater, isNight, zoneStorm, zoneSurge } from './sim/cold';
 import { Grapple, type GrappleTarget } from './render/grapple';
 import {
   assemblerCanMake,
@@ -2953,6 +2953,9 @@ addEventListener('mousedown', (e) => {
 });
 const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const fwdTmp = new THREE.Vector3();
+const UP = { x: 0, y: 1, z: 0 };
+/** how far indoors the player is for a surge's storm, 0..1 (eased, so a doorway does not pop) */
+let shelter = 0;
 const fwd = new THREE.Vector3();
 const aimOrigin: [number, number, number] = [0, 0, 0];
 const aimDir: [number, number, number] = [0, 0, 0];
@@ -4215,7 +4218,12 @@ function frame(now: number) {
       arkScene.inCabin() || structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
     under: drowned && eye[1] < waterLevel.value,
   });
-  env.apply(shown, world.time, camera.position);
+  // a surge's snow storm (none during a flight)
+  const storm = frost && !arkScene.busy ? zoneStorm(world.coldClock ?? 0, worldVi(world), zoneFullVi()) : 0;
+  // under a roof (yours or one of the old coast's) the storm's snow stays outside and the air is clearer
+  const roofed = storm > 0 && player.sightDistance({ x: eye[0], y: eye[1], z: eye[2] }, UP, 14) < 14;
+  shelter += (Number(roofed) - shelter) * Math.min(1, dt * 3);
+  env.apply(shown, world.time, camera.position, storm, shelter);
   const haze = scene.fog as THREE.FogExp2;
   haze.density = Math.min(haze.density, arkScene.hazeCap);
   if (basin) water.update(shown, camera, dt * waterWarp);
@@ -4247,6 +4255,7 @@ function frame(now: number) {
     innerHeight * renderer.getPixelRatio(),
     (!arkScene.busy && arkScene.inCabin()) ||
       structureAt(world.structures, player.pos.x, eye[1], player.pos.z, 0) !== null,
+    roofed ? 0 : storm,
   );
   water.material.uniforms.uTime.value = gameClock;
   water.material.uniforms.uFogDensity.value = env.fog.density;
@@ -4387,7 +4396,9 @@ function frame(now: number) {
     const sp = sunNdc.copy(camera.position).addScaledVector(env.sunDir, 800).project(camera);
     post.grade.uniforms.uSun.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5);
     const lowSun = Math.exp(-Math.pow(env.sunDir.y / 0.35, 2));
-    post.grade.uniforms.uRay.value = sp.z < 1 && env.sunDir.y > -0.03 ? 0.35 + lowSun * 0.9 : 0;
+    // no shafts of sunlight through a surge's snow storm
+    post.grade.uniforms.uRay.value =
+      sp.z < 1 && env.sunDir.y > -0.03 ? (0.35 + lowSun * 0.9) * (1 - stormFog.value) : 0;
     post.grade.uniforms.uRayColor.value.copy(env.sunColor);
   }
   post.grade.uniforms.uTime.value = gameClock % 10;

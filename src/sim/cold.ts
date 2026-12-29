@@ -13,7 +13,8 @@ import type { Machine } from './machines';
 export const COLD_OUTDOORS = 100 / 180;
 export const COLD_INDOORS = 100 / 360;
 export const COLD_NIGHT = 1.5;
-export const COLD_SURGE = 2;
+/** A Deep Cold surge: full meter in 45 s outside, 90 s in an unheated building (Matt, 2026-12-28: twice as harsh). */
+export const COLD_SURGE = 4;
 /** In reach of a heat source the meter stops filling and empties in 10 seconds. */
 export const COLD_CLEAR = 100 / 10;
 
@@ -101,6 +102,20 @@ export function surgeAt(t: number): Surge {
 export function zoneSurge(t: number, vi: number, fullVi: number): Surge {
   const s = surgeAt(t);
   return vi >= fullVi ? { phase: 'calm', left: 0, count: s.count } : s;
+}
+
+/** How long the surge's snow storm takes to close in (the end of the warning) and to blow itself out after. */
+export const STORM_IN = 12;
+export const STORM_OUT = 8;
+
+/** How thick the surge's snow storm is, 0..1: what the player sees. None once the zone is fully restored. */
+export function zoneStorm(t: number, vi: number, fullVi: number): number {
+  const s = zoneSurge(t, vi, fullVi);
+  if (vi >= fullVi) return 0;
+  if (s.phase === 'surge') return 1;
+  if (s.phase === 'warning') return Math.max(0, 1 - s.left / STORM_IN);
+  const after = t - s.count * SURGE_EVERY - SURGE_SECONDS;
+  return s.count > 0 ? Math.max(0, 1 - after / STORM_OUT) : 0;
 }
 
 /** Night for the cold is the same stretch the clock hurries through: sun well below the horizon. */

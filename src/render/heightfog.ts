@@ -11,6 +11,14 @@ export const HAZE_TOP_LOW = 14; // metres above sea level where the haze starts 
 export const HAZE_TOP_HIGH = 170; // ...and where it is at its thinnest
 export const HAZE_MIN = 0.075; // fog density multiplier high up
 
+/** A Frost Spine surge's snow storm, 0..1: far things that normally show through the haze are lost in it too. */
+export const stormFog = { value: 0 };
+/** The height part of the fog at world height y (as the shader works it out). */
+export function hazeAt(y: number): number {
+  const k = Math.min(1, Math.max(0, (y - HAZE_TOP_LOW) / (HAZE_TOP_HIGH - HAZE_TOP_LOW)));
+  return 1 + (HAZE_MIN - 1) * k * k * (3 - 2 * k);
+}
+
 /** How much of the haze an Algae Tower's clear air removes along the part of a view ray inside it. */
 const ALGAE_CLEAR = 0.85;
 

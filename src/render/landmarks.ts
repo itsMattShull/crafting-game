@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { stormFog } from './heightfog';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { activeZone } from '../sim/zone';
@@ -238,12 +239,16 @@ function patchFog(mat: THREE.Material, scale: number) {
   m.onBeforeCompile = (s, renderer) => {
     before?.call(m, s, renderer);
     s.uniforms.uFogScale = u;
+    s.uniforms.uStorm = stormFog;
     s.fragmentShader = s.fragmentShader
-      .replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform float uFogScale;')
+      .replace(
+        '#include <fog_pars_fragment>',
+        '#include <fog_pars_fragment>\nuniform float uFogScale;\nuniform float uStorm;',
+      )
       .replace(
         '#include <fog_fragment>',
         `#ifdef USE_FOG
-          float fogFactor = 1.0 - exp(-uFogScale * fogDensity * fogDensity * vFogDepth * vFogDepth);
+          float fogFactor = 1.0 - exp(-mix(uFogScale, 1.0, uStorm) * fogDensity * fogDensity * vFogDepth * vFogDepth);
           gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
         #endif`,
       );
