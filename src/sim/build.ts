@@ -9,7 +9,7 @@ import { DECK_FLOOR_LIFT, deckAt, onDecks } from './floating';
 import type { Machine } from './machines';
 import { heightAt, makeHeightFn, type HeightFn, type Pad } from './terrain';
 import { frostUnbuildable } from './frost-terrain';
-import { isDrowned, isFrost } from './zone';
+import { activeZone, isDrowned, isFrost } from './zone';
 
 export type Side = 'E' | 'W' | 'N' | 'S'; // E=+x, W=-x, S=+z, N=-z
 export type StructureType = 'dome' | 'room' | 'corridor' | 'junction' | 'greenhouse' | 'airlock';
@@ -371,7 +371,7 @@ let fieldCache: { seed: number; key: string; fn: HeightFn } | null = null;
 export function terrainHeight(state: Pick<BuildState, 'seed' | 'structures'>): HeightFn {
   let sum = 0;
   for (const s of state.structures) sum += s.id;
-  const key = `${state.structures.length}:${sum}`;
+  const key = `${activeZone()}:${state.structures.length}:${sum}`;
   if (fieldCache && fieldCache.seed === state.seed && fieldCache.key === key) return fieldCache.fn;
   const fn = makeHeightFn(state.seed, padsOf(state.structures, state.seed));
   fieldCache = { seed: state.seed, key, fn };

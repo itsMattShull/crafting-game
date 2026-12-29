@@ -171,6 +171,8 @@ import { createGuide } from './ui/guide';
 import { createVitalAlerts } from './ui/alerts';
 import { playHud, prepaint, walkOut } from './ui/prepaint';
 import { createUnlockPopup } from './ui/unlocks';
+import { catchUp } from './sim/catchup';
+import { createAwayZones } from './away-zones';
 import { reachedLandmarks } from './sim/objectives';
 import { viPerSecond, zoneFullVi } from './sim/vitality';
 import { createBackpack } from './ui/backpack';
@@ -3432,15 +3434,20 @@ async function travelTo(dest: ZoneId): Promise<boolean> {
   location.reload();
   return true;
 }
+const awayZones = createAwayZones(world, () => travelling);
 const pauseMenu = createPauseMenu({
   resume: () => {
     resumeGame();
     if (getSettings().fullscreen) enterFullscreen();
   },
-  save: saveGame,
+  save: async () => {
+    await awayZones.refresh();
+    await saveGame();
+  },
   quit: async () => {
     quitting = true;
     try {
+      await awayZones.refresh();
       await saveGame();
     } catch (err) {
       quitting = false;
@@ -3509,6 +3516,13 @@ addEventListener('keydown', (e) => {
   else if (entered && !quitting && !isMenuOpen() && !buildMode && performance.now() - menuEscAt > 400)
     openPause();
 });
+// the zones left behind are brought up to date every ten minutes of play (and on Save and Quit, above)
+let awayAt = 0;
+setInterval(() => {
+  if (playSeconds - awayAt < 600) return;
+  awayAt = playSeconds;
+  void awayZones.refresh();
+}, 15000);
 // autosave: every 3 minutes, and when the tab is hidden or closed
 setInterval(() => {
   if (!isPaused() && performance.now() - lastSaveAt > 180000) void saveGame().catch(() => {});
@@ -4005,7 +4019,7 @@ function frame(now: number) {
       }
     guide.update(world, viPerSecond(world.machines, worldVi(world)), player.pos.x, player.pos.z, yaw);
     checkLore();
-    checkUnlocks();
+    if (!booting && !arkScene.busy) checkUnlocks(); // after a flight, once the zone is on show
     checkGrapplePattern();
     listenForStations();
     // the zone just ran out of energy (or got it back)
@@ -4421,6 +4435,15 @@ requestAnimationFrame(frame);
 void getReady()
   .catch((e) => console.warn(e))
   .finally(() => {
+    // the time this zone ran while the player was elsewhere; its ground is built by now, so Nursery trees dodge rocks
+    if (world.catchUp) {
+      viSeen ??= world.catchUp.vi; // what it unlocked meanwhile is still announced
+      try {
+        catchUp(world);
+      } catch (e) {
+        console.warn('catch-up failed', e);
+      }
+    }
     booting = false;
     if (arriving) arkScene.zoneReady();
     else hideLoading();

@@ -214,6 +214,13 @@ export interface WorldState {
   /** The Skerry and the Skimsail (sim/skerry.ts, sim/skimsail.ts): where they are. They stay in the Drowned City. */
   skerry?: SkerryState;
   skimsail?: SailState;
+  /**
+   * Set while the player is in another zone: the world's tick and the hour this one has been run up to, and its Vi when
+   * the player left (so what it unlocked since is announced on the way back).
+   */
+  leftAt?: { tick: number; hour: number; vi: number };
+  /** Time the zone ran without the player that has still to be replayed (sim/catchup.ts). */
+  catchUp?: { seconds: number; hour: number; vi: number };
   /** Trees Sapling Nurseries planted (sim/grove.ts); grown ones outlive their Nursery. Optional: older saves lack it. */
   trees?: GroveTree[];
   /** Seconds spent in the Frost Spine since first landing (sim/frost.ts): times the Deep Cold surges. */
@@ -260,6 +267,8 @@ export const ZONE_KEYS = [
   'decks',
   'skerry',
   'skimsail',
+  'leftAt',
+  'catchUp',
 ] as const;
 export type ZoneState = Partial<Pick<WorldState, (typeof ZONE_KEYS)[number]>>;
 
@@ -301,6 +310,7 @@ function travel(state: WorldState, to: ZoneId): boolean {
   const from = zoneOf(state);
   if (to === from) return false;
   state.blueprints = [...new Set([...(state.blueprints ?? []), ...unlockedHere(state)])];
+  state.leftAt = { tick: state.tick, hour: state.time, vi: worldVi(state) };
   const left: Record<string, unknown> = {};
   const here = state as unknown as Record<string, unknown>;
   const arrive = (state.away?.[to] ?? freshZone()) as Record<string, unknown>;
@@ -315,6 +325,14 @@ function travel(state: WorldState, to: ZoneId): boolean {
   );
   for (const k of ZONE_KEYS) delete here[k];
   Object.assign(here, arrive);
+  const gone = state.leftAt;
+  if (gone) {
+    const seconds = (state.catchUp?.seconds ?? 0) + (state.tick - gone.tick) * SIM_DT;
+    // nothing is owed after a swap straight back, as when a flight's save fails
+    if (seconds > 0 || worldVi(state) > gone.vi)
+      state.catchUp = { seconds, hour: state.catchUp?.hour ?? gone.hour, vi: gone.vi };
+    delete state.leftAt;
+  }
   state.containers = { ...state.containers, ...carried };
   for (const [k, v] of Object.entries(oldLayouts))
     if (k === PACK || k.startsWith('ark:')) (state.layouts ??= {})[k] = v;
@@ -1657,14 +1675,27 @@ export function dronesGrounded(state: WorldState): boolean {
 export function stepWorld(state: WorldState, advanceTime = true): void {
   setActiveZone(zoneOf(state));
   state.tick++;
+  stepZone(state, SIM_DT, state.tick % SLOW_TICKS === 0);
+  if (advanceTime) state.time = (state.time + (SIM_DT * 24 * clockRate(state.time)) / DAY_SECONDS) % 24;
+}
+
+/** The look-around work (assemblers, scanners, drone dispatch) runs once in this many ticks. */
+export const SLOW_TICKS = 30;
+
+/**
+ * `dt` seconds of everything in the current zone that runs without the player: stepWorld calls it every tick, and
+ * sim/catchup.ts in longer steps for the time spent in another zone. `slow` runs the look-around work, which is due
+ * every SLOW_TICKS * SIM_DT seconds. Drones move in `droneSteps` parts, so a long step loses little at each landing.
+ */
+export function stepZone(state: WorldState, dt: number, slow: boolean, droneSteps = 1): void {
   if (zoneOf(state) !== 'frost') idleMeltTowers(state.machines);
   // the zone's energy budget decides which machines run (all or none of the energy users)
   applyPower(state.machines);
   // the cold freezes what no heater reaches, and times the surges
-  if (zoneOf(state) === 'frost') stepFrost(state, SIM_DT);
+  if (zoneOf(state) === 'frost') stepFrost(state, dt);
   if (zoneOf(state) === 'drowned') {
     const before = state.tideClock ?? 0;
-    stepTide(state, worldVi(state), SIM_DT);
+    stepTide(state, worldVi(state), dt);
     state.gathered = regrowDrowned(state.gathered, before, state.tideClock!);
     const level = waterLevelOf(state, worldVi(state), zoneFullVi());
     stepFloating(state, level);
@@ -1674,29 +1705,24 @@ export function stepWorld(state: WorldState, advanceTime = true): void {
       if (bed < -1 && b.y < level + 0.5) b.y = Math.max(bed, level - 0.12);
     }
   }
-  stepProduction(state.machines, state.containers, SIM_DT, state.growRate, state.seed);
+  stepProduction(state.machines, state.containers, dt, state.growRate, state.seed);
   // Nursery trees inside a busy Pollinator Hive's radius grow faster
   const hives = busyHives(state.machines);
-  stepGroves(
-    state,
-    SIM_DT * (state.growRate || 1),
-    hives.length ? (t) => pollenAt(hives, t.x, t.z) : undefined,
-  );
+  stepGroves(state, dt * (state.growRate || 1), hives.length ? (t) => pollenAt(hives, t.x, t.z) : undefined);
   // Vi grows only from working machines, factor by factor
   const f = ensureFactors(state);
   const rates = factorRates(state.machines);
-  for (const k of FACTORS) f[k] += rates[k] * SIM_DT;
+  for (const k of FACTORS) f[k] += rates[k] * dt;
   state.terraform = terraformFromVi(viTotal(f));
   // machines fill and empty their own slots: forget sorted spots whose item has gone, twice a second
-  if (state.layouts && state.tick % 30 === 0) syncLayouts(state);
+  if (state.layouts && slow) syncLayouts(state);
   // these look around for neighbours, so twice a second is plenty
-  if (state.tick % 30 === 0) {
-    stepAssemblers(state.machines, state.structures, state.containers, SIM_DT * 30);
-    stepScanners(state, SIM_DT * 30);
+  if (slow) {
+    stepAssemblers(state.machines, state.structures, state.containers, SIM_DT * SLOW_TICKS);
+    stepScanners(state, SIM_DT * SLOW_TICKS);
     dispatchDrones(state, dronesGrounded(state));
   }
-  stepDrones(state, SIM_DT);
-  if (advanceTime) state.time = (state.time + (SIM_DT * 24 * clockRate(state.time)) / DAY_SECONDS) % 24;
+  for (let i = 0; i < droneSteps; i++) stepDrones(state, dt / droneSteps);
 }
 
 /** Fixed-timestep accumulator. Returns the render interpolation alpha. */
