@@ -298,12 +298,15 @@ function nextFlight(w: DroneWorld, carry: number, r: Reserved): Wanted | null {
     .map((m) => ({ m, full: slotsUsed(w.containers[`machine:${m.id}`] ?? {}) / (producerSlots(m) || 1) }))
     .filter((p) => p.full > 0)
     .sort((a, b) => b.full - a.full);
+  // an item no locker will take is not asked about again: with them all full, that is most of this function's work
+  const nowhere = new Set<string>();
   for (const { m } of producers) {
     for (const item of Object.keys(w.containers[`machine:${m.id}`] ?? {})) {
       const have = free(m, item);
-      if (have < 1) continue;
+      if (have < 1 || nowhere.has(item)) continue;
       const to = pickLocker(w, item, m, r);
       if (to) return { item, n: Math.min(carry, have, roomAt(w, to, item, r)), from: m, to };
+      nowhere.add(item);
     }
   }
   return null;
@@ -315,12 +318,16 @@ export function dispatchDrones(w: DroneWorld, grounded: boolean): void {
   const docks = w.machines.filter((m) => isDroneDock(m) && m.working);
   if (!docks.length) return;
   // loads with nowhere to go leave as soon as somewhere opens up
+  const stuck = new Set<string>();
   for (const dock of docks)
     for (const j of dock.jobs ?? []) {
-      if (j.phase !== 'hold') continue;
+      if (j.phase !== 'hold' || stuck.has(j.item)) continue;
       const a = padPoint(dock, j.pad);
       const to = pickLocker(w, j.item, a, reservations(w));
-      if (!to) continue;
+      if (!to) {
+        stuck.add(j.item);
+        continue;
+      }
       j.to = to.id;
       fly(w, dock, j, 'carry', a, hoverPoint(to, w.structures));
     }
