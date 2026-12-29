@@ -26,6 +26,14 @@ export const NEARBY_REACH = MACHINE_DATA.storage_1?.w ?? 1.06;
  */
 export const ASSEMBLER_REACH = 3.3;
 
+/**
+ * How much higher or lower something outdoors may stand and still be within reach. The ground is rarely level: at
+ * 1.5 m, about 1 in 12 machines standing inside the ring on a slope were left out (Matt, 2026-12-29).
+ */
+export const OUTDOOR_RISE = ASSEMBLER_REACH;
+/** Indoors, only what stands on a floor at about the same height. */
+const FLOOR_RISE = 1.5;
+
 /** How far from its footprint machine `m` draws on what is around it, in metres. */
 export const reachOf = (m: Pick<Machine, 'type'>) =>
   MACHINE_DATA[m.type]?.family === 'assembler'
@@ -82,7 +90,7 @@ export function linked(a: Placed, b: Placed, structures: readonly Structure[]): 
   const fa = floorOf(a, structures);
   const fb = floorOf(b, structures);
   if (!fa !== !fb) return false; // one indoors, one outdoors: a wall is in between
-  return Math.abs(a.y - b.y) < 1.5;
+  return Math.abs(a.y - b.y) < (fa ? FLOOR_RISE : OUTDOOR_RISE);
 }
 
 /** Storage lockers next to `m`, nearest first. Empty for machines that do not use nearby storage. */
@@ -118,7 +126,7 @@ export function producersBeside(m: Placed & { id?: number }, machines: readonly 
   const beside = (family: string) =>
     nearest(
       others
-        .filter((x) => MACHINE_DATA[x.type]?.family === family && Math.abs(x.y - m.y) < 1.5)
+        .filter((x) => MACHINE_DATA[x.type]?.family === family && Math.abs(x.y - m.y) < OUTDOOR_RISE)
         .map((x) => ({ x, d: boxGap(box, machineBox(x)) }))
         .filter((p) => p.d <= ASSEMBLER_REACH + 1e-6),
     );

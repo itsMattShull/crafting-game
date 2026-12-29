@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand, createWorld, stepWorld, type WorldState } from '../src/sim/world';
-import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState, stepAssemblers } from '../src/sim/assembler';
+import {
+  ASSEMBLER_RECIPES,
+  ASSEMBLER_SECONDS,
+  assemblerState,
+  stepAssemblers,
+  assemblerSources,
+} from '../src/sim/assembler';
 import { ASSEMBLER_SLOTS, COMPOST_SECONDS, COMPOST_SLOTS, GRASS_RADIUS } from '../src/sim/production';
 import { MACHINE_DATA, machineBox, type Machine } from '../src/sim/machines';
 import { ASSEMBLER_REACH, producersBeside } from '../src/sim/nearby';
@@ -146,6 +152,15 @@ describe('Assembler', () => {
     expect(w.containers[`machine:${a.id}`]).toEqual({ bacteria: 1 });
     expect(w.containers[`machine:${condenser.id}`].water_flask ?? 0).toBe(0);
     expect(w.containers[`machine:${tower.id}`].algae ?? 0).toBe(0);
+  });
+  it('reaches machines and lockers up or down a slope from it', () => {
+    const w = createWorld(SEED);
+    const a = put(w, 'assembler', 0, 0);
+    const tower = put(w, 'algae_tower', -3, 0);
+    const locker = right(w, a, 'storage_1', 0.3);
+    tower.y = 2.8;
+    locker.y = -2.8;
+    expect(assemblerSources(a, w.machines, w.structures)).toEqual([tower, locker]);
   });
   it('takes compost from a Compost Bin and fiber from the grass of a Grass Spreader further off', () => {
     const w = createWorld(SEED);
