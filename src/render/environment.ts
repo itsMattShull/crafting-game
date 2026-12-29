@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { activeZone } from '../sim/zone';
+import { hazeAt, stormFog } from './heightfog';
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const C = (hex: number) => new THREE.Color(hex);
@@ -44,6 +45,10 @@ const GREEN = {
   stars: 1,
 };
 const MOON = C(0x9db8ff);
+/** A surge's snow storm: its colour by day and night, and its fog (shapes are lost past about 15 m, gusts move it). */
+const STORM_DAY = C(0xbcc8d6);
+const STORM_NIGHT = C(0x202b3e);
+const STORM_DENSITY = 0.09;
 
 /** Frost Spine: a hard, colourless cold while frozen; a crisp northern summer once thawed. The sun rides lower. */
 const FROZEN: typeof RUINED = {
@@ -127,7 +132,11 @@ export interface Environment {
   zenith: THREE.Color;
   sunColor: THREE.Color;
   fog: THREE.FogExp2;
-  apply(terraform: number, hour: number, focus: THREE.Vector3): void;
+  /**
+   * `storm` 0..1: a Frost Spine surge's whiteout, which hides the sky, the sun and all but the nearest ground.
+   * `shelter` 0..1: under a roof, where the storm's haze is much thinner.
+   */
+  apply(terraform: number, hour: number, focus: THREE.Vector3, storm?: number, shelter?: number): void;
   /** Quality hooks: shadow map size (0 = shadows off) and sky-reflection cost. */
   setShadowMap(size: number): void;
   setReflections(size: number, intervalMs: number): void;
@@ -163,6 +172,8 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       uTime: { value: 0 },
       uCloud: { value: 0.5 },
       uAurora: { value: 0 },
+      uStorm: { value: 0 },
+      uStormColor: { value: new THREE.Color() },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -173,7 +184,8 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uZenith, uHorizon, uSunDir, uMoonDir, uSunColor;
-      uniform float uHaze, uNight, uStars, uTime, uCloud, uAurora;
+      uniform float uHaze, uNight, uStars, uTime, uCloud, uAurora, uStorm;
+      uniform vec3 uStormColor;
       varying vec3 vDir;
       float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
       float vh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -238,6 +250,7 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
         // a small, soft moon: bright enough to read as the moon, not so bright that bloom turns it into a sun
         col += vec3(0.75, 0.85, 1.0) * (smoothstep(0.99955, 0.9998, m) * 1.15 + pow(m, 400.0) * 0.05) * uNight;
         col = mix(col, uHorizon, smoothstep(0.0, -0.15, d.y));
+        col = mix(col, uStormColor, uStorm);
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
@@ -322,7 +335,9 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       iblInterval = intervalMs;
       iblKey = ''; // re-bake at the new size on the next frame
     },
-    apply(t, hour, focus) {
+    apply(t, hour, focus, storm = 0, shelter = 0) {
+      // the reflections below are baked from a clear sky: a storm comes and goes too fast to re-bake them
+      skyMat.uniforms.uStorm.value = 0;
       const e = t * t * (3 - 2 * t);
       // sun path: rises at 6, sets at 18, slightly tilted so shadows are never straight down
       const ang = ((hour - 6) / 24) * Math.PI * 2;
@@ -417,6 +432,22 @@ export function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRende
       env.grade.sat = lerp(ruined.sat, green.sat, e) * lerp(0.85, 1, dayF);
       env.grade.bloom = lerp(ruined.bloom, green.bloom, e) + nightF * 0.04;
       env.grade.exposure = lerp(ruined.exposure, green.exposure, e) * lerp(1.12, 1, dayF) * (1 + twi * 0.3);
+
+      stormFog.value = storm;
+      if (storm > 0) {
+        const white = skyMat.uniforms.uStormColor.value as THREE.Color;
+        white.copy(STORM_NIGHT).lerp(STORM_DAY, dayF);
+        fog.color.lerp(white, storm);
+        skyMat.uniforms.uStormColor.value.copy(fog.color);
+        skyMat.uniforms.uStorm.value = storm;
+        // the height haze would thin the storm out on high ground: keep it as thick wherever the player stands
+        const s = performance.now() / 1000;
+        const gust = 1 + 0.22 * Math.sin(s * 0.9) * Math.sin(s * 0.31 + 2);
+        const thick = STORM_DENSITY * gust * (1 - 0.55 * shelter);
+        fog.density = lerp(fog.density, thick / hazeAt(focus.y), storm);
+        // flat light, no hard shadows
+        sun.intensity *= 1 - 0.75 * storm;
+      }
     },
   };
   return env;

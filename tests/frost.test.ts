@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { COLD_CLEAR, SURGE_EVERY, coldRate, surgeAt, zoneSurge } from '../src/sim/cold';
+import {
+  COLD_CLEAR,
+  STORM_IN,
+  STORM_OUT,
+  SURGE_EVERY,
+  SURGE_SECONDS,
+  coldRate,
+  surgeAt,
+  zoneStorm,
+  zoneSurge,
+} from '../src/sim/cold';
 import { REGROW_SECONDS } from '../src/sim/frost';
 import { cacheSites } from '../src/sim/caches';
 import { RECIPE_BY_KEY, inBuildMenu, lockReason } from '../src/sim/recipes';
@@ -24,7 +34,10 @@ describe('Frost Spine cold', () => {
     expect(100 / coldRate({ ...at, indoors: true })).toBeCloseTo(360);
     expect(coldRate({ ...at, night: true })).toBeCloseTo(coldRate(at) * 1.5);
     // night and surge do not stack
-    expect(coldRate({ ...at, night: true, surge: true })).toBeCloseTo(coldRate(at) * 2);
+    expect(coldRate({ ...at, night: true, surge: true })).toBeCloseTo(coldRate(at) * 4);
+    // a surge fills the meter in 45 s outside, 90 s in an unheated building
+    expect(100 / coldRate({ ...at, surge: true })).toBeCloseTo(45);
+    expect(100 / coldRate({ ...at, indoors: true, surge: true })).toBeCloseTo(90);
     expect(coldRate({ ...at, warm: true })).toBe(-COLD_CLEAR);
   });
 
@@ -41,6 +54,18 @@ describe('Frost Spine cold', () => {
       expect(zoneSurge(t, full - 1, full)).toEqual(surgeAt(t));
       expect(zoneSurge(t, full, full).phase).toBe('calm');
     }
+  });
+
+  it('closes a snow storm in at the end of the warning and blows it out after the surge', () => {
+    const full = 25_000_000;
+    const at = (t: number) => zoneStorm(t, 0, full);
+    expect(at(5)).toBe(0);
+    expect(at(SURGE_EVERY - STORM_IN - 1)).toBe(0);
+    expect(at(SURGE_EVERY - STORM_IN / 2)).toBeCloseTo(0.5);
+    expect(at(SURGE_EVERY + 10)).toBe(1);
+    expect(at(SURGE_EVERY + SURGE_SECONDS + STORM_OUT / 2)).toBeCloseTo(0.5);
+    expect(at(SURGE_EVERY + SURGE_SECONDS + STORM_OUT + 1)).toBe(0);
+    expect(zoneStorm(SURGE_EVERY + 10, full, full)).toBe(0);
   });
 
   it('gives exactly one stove from the heater crate, which builds it', () => {

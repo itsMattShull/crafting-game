@@ -14,6 +14,8 @@ interface Layer {
   squash: number;
   opacity: number;
 }
+/** Sprites are never drawn wider than this, in pixels. */
+const MAX_PX = 24;
 
 function makeLayer(o: Layer, time: { value: number }, amount: { value: number }, light: { value: number }) {
   const pos = new Float32Array(o.count * 3);
@@ -52,7 +54,7 @@ function makeLayer(o: Layer, time: { value: number }, amount: { value: number },
         vec3 edge = 1.0 - smoothstep(vec3(0.35), vec3(0.5), abs(p / uBox));
         vec4 mv = viewMatrix * vec4(p + uCentre, 1.0);
         gl_Position = projectionMatrix * mv;
-        gl_PointSize = clamp(uSize * (0.6 + 0.8 * k) * uScale / -mv.z, 1.0, 24.0);
+        gl_PointSize = clamp(uSize * (0.6 + 0.8 * k) * uScale / -mv.z, 1.0, ${MAX_PX.toFixed(1)});
         // fewer flakes as the zone thaws, and none right against the lens
         vA = edge.x * edge.y * edge.z * step(k, uAmount) * smoothstep(0.4, 1.4, -mv.z);
       }`,
@@ -106,13 +108,29 @@ export function createSnowfall() {
     blowing,
     light,
   );
+  // a Deep Cold surge's blizzard: many more flakes, close round the player and driven hard sideways
+  const storm = { value: 0 };
+  const blizzard = makeLayer(
+    {
+      count: 14000,
+      box: new THREE.Vector3(22, 13, 22),
+      wind: new THREE.Vector3(9.5, -2.6, 2.1),
+      size: 0.075,
+      squash: 0.75,
+      opacity: 0.9,
+    },
+    time,
+    storm,
+    light,
+  );
   const group = new THREE.Group();
-  group.add(flakes.points, drift.points);
+  group.add(flakes.points, drift.points, blizzard.points);
   return {
     group,
     /**
      * `feet` is the ground level under the camera, `terraform` 0..1, `night` 0..1, `clock` in seconds and `screen`
-     * the drawing buffer's height in pixels (sprite sizes follow it). Hidden indoors.
+     * the drawing buffer's height in pixels (sprite sizes follow it). `surge` 0..1 is a Deep Cold surge's storm, which
+     * snows however thawed the zone is. Hidden indoors.
      */
     update(
       camera: THREE.Camera,
@@ -122,8 +140,9 @@ export function createSnowfall() {
       clock: number,
       screen: number,
       indoors: boolean,
+      surge = 0,
     ) {
-      group.visible = !indoors && terraform < 0.75;
+      group.visible = !indoors && (terraform < 0.75 || surge > 0);
       if (!group.visible) return;
       time.value = clock % 3600;
       snowing.value = 0.55 * (1 - THREE.MathUtils.smoothstep(terraform, 0.3, 0.75));
@@ -131,6 +150,13 @@ export function createSnowfall() {
       const gust = 0.6 + 0.4 * Math.sin(clock * 0.21) * Math.sin(clock * 0.047 + 2);
       blowing.value = gust * (1 - THREE.MathUtils.smoothstep(terraform, 0.15, 0.5));
       light.value = 1 - night * 0.82;
+      storm.value = surge;
+      blizzard.points.visible = surge > 0;
+      // the everyday snow and spindrift thicken with it
+      snowing.value = Math.max(snowing.value, surge);
+      blowing.value = Math.max(blowing.value, surge * 1.6);
+      blizzard.mat.uniforms.uCentre.value.copy(camera.position);
+      blizzard.mat.uniforms.uScale.value = screen * 0.8;
       flakes.mat.uniforms.uCentre.value.copy(camera.position);
       flakes.mat.uniforms.uScale.value = screen * 0.8;
       drift.mat.uniforms.uCentre.value.set(camera.position.x, feet + 0.4, camera.position.z);
