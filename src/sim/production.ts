@@ -2,7 +2,8 @@
  * What machines make while they run (Matt, 2026-12-17):
  * - Extractor levels 1-3 dig basic resources into their own slots (left click opens them). Level 1 finds random
  *   basics, level 2 mostly the basin's commonest resource (scrap), level 3 digs the one the player picks.
- * - The Compost Bin turns 2 plant fiber into 1 compost.
+ * - The Compost Bin turns 2 plant fiber into 1 compost. The Mk2 also cuts that fiber itself from Grass Spreader grass
+ *   within COMPOST_MK2_REACH (Matt, 2026-12-29).
  * - A Grass Spreader grows grass the player can cut with the Shovel for plant fiber.
  * - A Breather keeps the air breathable within its radius.
  * - Grow Cells grow their crop.
@@ -24,6 +25,7 @@ import {
   growerOf,
   bedsOf,
   isPetNest,
+  machineBox,
   type Machine,
 } from './machines';
 import { isShed, stepShed } from './puffram';
@@ -113,6 +115,8 @@ export const ASSEMBLER_SLOTS = 8;
 export const COMPOST_SLOTS = 6;
 export const COMPOST_SECONDS = 45;
 export const FIBER_PER_COMPOST = 2;
+/** How far from its footprint a Compost Bin Mk2 reaches, to grass (and lockers), in metres. */
+export const COMPOST_MK2_REACH = 6;
 
 /** Grass Spreader cover radius by level (render/groundcover.ts draws the same disc). */
 export const GRASS_RADIUS = [6, 10, 16, 24, 34];
@@ -217,6 +221,31 @@ export const isAlgae = (m: Pick<Machine, 'type'>) => family(m) === 'algae_tower'
 /** How far a tower's crust has spread, 0..1. */
 export const crustOf = (m: Pick<Machine, 'crust'>) => Math.min(1, (m.crust ?? 0) / CRUST_SECONDS);
 export const isAssembler = (m: Pick<Machine, 'type'>) => family(m) === 'assembler';
+
+/**
+ * Grass Spreaders whose grass comes within `reach` of machine `m`'s footprint, nearest first. The spreader itself may
+ * stand much further off; its grass lies on whatever ground is there, so heights are not compared.
+ */
+export function grassWithin(
+  m: Pick<Machine, 'type' | 'x' | 'y' | 'z' | 'rot'> & { id?: number },
+  machines: readonly Machine[],
+  reach: number,
+): Machine[] {
+  const b = machineBox(m);
+  return machines
+    .filter((x) => x.id !== m.id && isGrassSpreader(x))
+    .map((x) => ({
+      x,
+      d: Math.hypot(Math.max(0, Math.abs(x.x - b.cx) - b.hx), Math.max(0, Math.abs(x.z - b.cz) - b.hz)),
+    }))
+    .filter((p) => p.d < GRASS_RADIUS[levelOfMachine(p.x) - 1] + reach)
+    .sort((p, q) => p.d - q.d || p.x.id - q.x.id)
+    .map((p) => p.x);
+}
+export const isCompostMk2 = (m: Pick<Machine, 'type'>) => isCompost(m) && levelOfMachine(m) >= 2;
+/** Whole cuts of grass ready across `spreaders`. */
+export const grassReady = (spreaders: readonly Machine[]) =>
+  spreaders.reduce((s, g) => s + Math.floor(g.grass ?? 0), 0);
 
 /** Slots of a producing machine's container (0 when it has none). */
 export function producerSlots(m: Pick<Machine, 'type'>): number {
@@ -427,14 +456,25 @@ export function stepProduction(
       if (m.autoDestroy && destroyerFull(m, boxes)) destroyContents(m, boxes);
     } else if (fam === 'compost_bin') {
       const box = (boxes[`machine:${m.id}`] ??= {});
-      if ((box.fiber ?? 0) < FIBER_PER_COMPOST) {
+      const held = box.fiber ?? 0;
+      const grass = isCompostMk2(m) ? grassWithin(m, machines, COMPOST_MK2_REACH) : [];
+      if (held + grassReady(grass) < FIBER_PER_COMPOST) {
+        m.busy = false;
         m.progress = 0;
         continue;
       }
+      // fiber leaving its slots makes room; composting grass alone needs a free one
+      m.busy = held > 0 || roomFor('compost', COMPOST_SLOTS, box) > 0;
+      if (!m.busy) continue;
       m.progress = (m.progress ?? 0) + dt;
       if (m.progress >= COMPOST_SECONDS) {
-        takeFrom(box, 'fiber', FIBER_PER_COMPOST);
-        // fiber just left, so compost always has room
+        // what is in its slots first, the rest cut from the grass (no seeds, unlike the Shovel)
+        let left = FIBER_PER_COMPOST - takeFrom(box, 'fiber', FIBER_PER_COMPOST);
+        for (const g of grass) {
+          const cut = Math.min(left, Math.floor(g.grass ?? 0));
+          g.grass = (g.grass ?? 0) - cut;
+          left -= cut;
+        }
         addTo(box, 'compost', 1);
         m.progress = 0;
         m.made = (m.made ?? 0) + 1;

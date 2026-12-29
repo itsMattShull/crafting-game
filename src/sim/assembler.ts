@@ -2,7 +2,8 @@
  * The Assembler (Matt, 2026-12-24): a hands-free Workbench and, once its blueprint is unlocked, Science Bench (Matt,
  * 2026-12-28; assemblerCanMake in sim/world.ts). The player picks one part; whenever its materials are in
  * reach it makes one every ASSEMBLER_SECONDS into its own slots. Materials come out of Extractors, Storage lockers
- * and, from Matt, 2026-12-29, other Assemblers, Compost Bins (their compost, never the fiber waiting in them) and the
+ * and, from Matt, 2026-12-29, other Assemblers, Water Condensers,
+ * Compost Bins (their compost, never the fiber waiting in them) and the
  * grass of a Grass Spreader (as Plant Fiber), all within ASSEMBLER_REACH of it (sim/nearby.ts). When its slots are full
  * it stops, using nothing up, until something is taken out: it never puts what it makes into lockers.
  *

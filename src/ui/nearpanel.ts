@@ -12,6 +12,8 @@ export interface NearInfo {
   machine: string;
   /** it also draws on machines and grass that make materials (the Assembler): they are listed with the lockers */
   producers?: boolean;
+  /** how far it reaches in metres, when further than one locker's width */
+  reach?: number;
   items: Record<string, number>;
   /** `unit` says what used/slots count, when it is not slots */
   lockers: { type: string; label: string; used: number; slots: number; unit?: string }[];
@@ -29,12 +31,12 @@ export function nearPanel(root: HTMLElement, tip: Tip) {
     render(info: NearInfo, extra: string, onClick?: (id: string) => void) {
       const n = info.lockers.length;
       // the Assembler reaches further than "next to"
-      const beside = info.producers ? 'near' : 'next to';
+      const beside = info.producers || info.reach ? 'near' : 'next to';
       const none = info.producers ? 'Nothing to draw from' : 'No Storage locker';
       sub.textContent = n
         ? info.producers
           ? `Drawn from ${n} machine${n > 1 ? 's' : ''} ${beside} ${info.machine}`
-          : `${n} Storage locker${n > 1 ? 's' : ''} next to ${info.machine}`
+          : `${n} Storage locker${n > 1 ? 's' : ''} ${beside} ${info.machine}`
         : `${none} ${beside} ${info.machine}`;
       grid.innerHTML = '';
       const ids = Object.keys(info.items).filter((k) => info.items[k] > 0);
@@ -46,8 +48,8 @@ export function nearPanel(root: HTMLElement, tip: Tip) {
       grid.hidden = ids.length === 0;
       empty.textContent = !n
         ? info.producers
-          ? `Place a Storage locker, Extractor, Compost Bin or another Assembler within 3 m of ${info.machine}, or a Grass Spreader whose grass comes that close, and it takes what it needs. Only lockers have to be on the same side of any wall.`
-          : `Place a Storage locker within one locker's width of ${info.machine} and it can use what is inside. Both have to be indoors, or both outdoors.`
+          ? `Place a Storage locker, Extractor, Water Condenser, Compost Bin or another Assembler within 3 m of ${info.machine}, or a Grass Spreader whose grass comes that close, and it takes what it needs. Only lockers have to be on the same side of any wall.`
+          : `Place a Storage locker within ${info.reach ? `${info.reach} m` : "one locker's width"} of ${info.machine} and it can use what is inside. Both have to be indoors, or both outdoors.`
         : ids.length
           ? ''
           : `The ${info.producers ? 'machines' : 'lockers'} ${beside} it are empty.`;

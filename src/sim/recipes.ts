@@ -333,7 +333,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   assembler: {
     cost: { scrap: 14, alloy: 4, circuit: 3 },
     unlock: 50_000,
-    text: 'Pick one part and it keeps making it, using materials within 3 m of it: from Storage lockers, Extractors, Compost Bins, other Assemblers and Grass Spreader grass. It stops when its own slots are full. With the Science Bench unlocked it makes its items too.',
+    text: 'Pick one part and it keeps making it, using materials within 3 m of it: from Storage lockers, Extractors, Water Condensers, Compost Bins, other Assemblers and Grass Spreader grass. It stops when its own slots are full. With the Science Bench unlocked it makes its items too.',
   },
   workbench: {
     cost: { scrap: 8, silica: 2 },
@@ -357,8 +357,16 @@ const FAMILIES: Record<string, FamilyInfo> = {
   },
   compost_bin: {
     cost: { scrap: 5, clay: 3 },
-    unlock: 0,
+    levelCost: [
+      { scrap: 5, clay: 3 },
+      { scrap: 14, clay: 7, alloy: 7, circuit: 4 },
+    ],
+    unlock: [0, 50_000],
     text: 'Rots plant fiber into compost for Grow Cells: 2 fiber makes 1 compost. Cut fiber from Grass Spreader grass with the Shovel.',
+    levelText: [
+      'Rots plant fiber into compost for Grow Cells: 2 fiber makes 1 compost. Cut fiber from Grass Spreader grass with the Shovel.',
+      'Composts by itself: it cuts fiber from Grass Spreader grass within 6 m of it, with no seeds. 2 fiber makes 1 compost. It stops when its slots are full.',
+    ],
     requires: 'grass',
   },
   grow_cell: {

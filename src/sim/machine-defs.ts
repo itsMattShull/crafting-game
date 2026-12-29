@@ -266,6 +266,17 @@ function built(
 // Storage level III: a slim column, much smaller on the floor than level II (Matt, 2026-12-28): art/tools/mach_storage.py
 out.storage_3 = built('mach_storage_3', 'storage', 3, 'Storage', 'logistics', [0.8, 0.66, 1.878, 0, 0], []);
 
+// the Compost Bin Mk2, which cuts spreader grass for itself (Matt, 2026-12-29): art/tools/mach_compost.py
+out.compost_bin_2 = built(
+  'mach_compost_bin_2',
+  'compost_bin',
+  2,
+  'Compost Bin Mk2',
+  'life',
+  [1.08, 1.18, 1.685, 0, -0.09],
+  ['anim_drum', 'anim_fan'],
+);
+
 // ---- the Drowned City (Matt approved the plan, 2026-12-26): art/tools/mach_drowned.py ----
 // the Tide Wheel is the Hydro Wheel already modelled, floating
 out.tide_wheel = { ...out.hydro_wheel, family: 'tide_wheel', label: 'Tide Wheel', level: 0 };
@@ -399,6 +410,7 @@ function after(base: string, id: string): void {
 }
 after('storage_2', 'storage_3');
 after('grass_4', 'grass_5');
+after('compost_bin', 'compost_bin_2');
 after('flower_4', 'flower_5');
 after('algae_tower', 'algae_tower_2');
 
