@@ -9,7 +9,7 @@ import { FPS_CAPS, type FpsCap } from '../render/framecap';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from '../render/quality';
 import { closeMenu, isMenuOpen, isPaused, onMenuChange, openMenu } from './state';
 import { createGlobe, type Globe, type GlobeWorld } from './globe';
-import { GLOBE_ZONES } from './globe-zones';
+import { worldPercent } from './globe-zones';
 import { LATEST_UPDATES } from './updates';
 
 export type StartChoice = { mode: 'new'; name: string; slot: number } | { mode: 'load'; save: SaveData };
@@ -38,13 +38,6 @@ function btn(label: string, onClick: () => void, cls = '') {
 function fmtPlay(s: number) {
   const m = Math.floor(s / 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
-}
-/** "Dust Basin 48% · Frost Spine 3%": every zone the world has been to. */
-function fmtZones(s: SaveSummary) {
-  return GLOBE_ZONES.flatMap((z) => {
-    const t = (s.zones as Partial<Record<string, number>>)[z.id];
-    return t === undefined ? [] : [`${z.name} ${Math.round(t * 100)}%`];
-  }).join(' · ');
 }
 const globeWorld = (s: SaveSummary | null): GlobeWorld => ({
   // with no save yet: a fresh world, about to start in the Dust Basin
@@ -206,7 +199,7 @@ export function runStartMenu(): Promise<StartChoice> {
         const info = el(
           'div',
           '',
-          `<b>${esc(s.name)}</b><small>${fmtZones(s)}</small><small>${fmtPlay(s.playSeconds)} played · ${fmtDate(s.savedAt)}</small>`,
+          `<b>${esc(s.name)}</b><small>${worldPercent(s.zones)}% terraformed</small><small>${fmtPlay(s.playSeconds)} played · ${fmtDate(s.savedAt)}</small>`,
         );
         const play = btn(
           'Play',

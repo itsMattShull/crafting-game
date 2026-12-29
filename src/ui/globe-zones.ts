@@ -21,6 +21,16 @@ export const GLOBE_ZONES: readonly GlobeZone[] = [
   { id: 'scar', name: 'The Scar', lat: 4, lon: 270 },
 ];
 
+/**
+ * How terraformed the whole planet is, as a whole percentage: every zone on it counts the same, including the ones
+ * not built yet, so the number never drops when a zone is added. 0 and 100 are kept for exactly none and all.
+ */
+export function worldPercent(zones: Partial<Record<string, number>>): number {
+  const sum = GLOBE_ZONES.reduce((n, z) => n + Math.min(1, Math.max(0, zones[z.id] ?? 0)), 0);
+  if (sum <= 0) return 0;
+  return Math.max(1, Math.floor((sum / GLOBE_ZONES.length) * 100));
+}
+
 /** Unit vector of a zone's centre on the unturned planet (y up, +z toward the camera). */
 export function zoneDirection(z: GlobeZone): [number, number, number] {
   const lat = (z.lat * Math.PI) / 180;
