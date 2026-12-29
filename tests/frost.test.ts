@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { COLD_CLEAR, SURGE_EVERY, coldRate, surgeAt, zoneSurge } from '../src/sim/cold';
 import { REGROW_SECONDS } from '../src/sim/frost';
 import { cacheSites } from '../src/sim/caches';
-import { RECIPE_BY_KEY, lockReason } from '../src/sim/recipes';
+import { RECIPE_BY_KEY, inBuildMenu, lockReason } from '../src/sim/recipes';
 import { buildPosts } from '../src/render/grapple';
 import { heightAt } from '../src/sim/terrain';
 import { findResource, resourceNodes } from '../src/sim/resources';
@@ -95,10 +95,31 @@ describe('Frost Spine cold', () => {
     expect(w.gathered).toEqual(['r0_0_1']);
   });
 
+  it('offers the Frost machines in the Drowned City, where the Melt Tower stands idle', () => {
+    const w = frostWorld();
+    applyCommand(w, { type: 'travel', zone: 'drowned' });
+    const types = [
+      'ember_stove',
+      'radiant_heater',
+      'thermal_tower',
+      'thaw_engine',
+      'core_drill',
+      'melt_tower',
+    ];
+    for (const t of types) expect(inBuildMenu(RECIPE_BY_KEY.get(`machine:${t}`)!)).toBe(true);
+    w.machines.push(
+      { id: 900, type: 'solar_panel', x: 0, y: 0, z: 0, rot: 0, working: true },
+      { id: 901, type: 'melt_tower', x: 5, y: 0, z: 0, rot: 0, working: true },
+    );
+    stepWorld(w);
+    expect(w.machines.find((m) => m.id === 901)!.working).toBe(false);
+    expect(w.factors!.water).toBe(0);
+  });
+
   it('keeps Frost heaters out of the basin menu and gates the Grapple on its log', () => {
     const stove = RECIPE_BY_KEY.get('machine:ember_stove')!;
     createWorld(SEED);
-    expect(lockReason(stove, 0, new Set())).toBe('Only in the Frost Spine');
+    expect(lockReason(stove, 0, new Set())).toBe('Not until the Frost Spine');
     const w = frostWorld();
     expect(lockReason(stove, 0, new Set())).toBeNull();
     w.free = false;

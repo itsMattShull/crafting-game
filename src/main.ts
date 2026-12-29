@@ -1567,6 +1567,7 @@ function baseMachineInfo(k: string): MachineInfo | null {
   }
   const lvl = levelOfMachine(m);
   if (m.frozen) return { status: FROZEN_STATUS };
+  if (m.off && MACHINE_DATA[m.type].family === 'melt_tower') return { status: NO_SNOW };
   if (!m.working)
     return { status: "No power: the zone's machines need more energy than its generators make" };
   if (isHive(m)) return { status: hiveStatus(m) };
@@ -1831,6 +1832,7 @@ function listenForDestroyers() {
   }
 }
 const FROZEN_STATUS = 'Frozen: it stands still until a heater reaches it. Nothing is damaged';
+const NO_SNOW = 'Idle: there is no snow to melt here';
 /** The Assembler's status line and its parts to pick from. */
 function assemblerInfo(m: Machine): MachineInfo {
   const s = assemblerState(m, world.machines, world.structures, world.containers);
@@ -3264,6 +3266,7 @@ function machineText(m: Machine | null): string {
   if (!m) return '';
   const d = MACHINE_DATA[m.type];
   if (m.frozen) return `${d.label} · Frozen: it needs a heater within reach`;
+  if (m.off && d.family === 'melt_tower') return `${d.label} · ${NO_SNOW}`;
   const parts = [`${d.label}${d.level ? ` · level ${d.level}` : ''}`];
   if (isBeacon(m)) parts[0] = `Beacon · ${beaconName(m, world.machines)} · E name and colour`;
   if (isBed(m))
