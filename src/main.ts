@@ -134,7 +134,7 @@ import {
   type ToolId,
 } from './sim/items';
 import { SEED_ITEMS, seedCount } from './sim/seeds';
-import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState, feedKey } from './sim/assembler';
+import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState, feedKey, stockOf } from './sim/assembler';
 import {
   ANY_STOCK,
   DRONES_MAX,
@@ -256,6 +256,7 @@ import {
   hoppersOf,
   HABITAT_RADIUS,
   GRASS_RADIUS,
+  GRASS_CAP,
   HOPPER_MAX,
   HOPPER_SECONDS,
   isCoop,
@@ -286,6 +287,7 @@ import {
   isAssembler,
   isCompost,
   isExtractor,
+  isGrassSpreader,
   groundRadius,
   levelOfMachine,
 } from './sim/production';
@@ -293,7 +295,7 @@ import { RadiusRing } from './render/radiusring';
 import { MAX_MARKS, NearbyMarks, type Mark } from './render/nearbymarks';
 import {
   reachOf,
-  extractorsBeside,
+  producersBeside,
   floorOf,
   isStorage,
   nearbyStorage,
@@ -1831,7 +1833,7 @@ function assemblerInfo(m: Machine): MachineInfo {
           : s.kind === 'missing'
             ? s.sources
               ? 'Waiting for'
-              : 'Waiting: no Storage locker or Extractor within reach'
+              : 'Waiting: nothing to take materials from within reach'
             : `Making · done in ${Math.max(0, Math.ceil(ASSEMBLER_SECONDS - (m.progress ?? 0)))}s`;
   return {
     status,
@@ -1878,18 +1880,27 @@ function nearInfo(m: Machine): NearInfo {
   const d = MACHINE_DATA[m.type];
   const from = linkedSources(world, m.id);
   const items: Record<string, number> = {};
-  for (const s of from)
-    for (const [k, n] of Object.entries(world.containers[`machine:${s.id}`] ?? {}))
+  for (const s of from) {
+    // an Assembler's sources give only some of what they hold, and a Grass Spreader gives fiber from its grass
+    const held = world.containers[`machine:${s.id}`] ?? {};
+    for (const k of isGrassSpreader(s) ? ['fiber'] : Object.keys(held)) {
+      const n = isAssembler(m) ? stockOf(s, k, world.containers) : held[k];
       if (n > 0) items[k] = (items[k] ?? 0) + n;
+    }
+  }
   return {
     machine: `this ${d.label}`,
-    extractors: isAssembler(m),
+    producers: isAssembler(m),
     items,
     lockers: from.map((s) => ({
       type: s.type,
       label: `${MACHINE_DATA[s.type].label} · level ${MACHINE_DATA[s.type].level || 1}`,
-      used: slotsUsed(world.containers[`machine:${s.id}`] ?? {}),
-      slots: containerSlots(world, `machine:${s.id}`),
+      ...(isGrassSpreader(s)
+        ? { used: Math.floor(s.grass ?? 0), slots: GRASS_CAP[levelOfMachine(s) - 1], unit: 'grass to take' }
+        : {
+            used: slotsUsed(world.containers[`machine:${s.id}`] ?? {}),
+            slots: containerSlots(world, `machine:${s.id}`),
+          }),
     })),
   };
 }
@@ -2687,7 +2698,7 @@ function nearbyMarksFor(src: Placed, bad: boolean): Mark[] {
   if (usesNearby(src)) {
     marks.push(zone(src, bad ? 0xff7a6a : ZONE));
     for (const l of [
-      ...extractorsBeside(src, world.machines),
+      ...producersBeside(src, world.machines),
       ...nearbyStorage(src, world.machines, world.structures),
     ])
       marks.push(tight(l, LOCKER));

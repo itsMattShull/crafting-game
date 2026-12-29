@@ -554,7 +554,7 @@ export function linkedStorage(state: WorldState, id: number): Machine[] {
   const m = state.machines.find((x) => x.id === id);
   return m ? nearbyStorage(m, state.machines, state.structures) : [];
 }
-/** Everything an Assembler can draw on: the Extractors and lockers next to it. */
+/** Everything an Assembler can draw on: the machines, grass spreaders and lockers that supply it. */
 export function linkedSources(state: WorldState, id: number): Machine[] {
   const m = state.machines.find((x) => x.id === id);
   if (!m) return [];

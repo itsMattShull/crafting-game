@@ -10,10 +10,11 @@ import { slotEl, type Tip } from './slots';
 export interface NearInfo {
   /** what the column is about, for the empty message: "this Workbench" */
   machine: string;
-  /** it also draws on Extractors next to it (the Assembler): they are listed with the lockers */
-  extractors?: boolean;
+  /** it also draws on machines and grass that make materials (the Assembler): they are listed with the lockers */
+  producers?: boolean;
   items: Record<string, number>;
-  lockers: { type: string; label: string; used: number; slots: number }[];
+  /** `unit` says what used/slots count, when it is not slots */
+  lockers: { type: string; label: string; used: number; slots: number; unit?: string }[];
 }
 
 export const NEAR_SECTION = `<section class="bp-inv near"><h2>Nearby storage<small class="sub"></small></h2><div class="nr-grid bp-grid"></div><div class="nr-empty"></div><ul class="nr-lockers"></ul></section>`;
@@ -28,13 +29,13 @@ export function nearPanel(root: HTMLElement, tip: Tip) {
     render(info: NearInfo, extra: string, onClick?: (id: string) => void) {
       const n = info.lockers.length;
       // the Assembler reaches further than "next to"
-      const beside = info.extractors ? 'near' : 'next to';
-      const where = info.extractors ? 'Extractor or Storage locker' : 'Storage locker';
+      const beside = info.producers ? 'near' : 'next to';
+      const none = info.producers ? 'Nothing to draw from' : 'No Storage locker';
       sub.textContent = n
-        ? info.extractors
+        ? info.producers
           ? `Drawn from ${n} machine${n > 1 ? 's' : ''} ${beside} ${info.machine}`
           : `${n} Storage locker${n > 1 ? 's' : ''} next to ${info.machine}`
-        : `No ${where} ${beside} ${info.machine}`;
+        : `${none} ${beside} ${info.machine}`;
       grid.innerHTML = '';
       const ids = Object.keys(info.items).filter((k) => info.items[k] > 0);
       // with a click action the tiles can also be dragged into the machine (as inv 'near', by item)
@@ -44,16 +45,16 @@ export function nearPanel(root: HTMLElement, tip: Tip) {
       });
       grid.hidden = ids.length === 0;
       empty.textContent = !n
-        ? info.extractors
-          ? `Place a Storage locker or an Extractor within 3 m of ${info.machine} and it takes what it needs from it. Lockers have to be on the same side of any wall; an Extractor can stand right outside.`
+        ? info.producers
+          ? `Place a Storage locker, Extractor, Compost Bin or another Assembler within 3 m of ${info.machine}, or a Grass Spreader whose grass comes that close, and it takes what it needs. Only lockers have to be on the same side of any wall.`
           : `Place a Storage locker within one locker's width of ${info.machine} and it can use what is inside. Both have to be indoors, or both outdoors.`
         : ids.length
           ? ''
-          : `The ${info.extractors ? 'machines' : 'lockers'} ${beside} it are empty.`;
+          : `The ${info.producers ? 'machines' : 'lockers'} ${beside} it are empty.`;
       list.innerHTML = '';
       for (const l of info.lockers) {
         const li = document.createElement('li');
-        li.title = `${l.label}: ${l.used} of ${l.slots} slots used`;
+        li.title = `${l.label}: ${l.used} of ${l.slots} ${l.unit ?? 'slots used'}`;
         const img = document.createElement('img');
         img.alt = l.label;
         img.draggable = false;

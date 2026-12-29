@@ -9,7 +9,7 @@
  * Pure data and maths: no DOM, no three.js.
  */
 import { WALL_H, rotXZ, type Structure } from './build';
-import { assemblerRecipe, assemblerSources, feedKey } from './assembler';
+import { assemblerRecipe, assemblerSources, feedKey, stockOf } from './assembler';
 import { roomFor, slotsUsed, takeFrom, addTo } from './inventory';
 import type { Items } from './items';
 import { MACHINE_DATA } from './machine-defs';
@@ -221,8 +221,7 @@ function roomAt(w: DroneWorld, m: Machine, item: string, r: Reserved): number {
 /** How much of `item` an Assembler already has to hand: brought by drones, or in the machines beside it. */
 function inReach(w: DroneWorld, m: Machine, item: string): number {
   let n = w.containers[feedKey(m)]?.[item] ?? 0;
-  for (const s of assemblerSources(m, w.machines, w.structures))
-    n += w.containers[`machine:${s.id}`]?.[item] ?? 0;
+  for (const s of assemblerSources(m, w.machines, w.structures)) n += stockOf(s, item, w.containers);
   return n;
 }
 

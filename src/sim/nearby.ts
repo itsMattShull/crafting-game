@@ -6,13 +6,15 @@
  *
  * "Right next to" is one locker wide: a locker links when any part of it is within NEARBY_REACH (the width of a
  * level 1 Storage locker) of the machine's footprint, measured edge to edge. The Assembler reaches further
- * (ASSEMBLER_REACH, to lockers and Extractors alike). Both must be on the same side of a
- * wall: both outdoors, or both standing on building floors at the same height (joined buildings share open walls).
+ * (ASSEMBLER_REACH, to lockers, Extractors, Compost Bins, other Assemblers and Grass Spreader grass alike). A machine
+ * and a locker must be on the same side of a wall: both outdoors, or both standing on building floors at the same height (joined buildings share open
+ * walls).
  * Pure data and maths: no DOM, no three.js.
  */
 import { footprint, type Structure } from './build';
 import { MACHINE_DATA } from './machine-defs';
 import { machineBox, type Machine, type MachineBox } from './machines';
+import { GRASS_RADIUS, levelOfMachine } from './production';
 
 /** One Storage locker wide (the level 1 locker's long side), in metres. */
 export const NEARBY_REACH = MACHINE_DATA.storage_1?.w ?? 1.06;
@@ -94,18 +96,32 @@ export function nearbyStorage(
 }
 
 /**
- * Extractors within reach of Assembler `m`, nearest first. A wall in between does not matter: an Assembler in the
- * base can be fed by an Extractor standing right outside.
+ * What Assembler `m` draws on besides lockers: Extractors, other Assemblers and Compost Bins within its reach, then
+ * Grass Spreaders whose grass comes within its reach (the spreader itself may stand much further off). Each group is
+ * nearest first. A wall in between does not matter: an Assembler in the base can be fed by an Extractor standing right
+ * outside.
  */
-export function extractorsBeside(m: Placed & { id?: number }, machines: readonly Machine[]): Machine[] {
+export function producersBeside(m: Placed & { id?: number }, machines: readonly Machine[]): Machine[] {
   if (MACHINE_DATA[m.type]?.family !== 'assembler') return [];
   const box = machineBox(m);
-  return machines
-    .filter((x) => x.id !== m.id && MACHINE_DATA[x.type]?.family === 'extractor' && Math.abs(x.y - m.y) < 1.5)
-    .map((x) => ({ x, d: boxGap(box, machineBox(x)) }))
-    .filter((p) => p.d <= ASSEMBLER_REACH + 1e-6)
-    .sort((p, q) => p.d - q.d || p.x.id - q.x.id)
-    .map((p) => p.x);
+  const others = machines.filter((x) => x.id !== m.id);
+  const nearest = (list: { x: Machine; d: number }[]) =>
+    list.sort((p, q) => p.d - q.d || p.x.id - q.x.id).map((p) => p.x);
+  const beside = (family: string) =>
+    nearest(
+      others
+        .filter((x) => MACHINE_DATA[x.type]?.family === family && Math.abs(x.y - m.y) < 1.5)
+        .map((x) => ({ x, d: boxGap(box, machineBox(x)) }))
+        .filter((p) => p.d <= ASSEMBLER_REACH + 1e-6),
+    );
+  // the grass is a disc round the spreader, on whatever ground is there, so heights are not compared
+  const grass = nearest(
+    others
+      .filter((x) => MACHINE_DATA[x.type]?.family === 'grass')
+      .map((x) => ({ x, d: boxGap(box, { cx: x.x, cz: x.z, hx: 0, hz: 0 }) }))
+      .filter((p) => p.d < GRASS_RADIUS[levelOfMachine(p.x) - 1] + ASSEMBLER_REACH),
+  );
+  return [...beside('extractor'), ...beside('assembler'), ...beside('compost_bin'), ...grass];
 }
 
 /** Machines that use nearby storage and that locker `s` (placed or about to be placed) would serve. */
