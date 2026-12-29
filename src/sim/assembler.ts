@@ -1,5 +1,6 @@
 /**
- * The Assembler (Matt, 2026-12-24): a hands-free Workbench. The player picks one part; whenever its materials are in
+ * The Assembler (Matt, 2026-12-24): a hands-free Workbench and, once its blueprint is unlocked, Science Bench (Matt,
+ * 2026-12-28; assemblerCanMake in sim/world.ts). The player picks one part; whenever its materials are in
  * reach it makes one every ASSEMBLER_SECONDS into its own slots. Materials come out of Extractors and Storage
  * lockers standing within ASSEMBLER_REACH of it (sim/nearby.ts). When its slots are full it stops, using nothing up, until the player
  * takes something out: it never puts what it makes into lockers.
@@ -9,7 +10,7 @@
  */
 import type { Structure } from './build';
 import { addTo, roomFor, takeFrom } from './inventory';
-import { WORKBENCH_RECIPES, type CraftRecipe, type Items } from './items';
+import { SCIENCE_RECIPES, WORKBENCH_RECIPES, type CraftRecipe, type Items } from './items';
 import { GEAR } from '../data/gear';
 import type { Machine } from './machines';
 import { extractorsBeside, nearbyStorage } from './nearby';
@@ -17,8 +18,11 @@ import { ASSEMBLER_SLOTS, isAssembler } from './production';
 
 export const ASSEMBLER_SECONDS = 40;
 
-/** What it can make: the Workbench's parts and supplies. Gear is made one at a time by hand. */
-export const ASSEMBLER_RECIPES: CraftRecipe[] = WORKBENCH_RECIPES.filter((r) => !GEAR[r.id]);
+/** What it can make: the Workbench's parts and supplies (gear is made one at a time by hand) and the Science Bench's. */
+export const ASSEMBLER_RECIPES: CraftRecipe[] = [
+  ...WORKBENCH_RECIPES.filter((r) => !GEAR[r.id]),
+  ...SCIENCE_RECIPES,
+];
 
 export const assemblerRecipe = (m: Pick<Machine, 'choice'>): CraftRecipe | undefined =>
   ASSEMBLER_RECIPES.find((r) => r.id === m.choice);

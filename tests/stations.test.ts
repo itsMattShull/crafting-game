@@ -40,7 +40,7 @@ describe('Assembler', () => {
     const locker = right(w, a, 'storage_1', 0.3);
     return { w, a, locker, box: `machine:${a.id}`, store: `machine:${locker.id}` };
   };
-  it('makes parts, not gear', () => {
+  it('makes Workbench parts and Science Bench items, not gear', () => {
     expect(ASSEMBLER_RECIPES.map((r) => r.id)).toEqual([
       'alloy',
       'circuit',
@@ -49,9 +49,28 @@ describe('Assembler', () => {
       'drone',
       'oxygen_canister',
       'water_flask',
+      'rinse_tonic',
+      'bacteria',
+      'fertilizer',
     ]);
     const { w, a } = setup();
     expect(applyCommand(w, { type: 'setAssembler', id: a.id, item: 'pack_mk1' })).toBe(false);
+  });
+  it('makes Science Bench items once the bench is unlocked', () => {
+    const { w, a, box, store } = setup();
+    const set = (item: string) => applyCommand(w, { type: 'setAssembler', id: a.id, item });
+    expect(set('bacteria')).toBe(false);
+    w.factors = { air: 12_500, water: 12_500, soil: 12_500, life: 12_500 };
+    // the Rinse Tonic belongs to the Drowned City
+    expect(set('rinse_tonic')).toBe(false);
+    expect(set('bacteria')).toBe(true);
+    w.containers[store] = { algae: 1, water_flask: 1 };
+    run(w, ASSEMBLER_SECONDS + 1);
+    expect(w.containers[box]).toEqual({ bacteria: 1 });
+    expect(set('fertilizer')).toBe(true);
+    w.containers[store] = { bacteria: 1, fiber: 2, compost: 1 };
+    run(w, ASSEMBLER_SECONDS + 1);
+    expect(w.containers[box].fertilizer).toBe(1);
   });
   it('makes the picked part from the locker next to it, into its own slots', () => {
     const { w, a, box, store } = setup();

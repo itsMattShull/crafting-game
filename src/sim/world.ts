@@ -137,7 +137,7 @@ import {
   missingOf,
   type TravelState,
 } from './travel';
-import { RECIPES, inThisZone, recipeUnlock } from './recipes';
+import { RECIPES, RECIPE_BY_KEY, inThisZone, lockReason, recipeUnlock } from './recipes';
 
 export const SIM_DT = 1 / 60;
 
@@ -842,6 +842,15 @@ export function partUnlocked(state: WorldState, r: CraftRecipe): boolean {
   );
 }
 
+/** May an Assembler be set to make this? What the Science Bench makes also waits for the bench's own blueprint. */
+export function assemblerCanMake(state: WorldState, r: CraftRecipe): boolean {
+  if (!craftListed(r) || !partUnlocked(state, r)) return false;
+  if (r.station !== 'science_bench') return true;
+  const bench = RECIPE_BY_KEY.get('machine:science_bench')!;
+  const all = !!state.free || !!state.unlockAll;
+  return lockReason(bench, worldVi(state), new Set(), all, state.blueprints) === null;
+}
+
 export function createWorld(seed = 1337): WorldState {
   setActiveZone('basin');
   return {
@@ -1253,7 +1262,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       const m = state.machines.find((x) => x.id === cmd.id);
       if (!m || !isAssembler(m)) return false;
       const part = ASSEMBLER_RECIPES.find((r) => r.id === cmd.item);
-      if (cmd.item !== null && (!part || !partUnlocked(state, part))) return false;
+      if (cmd.item !== null && (!part || !assemblerCanMake(state, part))) return false;
       if (m.choice !== (cmd.item ?? undefined)) m.progress = 0;
       if (cmd.item === null) delete m.choice;
       else m.choice = cmd.item;

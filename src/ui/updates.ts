@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The Assembler can now make what the Science Bench makes (Bacteria, Fertilizer and, in the Drowned City, Rinse Tonic) once you have unlocked the bench. Put the ingredients in a Storage locker within reach.',
   'The Frost Spine and the Drowned City now have buried caches for the Terra Scanner to find. Digging them up takes a better Shovel from the Mender’s Bench: the Cobalt Blade in the Frost Spine, and in the Drowned City the new Titanium Edge, offered at the bench from the Frost Spine on.',
   'The Seed Ark no longer asks for free backpack slots before flying to the Frost Spine or the Drowned City: you can leave with a full pack, and what the arrival crate holds stays in it until you have room.',
   'The dirt in Farm Plots and Grow Cells no longer flickers, and neither does the trim on the Lithium Battery and Terra Scanner.',

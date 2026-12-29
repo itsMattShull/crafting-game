@@ -213,7 +213,7 @@ import { createColdFx } from './ui/coldfx';
 import { coldRate, isHeated, isHeater, isNight, zoneSurge } from './sim/cold';
 import { Grapple, type GrappleTarget } from './render/grapple';
 import {
-  partUnlocked,
+  assemblerCanMake,
   dronesGrounded,
   FixedStepper,
   SIM_DT,
@@ -1838,8 +1838,8 @@ function assemblerInfo(m: Machine): MachineInfo {
     chips: s.kind === 'missing' && s.sources ? [{ items: s.missing }] : undefined,
     pick: 'Making',
     choice: m.choice ?? null,
-    // parts that are not unlocked yet (the Drone) stay off the list; picking the current one stops it
-    choices: ASSEMBLER_RECIPES.filter((r) => partUnlocked(world, r) || r.id === m.choice).map((r) => ({
+    // what is not unlocked yet (the Drone, the Science Bench's) stays off the list; picking the current one stops it
+    choices: ASSEMBLER_RECIPES.filter((r) => assemblerCanMake(world, r) || r.id === m.choice).map((r) => ({
       id: r.id,
       label: r.id === m.choice ? `${itemMeta(r.id).label} (click to stop)` : itemMeta(r.id).label,
       cost: r.cost,
