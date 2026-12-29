@@ -5,6 +5,7 @@
  */
 export const UPDATES: string[] = [
   'Your bases now keep working while you are in another zone: when you fly back, machines, drones, crops, animals and Vi have moved on by the time you were away (time paused or closed does not count).',
+  'The Frost Spine’s heaters, Core Drill and Melt Tower are now in the Drowned City’s build menu too. With no snow or glacier there, the Melt Tower stands idle and the Core Drill has nowhere to stand.',
   'Supply lockers, salvage crates, seed boxes and Warden caches are now solid: you can no longer walk through them.',
   'Fixed Assemblers (and other machines) ignoring an Algae Tower, Extractor, locker or other machine standing inside their ring but up or down a slope.',
   'Assemblers now take Algae straight from Algae Towers within about 3 m, so with a Water Condenser beside them too they can keep growing Bacteria on their own.',

@@ -60,6 +60,11 @@ export function heaterAt(machines: readonly Machine[], x: number, y: number, z: 
 export const isHeated = (world: { machines: readonly Machine[] }, x: number, y: number, z: number): boolean =>
   heaterAt(world.machines, x, y, z) !== null;
 
+/** Outside the Frost Spine there is no snow to melt: a Melt Tower built there stands idle and draws no power. */
+export function idleMeltTowers(machines: Machine[]): void {
+  for (const m of machines) if (MACHINE_DATA[m.type]?.family === 'melt_tower') m.off = true;
+}
+
 /** Freeze or thaw the crop and water machines. Run after the power budget has set which machines are working. */
 export function applyFrost(machines: Machine[]): void {
   // run every sim step: look through the heaters only, not every machine for every machine

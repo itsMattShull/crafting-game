@@ -121,7 +121,7 @@ import { ARRIVAL_CRATE_ID } from './frost-crate';
 import { stepFrost } from './frost';
 import { heightAt } from './terrain';
 import { TIDE_RANGE, stepTide, tidePhase, waterLevelOf } from './drowned-water';
-import { zoneSurge } from './cold';
+import { zoneSurge, idleMeltTowers } from './cold';
 import { DECK_TYPE, floatY, isBoatType, mooringFor, stepFloating } from './floating';
 import { regrowDrowned } from './drowned-resources';
 import { isDrowned, isFrost, setActiveZone, zoneOf, type ZoneId } from './zone';
@@ -1688,6 +1688,7 @@ export const SLOW_TICKS = 30;
  * every SLOW_TICKS * SIM_DT seconds. Drones move in `droneSteps` parts, so a long step loses little at each landing.
  */
 export function stepZone(state: WorldState, dt: number, slow: boolean, droneSteps = 1): void {
+  if (zoneOf(state) !== 'frost') idleMeltTowers(state.machines);
   // the zone's energy budget decides which machines run (all or none of the energy users)
   applyPower(state.machines);
   // the cold freezes what no heater reaches, and times the surges
