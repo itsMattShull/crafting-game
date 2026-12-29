@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand, createWorld, stepWorld, type WorldState } from '../src/sim/world';
-import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState } from '../src/sim/assembler';
-import { ASSEMBLER_SLOTS } from '../src/sim/production';
+import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState, stepAssemblers } from '../src/sim/assembler';
+import { ASSEMBLER_SLOTS, GRASS_RADIUS } from '../src/sim/production';
 import { MACHINE_DATA, machineBox, type Machine } from '../src/sim/machines';
-import { ASSEMBLER_REACH } from '../src/sim/nearby';
+import { ASSEMBLER_REACH, producersBeside } from '../src/sim/nearby';
 import { cacheSites } from '../src/sim/caches';
 import { LANDMARKS } from '../src/sim/landmark-data';
 import { SCAN_RANGE, SCAN_SECONDS, cacheRevealed, scanReport } from '../src/sim/scanner';
@@ -116,6 +116,52 @@ describe('Assembler', () => {
     run(w, ASSEMBLER_SECONDS + 1);
     expect(w.containers[`machine:${a.id}`]).toEqual({ water_flask: 1 });
     expect(w.containers[`machine:${far.id}`].water_crystal).toBe(2);
+  });
+  it('draws on what another Assembler has made, but not one further off', () => {
+    const w = createWorld(SEED);
+    power(w);
+    const a = put(w, 'assembler', 0, 0);
+    const near = right(w, a, 'assembler', ASSEMBLER_REACH - 0.1);
+    const far = put(w, 'assembler', -(ASSEMBLER_REACH + 5), 0);
+    applyCommand(w, { type: 'setAssembler', id: a.id, item: 'circuit' });
+    const cost = ASSEMBLER_RECIPES.find((r) => r.id === 'circuit')!.cost;
+    w.containers[`machine:${far.id}`] = { ...cost };
+    expect(state(w, a).kind).toBe('missing');
+    w.containers[`machine:${near.id}`] = { ...cost };
+    run(w, ASSEMBLER_SECONDS + 1);
+    expect(w.containers[`machine:${a.id}`]).toEqual({ circuit: 1 });
+    expect(Object.values(w.containers[`machine:${near.id}`]).filter((n) => n > 0)).toEqual([]);
+  });
+  it('takes compost from a Compost Bin and fiber from the grass of a Grass Spreader further off', () => {
+    const w = createWorld(SEED);
+    w.unlockAll = true;
+    power(w);
+    const a = put(w, 'assembler', 0, 0);
+    const bin = right(w, a, 'compost_bin', 0.3);
+    // its own footprint is well out of reach, but its grass comes within it
+    const spreader = put(w, 'grass_1', -9, 0);
+    spreader.grass = 3;
+    applyCommand(w, { type: 'setAssembler', id: a.id, item: 'fertilizer' });
+    w.containers[`feed:${a.id}`] = { bacteria: 1 };
+    // the fiber waiting in the bin is the bin's own
+    w.containers[`machine:${bin.id}`] = { fiber: 2 };
+    spreader.working = false;
+    expect(state(w, a)).toMatchObject({ kind: 'missing', missing: { compost: 1 } });
+    w.containers[`machine:${bin.id}`] = { compost: 1 };
+    expect(state(w, a).kind).toBe('making');
+    stepAssemblers(w.machines, w.structures, w.containers, ASSEMBLER_SECONDS);
+    expect(w.containers[`machine:${a.id}`]).toEqual({ fertilizer: 1 });
+    expect(spreader.grass).toBe(1);
+  });
+  it('does not reach the grass of a spreader that is too far off', () => {
+    const w = createWorld(SEED);
+    const a = put(w, 'assembler', 0, 0);
+    const b = machineBox(a);
+    const edge = GRASS_RADIUS[0] + ASSEMBLER_REACH;
+    put(w, 'grass_1', b.cx - b.hx - edge - 0.1, b.cz);
+    expect(producersBeside(a, w.machines)).toEqual([]);
+    const near = put(w, 'grass_1', b.cx - b.hx - edge + 0.1, b.cz);
+    expect(producersBeside(a, w.machines)).toEqual([near]);
   });
   it('does nothing without power, and switching parts starts over', () => {
     const { w, a, box, store } = setup();

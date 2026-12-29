@@ -333,7 +333,7 @@ const FAMILIES: Record<string, FamilyInfo> = {
   assembler: {
     cost: { scrap: 14, alloy: 4, circuit: 3 },
     unlock: 50_000,
-    text: 'Pick one part and it keeps making it, using materials from Storage lockers and Extractors within 3 m of it. It stops when its own slots are full. With the Science Bench unlocked it makes its items too.',
+    text: 'Pick one part and it keeps making it, using materials within 3 m of it: from Storage lockers, Extractors, Compost Bins, other Assemblers and Grass Spreader grass. It stops when its own slots are full. With the Science Bench unlocked it makes its items too.',
   },
   workbench: {
     cost: { scrap: 8, silica: 2 },
