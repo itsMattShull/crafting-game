@@ -40,7 +40,7 @@ export const ICE_SEALS: readonly IceSeal[] = [
   {
     id: 'saltfall',
     name: 'Saltfall',
-    vi: 30_000,
+    vi: 60_000,
     blocks: [
       block(-26, -11, 4.9, 4.2, 5.8), // red house
       block(-12, 11, 5.5, 4.4, 5.8), // ochre house
@@ -52,20 +52,20 @@ export const ICE_SEALS: readonly IceSeal[] = [
   {
     id: 'icebreaker',
     name: 'the icebreaker',
-    vi: 30_000,
+    vi: 60_000,
     // a pressure ridge up to the deck all round, heaped over the gangway: the upper works stand clear of it
     blocks: [block(0.5, 0, 31, 8.6, 4.6), block(-1.9, -11.4, 3, 6.4, 6.6)],
   },
   {
     id: 'lock_works',
     name: 'the Engine Works',
-    vi: 150_000,
+    vi: 300_000,
     blocks: [block(0, 8, 14.2, 9.4, 12.5), block(-19.5, 9, 7.2, 5.6, 5.8)],
   },
   {
     id: 'glacier_camp',
     name: 'the Glacier Camp',
-    vi: 500_000,
+    vi: 1_000_000,
     blocks: [
       block(-9, 3, 4.9, 4.9, 5.2),
       block(1.5, 7, 4.4, 4.4, 4.8),
@@ -76,7 +76,7 @@ export const ICE_SEALS: readonly IceSeal[] = [
   {
     id: 'high_camp',
     name: 'High Camp',
-    vi: 1_200_000,
+    vi: 2_400_000,
     blocks: [
       block(-6, 4, 3.4, 3.4, 3.4),
       block(5.5, 5.5, 3.2, 3.2, 3.2),
