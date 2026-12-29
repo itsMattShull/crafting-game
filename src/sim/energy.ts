@@ -39,7 +39,7 @@ const FAMILY_KW: Record<string, number[]> = {
   well_pump: [6],
   assembler: [6],
   drone_dock: [8, 12],
-  compost_bin: [1],
+  compost_bin: [1, 2],
   grow_cell: [2],
   grow_cell_mk2: [3],
   farm_plot: [4],

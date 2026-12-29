@@ -155,7 +155,7 @@ import { createCrafterUI } from './ui/crafter';
 import { itemMeta } from './ui/itemmeta';
 import { iconHtml } from './ui/slots';
 import { TOOL_SVG } from './ui/toolicons';
-import { slotsUsed } from './sim/inventory';
+import { roomFor, slotsUsed } from './sim/inventory';
 import { DIG_SECONDS } from './sim/caches';
 import { LANDMARK_BY_ID, SPAWN, inLanternLane, inVaultAir, nearLandmark } from './sim/landmark-data';
 import { GEAR, sameGroupSlot } from './data/gear';
@@ -286,6 +286,11 @@ import {
   extractorOutput,
   isAssembler,
   isCompost,
+  COMPOST_SLOTS,
+  isCompostMk2,
+  COMPOST_MK2_REACH,
+  grassReady,
+  grassWithin,
   isExtractor,
   isGrassSpreader,
   groundRadius,
@@ -1576,12 +1581,17 @@ function baseMachineInfo(k: string): MachineInfo | null {
   }
   if (isCompost(m)) {
     const fiber = world.containers[k]?.fiber ?? 0;
-    return {
-      status:
-        fiber < FIBER_PER_COMPOST
-          ? `Put in ${FIBER_PER_COMPOST} plant fiber to make 1 compost`
-          : `Composting · ${Math.max(0, Math.ceil(COMPOST_SECONDS - (m.progress ?? 0)))}s to the next compost`,
-    };
+    const auto = isCompostMk2(m);
+    const grass = auto ? grassReady(grassWithin(m, world.machines, COMPOST_MK2_REACH)) : 0;
+    const composting = `Composting · ${Math.max(0, Math.ceil(COMPOST_SECONDS - (m.progress ?? 0)))}s to the next compost`;
+    if (fiber + grass < FIBER_PER_COMPOST)
+      return {
+        status: auto
+          ? `Waiting for grass within ${COMPOST_MK2_REACH} m to grow`
+          : `Put in ${FIBER_PER_COMPOST} plant fiber to make 1 compost`,
+      };
+    const full = fiber === 0 && roomFor('compost', COMPOST_SLOTS, world.containers[k] ?? {}) < 1;
+    return { status: full ? 'Full: take compost out to keep composting' : composting };
   }
   const period = EXTRACTOR_SECONDS[lvl - 1];
   const full = (m.progress ?? 0) >= period;
@@ -1890,6 +1900,7 @@ function nearInfo(m: Machine): NearInfo {
   }
   return {
     machine: `this ${d.label}`,
+    reach: isCompostMk2(m) ? COMPOST_MK2_REACH : undefined,
     producers: isAssembler(m),
     items,
     lockers: from.map((s) => ({
@@ -3284,6 +3295,9 @@ function machineText(m: Machine | null): string {
           ? 'nothing picked to make'
           : `${itemMeta(s.recipe.id).label}${s.kind === 'full' ? ': full' : s.kind === 'missing' ? ': waiting for materials' : ''}`,
       );
+  } else if (isCompostMk2(m)) {
+    if (grassWithin(m, world.machines, COMPOST_MK2_REACH).length) parts.push('cuts the grass near it');
+    else parts.push('no spreader grass within reach');
   } else if (usesNearby(m)) {
     const n = linkedStorage(world, m.id).length;
     parts.push(n ? `uses ${n} storage locker${n > 1 ? 's' : ''} next to it` : 'no storage next to it');

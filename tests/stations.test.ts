@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand, createWorld, stepWorld, type WorldState } from '../src/sim/world';
 import { ASSEMBLER_RECIPES, ASSEMBLER_SECONDS, assemblerState, stepAssemblers } from '../src/sim/assembler';
-import { ASSEMBLER_SLOTS, GRASS_RADIUS } from '../src/sim/production';
+import { ASSEMBLER_SLOTS, COMPOST_SECONDS, COMPOST_SLOTS, GRASS_RADIUS } from '../src/sim/production';
 import { MACHINE_DATA, machineBox, type Machine } from '../src/sim/machines';
 import { ASSEMBLER_REACH, producersBeside } from '../src/sim/nearby';
 import { cacheSites } from '../src/sim/caches';
@@ -152,6 +152,26 @@ describe('Assembler', () => {
     stepAssemblers(w.machines, w.structures, w.containers, ASSEMBLER_SECONDS);
     expect(w.containers[`machine:${a.id}`]).toEqual({ fertilizer: 1 });
     expect(spreader.grass).toBe(1);
+  });
+  it('a Compost Bin Mk2 composts spreader grass by itself from further off, and stops when full', () => {
+    const w = createWorld(SEED);
+    power(w);
+    const mk1 = put(w, 'compost_bin', 0, 40);
+    const mk2 = put(w, 'compost_bin_2', 0, 0);
+    // level 1 spreaders 10 m off each: inside 6 m + their 6 m of grass
+    const near = put(w, 'grass_1', 10, 0);
+    const other = put(w, 'grass_1', 10, 40);
+    near.grass = other.grass = 3;
+    run(w, COMPOST_SECONDS + 1);
+    expect(w.containers[`machine:${mk2.id}`]).toEqual({ compost: 1 });
+    expect(w.containers[`machine:${mk1.id}`] ?? {}).toEqual({});
+    expect(Math.floor(other.grass!)).toBeGreaterThanOrEqual(3);
+    w.containers[`machine:${mk2.id}`] = { compost: COMPOST_SLOTS };
+    const grass = near.grass!;
+    run(w, COMPOST_SECONDS + 1);
+    expect(w.containers[`machine:${mk2.id}`]).toEqual({ compost: COMPOST_SLOTS });
+    expect(near.grass!).toBeGreaterThanOrEqual(grass);
+    expect(mk2.busy).toBe(false);
   });
   it('does not reach the grass of a spreader that is too far off', () => {
     const w = createWorld(SEED);

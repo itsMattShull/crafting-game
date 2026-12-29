@@ -14,7 +14,7 @@
 import { footprint, type Structure } from './build';
 import { MACHINE_DATA } from './machine-defs';
 import { machineBox, type Machine, type MachineBox } from './machines';
-import { GRASS_RADIUS, levelOfMachine } from './production';
+import { COMPOST_MK2_REACH, grassWithin, isCompostMk2 } from './production';
 
 /** One Storage locker wide (the level 1 locker's long side), in metres. */
 export const NEARBY_REACH = MACHINE_DATA.storage_1?.w ?? 1.06;
@@ -27,7 +27,11 @@ export const ASSEMBLER_REACH = 3.3;
 
 /** How far from its footprint machine `m` draws on what is around it, in metres. */
 export const reachOf = (m: Pick<Machine, 'type'>) =>
-  MACHINE_DATA[m.type]?.family === 'assembler' ? ASSEMBLER_REACH : NEARBY_REACH;
+  MACHINE_DATA[m.type]?.family === 'assembler'
+    ? ASSEMBLER_REACH
+    : isCompostMk2(m)
+      ? COMPOST_MK2_REACH
+      : NEARBY_REACH;
 
 /** Machine families whose screens draw on nearby storage. */
 export const USES_NEARBY: ReadonlySet<string> = new Set([
@@ -102,6 +106,8 @@ export function nearbyStorage(
  * outside.
  */
 export function producersBeside(m: Placed & { id?: number }, machines: readonly Machine[]): Machine[] {
+  // a Compost Bin Mk2 takes from grass alone
+  if (isCompostMk2(m)) return grassWithin(m, machines, COMPOST_MK2_REACH);
   if (MACHINE_DATA[m.type]?.family !== 'assembler') return [];
   const box = machineBox(m);
   const others = machines.filter((x) => x.id !== m.id);
@@ -114,14 +120,12 @@ export function producersBeside(m: Placed & { id?: number }, machines: readonly 
         .map((x) => ({ x, d: boxGap(box, machineBox(x)) }))
         .filter((p) => p.d <= ASSEMBLER_REACH + 1e-6),
     );
-  // the grass is a disc round the spreader, on whatever ground is there, so heights are not compared
-  const grass = nearest(
-    others
-      .filter((x) => MACHINE_DATA[x.type]?.family === 'grass')
-      .map((x) => ({ x, d: boxGap(box, { cx: x.x, cz: x.z, hx: 0, hz: 0 }) }))
-      .filter((p) => p.d < GRASS_RADIUS[levelOfMachine(p.x) - 1] + ASSEMBLER_REACH),
-  );
-  return [...beside('extractor'), ...beside('assembler'), ...beside('compost_bin'), ...grass];
+  return [
+    ...beside('extractor'),
+    ...beside('assembler'),
+    ...beside('compost_bin'),
+    ...grassWithin(m, machines, ASSEMBLER_REACH),
+  ];
 }
 
 /** Machines that use nearby storage and that locker `s` (placed or about to be placed) would serve. */

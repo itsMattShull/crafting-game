@@ -172,8 +172,9 @@ const IDLE_SPEED: Record<string, number> = {
 const BURST_SPEED: Record<string, number> = { menders_bench: 1.5, kitchen: 2.2, science_bench: 2 };
 const BURST_DEFAULT = 7;
 
-/** Does its clip play: powered, and for an Assembler only while it is making something. */
-const runs = (m: Machine) => m.working && (MACHINE_DATA[m.type].family !== 'assembler' || !!m.busy);
+/** Does its clip play: powered, and for an Assembler or Compost Bin only while it is making something. */
+const runs = (m: Machine) =>
+  m.working && (!['assembler', 'compost_bin'].includes(MACHINE_DATA[m.type].family) || !!m.busy);
 
 export interface MachineRenderOptions {
   /** metres: beyond this a machine is not drawn at all */

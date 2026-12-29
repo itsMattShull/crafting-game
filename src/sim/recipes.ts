@@ -357,8 +357,16 @@ const FAMILIES: Record<string, FamilyInfo> = {
   },
   compost_bin: {
     cost: { scrap: 5, clay: 3 },
-    unlock: 0,
+    levelCost: [
+      { scrap: 5, clay: 3 },
+      { scrap: 14, clay: 7, alloy: 7, circuit: 4 },
+    ],
+    unlock: [0, 50_000],
     text: 'Rots plant fiber into compost for Grow Cells: 2 fiber makes 1 compost. Cut fiber from Grass Spreader grass with the Shovel.',
+    levelText: [
+      'Rots plant fiber into compost for Grow Cells: 2 fiber makes 1 compost. Cut fiber from Grass Spreader grass with the Shovel.',
+      'Composts by itself: it cuts fiber from Grass Spreader grass within 6 m of it, with no seeds. 2 fiber makes 1 compost. It stops when its slots are full.',
+    ],
     requires: 'grass',
   },
   grow_cell: {
