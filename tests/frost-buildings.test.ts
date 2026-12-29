@@ -63,8 +63,8 @@ describe('Frost Spine buildings and lore', () => {
     expect(sealed('frost_mast', 0)).toBe(null);
     expect(sealed('frost_works', 0)).toBe('lock_works');
     expect(sealed('frost_highcamp', 0)).toBe('high_camp');
-    expect(sealed('frost_works', 150_000)).toBe(null);
-    expect(sealed('frost_highcamp', 1_200_000)).toBe(null);
+    expect(sealed('frost_works', 300_000)).toBe(null);
+    expect(sealed('frost_highcamp', 2_400_000)).toBe(null);
     // the heater crate is never under ice
     expect(sealedAt(sites[0]!.x, sites[0]!.z, 0)).toBe(null);
   });

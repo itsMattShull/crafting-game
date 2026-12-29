@@ -5,6 +5,8 @@
  * keeps only `tideClock` (seconds in the zone) and `drain` (metres lowered so far, easing toward its step).
  */
 
+import { ZONES } from './zone';
+
 /** Length of the whole tide cycle, and of its parts, in the order they happen. The player lands at low water. */
 export const TIDE_PERIOD = 29 * 60;
 export const TIDE_LOW_SECONDS = 17 * 60;
@@ -16,9 +18,9 @@ export const TIDE_RANGE = 2.5;
 
 /** Restoration lowers high water for good: the Vi that opens each step and the level it drops to. */
 export const DRAIN_STEPS: readonly { vi: number; level: number; opens: string }[] = [
-  { vi: 250_000, level: -5, opens: 'Lowmarket streets and ground floors' },
-  { vi: 1_200_000, level: -11, opens: 'Downtown streets and the Signal Tower door' },
-  { vi: 4_000_000, level: -17, opens: 'Central Station platforms and the Exchange vault' },
+  { vi: 500_000, level: -5, opens: 'Lowmarket streets and ground floors' },
+  { vi: 2_400_000, level: -11, opens: 'Downtown streets and the Signal Tower door' },
+  { vi: 8_000_000, level: -17, opens: 'Central Station platforms and the Exchange vault' },
 ];
 /** The main canal's bed: it keeps water, and so boats, after every step. */
 export const CANAL_BED_Y = -21;
@@ -63,7 +65,12 @@ export const drainStep = (vi: number): number => DRAIN_STEPS.filter((s) => vi + 
  * The water's height for a tide clock and a restoration level. Once the zone is fully restored (`fullVi`) its surges
  * stop and the water stays low (Matt, 2026-12-26: every zone's surge stops when that zone is restored).
  */
-export function waterLevelAt(clock: number, vi: number, fullVi = 25_000_000, high = drainTarget(vi)): number {
+export function waterLevelAt(
+  clock: number,
+  vi: number,
+  fullVi = ZONES.drowned.fullVi,
+  high = drainTarget(vi),
+): number {
   const tide = vi >= fullVi ? 0 : tideHeight01(clock);
   return high - TIDE_RANGE * (1 - tide);
 }
@@ -80,7 +87,9 @@ export function stepTide(w: TideState, vi: number, dt: number): void {
   w.tideClock = (w.tideClock ?? 0) + dt;
   const target = drainTarget(vi);
   const at = w.drain ?? target;
-  w.drain = at > target ? Math.max(target, at - DRAIN_RATE * dt) : target;
+  // it comes back up just as slowly if a step is lost (levels raised under an older save)
+  const step = DRAIN_RATE * dt;
+  w.drain = at > target ? Math.max(target, at - step) : Math.min(target, at + step);
 }
 
 /** The water's height in a world right now. */

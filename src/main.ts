@@ -126,6 +126,7 @@ import {
   WORKBENCH_RECIPES,
   craftListed,
   itemListed,
+  craftLevel,
   craftsUnlockedBetween,
   starterItems,
   toolStats,
@@ -227,6 +228,7 @@ import {
   containerAccepts,
   containerSlots,
   createWorld,
+  refreshBlueprints,
   linkedSources,
   linkedStorage,
   nearbyItems,
@@ -360,6 +362,8 @@ if (loadedSave) {
   Object.assign(world, loadedSave.world);
   // machines always run now (the T pause/resume key is gone); older saves may hold paused ones
   for (const m of world.machines) m.working = true;
+  // Vi levels may have been raised since it was saved: blueprints that no longer reach theirs lock again
+  refreshBlueprints(world);
 } else {
   // debug: ?zone=frost starts a new world already flown to that zone
   const to = params.get('zone') as ZoneId | null;
@@ -1965,7 +1969,7 @@ const crafterUI = createCrafterUI(document.body, {
             worn: r.from && world.player.gear.includes(r.from) ? { [r.from]: 1 } : undefined,
             verb: 'Upgrade',
             // a fitted upgrade stays on the list, with nothing left to do
-            locked: fitted ? 'Fitted' : lockedAt(r.unlock, r.id),
+            locked: fitted ? 'Fitted' : lockedAt(craftLevel(r), r.id),
             blocked: upgradeBlock(r.id, tool),
           };
         }),
@@ -1979,7 +1983,7 @@ const crafterUI = createCrafterUI(document.body, {
           label: itemMeta(r.id).label,
           cost: r.cost,
           verb: 'Make',
-          locked: lockedAt(r.unlock, r.id),
+          locked: lockedAt(craftLevel(r), r.id),
         })),
       };
     if (MACHINE_DATA[m.type].family === 'kitchen')
@@ -1991,7 +1995,7 @@ const crafterUI = createCrafterUI(document.body, {
           label: itemMeta(r.id).label,
           cost: r.cost,
           verb: 'Cook',
-          locked: lockedAt(r.unlock, r.id),
+          locked: lockedAt(craftLevel(r), r.id),
         })),
       };
     if (!isGrowCell(m.type))
@@ -2003,7 +2007,7 @@ const crafterUI = createCrafterUI(document.body, {
           label: itemMeta(r.id).label,
           cost: r.cost,
           verb: GEAR[r.id] ? 'Make · wear' : 'Make',
-          locked: lockedAt(r.unlock, r.id),
+          locked: lockedAt(craftLevel(r), r.id),
         })),
       };
     // a grower: plant the next empty bed with one of the crops, or harvest every ripe bed

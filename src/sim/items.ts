@@ -1,5 +1,5 @@
 /** Resource items the player carries and spends. Pure data. */
-import { isDrowned, isFrost, type ZoneId } from './zone';
+import { isDrowned, isFrost, type ZoneId, zoneViScale } from './zone';
 export type ItemId =
   | 'scrap'
   | 'alloy'
@@ -399,6 +399,9 @@ const DROWNED_ITEMS = ['float_foam', 'copper_cable', 'latex', 'memory_core'];
 export const itemListed = (id: string): boolean =>
   (!FROST_ITEMS.includes(id) || isFrost() || isDrowned()) && (!DROWNED_ITEMS.includes(id) || isDrowned());
 
+/** Vi a station recipe needs in the zone the player is in. */
+export const craftLevel = (r: CraftRecipe): number => (r.unlock ?? 0) * zoneViScale();
+
 /** Station recipes whose Vi unlock lies in (from, to], in unlock order (for the "new blueprint" card). */
 export function craftsUnlockedBetween(from: number, to: number): CraftRecipe[] {
   if (!(to > from)) return [];
@@ -406,13 +409,16 @@ export function craftsUnlockedBetween(from: number, to: number): CraftRecipe[] {
     (r) =>
       (!r.frostOnly || isFrost()) &&
       (!r.drownedOnly || isDrowned()) &&
-      (r.unlock ?? 0) > from + 1e-9 &&
-      (r.unlock ?? 0) <= to + 1e-9,
+      craftLevel(r) > from + 1e-9 &&
+      craftLevel(r) <= to + 1e-9,
   ).sort((a, b) => a.unlock! - b.unlock!);
 }
 
 /** Vi a station recipe needs, 0 when it is there from the start. */
-export const craftUnlock = (id: string): number => CRAFT_RECIPES.find((r) => r.id === id)?.unlock ?? 0;
+export const craftUnlock = (id: string): number => {
+  const r = CRAFT_RECIPES.find((x) => x.id === id);
+  return r ? craftLevel(r) : 0;
+};
 
 /** A generous kit (debug ?rich=1 and tests); a real new world starts with an empty pack. */
 export function starterItems(): Items {

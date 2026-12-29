@@ -11,21 +11,38 @@ export interface ZoneDef {
   name: string;
   /** Vi at which the zone is fully restored (its own Vitality Index, counted from 0). */
   fullVi: number;
+  /**
+   * How many times higher the zone's Vi levels are than the recipe tables say (Matt, 2026-12-29): a later zone starts
+   * with the machines of the ones before it, so it has to ask for more.
+   */
+  viScale: number;
   /** Where a player first stands: beside the Vault's bay 7, or at the foot of the Seed Ark's ramp. */
   spawn: { x: number; z: number; yawRad: number };
 }
 
 export const ZONES: Record<ZoneId, ZoneDef> = {
-  basin: { name: 'Dust Basin', fullVi: 25_000_000, spawn: { x: 1.9, z: 2.6, yawRad: Math.PI } },
+  basin: { name: 'Dust Basin', fullVi: 25_000_000, viScale: 1, spawn: { x: 1.9, z: 2.6, yawRad: Math.PI } },
   // the Ark sets down on the landing deck at (0, 0); the player steps out east, toward the crate and the Cold Stack
-  frost: { name: 'Frost Spine', fullVi: 25_000_000, spawn: { x: 5.5, z: 1.2, yawRad: -Math.PI / 2 } },
+  frost: {
+    name: 'Frost Spine',
+    fullVi: 50_000_000,
+    viScale: 2,
+    spawn: { x: 5.5, z: 1.2, yawRad: -Math.PI / 2 },
+  },
   // the Ark sets down on the ferry yard at (0, 0); the player steps out east toward the crate and the terminal
-  drowned: { name: 'Drowned City', fullVi: 25_000_000, spawn: { x: 5.5, z: 1.2, yawRad: -Math.PI / 2 } },
+  drowned: {
+    name: 'Drowned City',
+    fullVi: 50_000_000,
+    viScale: 2,
+    spawn: { x: 5.5, z: 1.2, yawRad: -Math.PI / 2 },
+  },
 };
 
 let active: ZoneId = 'basin';
 /** The zone the ground functions (`heightAt` and friends) describe. */
 export const activeZone = (): ZoneId => active;
+/** The multiplier on recipe Vi levels in the zone the player is in. */
+export const zoneViScale = (): number => ZONES[active].viScale;
 /** Set by `applyCommand` and `stepWorld` from the world they are given, and by the game when it boots. */
 export function setActiveZone(z: ZoneId): void {
   active = z;

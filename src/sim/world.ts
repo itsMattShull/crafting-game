@@ -39,6 +39,7 @@ import {
   type CraftRecipe,
   type Items,
   type ToolId,
+  craftLevel,
 } from './items';
 import { ASSEMBLER_RECIPES, assemblerSources, stepAssemblers } from './assembler';
 import { cacheRevealed, stepScanners } from './scanner';
@@ -124,7 +125,7 @@ import { TIDE_RANGE, stepTide, tidePhase, waterLevelOf } from './drowned-water';
 import { zoneSurge, idleMeltTowers } from './cold';
 import { DECK_TYPE, floatY, isBoatType, mooringFor, stepFloating } from './floating';
 import { regrowDrowned } from './drowned-resources';
-import { isDrowned, isFrost, setActiveZone, zoneOf, type ZoneId } from './zone';
+import { isBasin, isDrowned, isFrost, setActiveZone, zoneOf, type ZoneId } from './zone';
 import {
   ARK_HOLD,
   ARK_HOLD_SLOTS,
@@ -293,23 +294,45 @@ function unlockedHere(state: WorldState): string[] {
   const vi = worldVi(state) + 1e-9;
   return [
     ...RECIPES.filter(
-      (r) => inThisZone(r) && !r.zoneEarned && recipeUnlock(r) > 0 && recipeUnlock(r) <= vi,
+      (r) =>
+        inThisZone(r) &&
+        !r.zoneEarned &&
+        !(r.notFromBasin && isBasin()) &&
+        recipeUnlock(r) > 0 &&
+        recipeUnlock(r) <= vi,
     ).map((r) => r.key),
     ...CRAFT_RECIPES.filter(
       (r) =>
         (!r.frostOnly || isFrost()) &&
         (!r.drownedOnly || isDrowned()) &&
         (r.unlock ?? 0) > 0 &&
-        r.unlock! <= vi,
+        craftLevel(r) <= vi,
     ).map((r) => r.id),
   ];
+}
+
+/**
+ * Work out again what the zones left behind have earned (world.blueprints), from their Vi at today's levels: raising a
+ * level locks what no longer reaches it, and a zone that kept running while the player was away can open more. The zone
+ * the player is in needs none of this: its Vi is read as it stands.
+ */
+export function refreshBlueprints(state: WorldState): void {
+  const here = zoneOf(state);
+  const earned = new Set<string>();
+  for (const [id, zone] of Object.entries(state.away ?? {}) as [ZoneId, ZoneState][]) {
+    if (!zone.factors) continue;
+    setActiveZone(id);
+    const there = { ...state, zone: id, factors: zone.factors };
+    for (const key of unlockedHere(there)) earned.add(key);
+  }
+  setActiveZone(here);
+  state.blueprints = [...earned];
 }
 
 /** Swap the world over to another zone, keeping the one left behind as it was. */
 function travel(state: WorldState, to: ZoneId): boolean {
   const from = zoneOf(state);
   if (to === from) return false;
-  state.blueprints = [...new Set([...(state.blueprints ?? []), ...unlockedHere(state)])];
   state.leftAt = { tick: state.tick, hour: state.time, vi: worldVi(state) };
   const left: Record<string, unknown> = {};
   const here = state as unknown as Record<string, unknown>;
@@ -340,6 +363,7 @@ function travel(state: WorldState, to: ZoneId): boolean {
   delete state.away[to];
   state.zone = to;
   setActiveZone(to);
+  refreshBlueprints(state);
   return true;
 }
 
@@ -853,10 +877,7 @@ function refundOrDrop(state: WorldState, cost: Items, x: number, y: number, z: n
 /** Has restoration (or an old blueprint) opened this recipe? */
 export function partUnlocked(state: WorldState, r: CraftRecipe): boolean {
   return (
-    !!state.free ||
-    !!state.unlockAll ||
-    !!state.blueprints?.includes(r.id) ||
-    worldVi(state) >= (r.unlock ?? 0)
+    !!state.free || !!state.unlockAll || !!state.blueprints?.includes(r.id) || worldVi(state) >= craftLevel(r)
   );
 }
 
