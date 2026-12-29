@@ -28,11 +28,9 @@ export interface Recipe {
   unlock: number;
   /** a machine family that must already stand in the world (the Compost Bin needs a Grass Spreader) */
   requires?: string;
-  /** built only in the Frost Spine: not offered in the Dust Basin menu */
-  frostOnly?: boolean;
   /** built only in the Drowned City: not offered before it */
   drownedOnly?: boolean;
-  /** offered from the Frost Spine on, never in the Dust Basin (Glimmer, Puffram and the wool rug) */
+  /** offered from the Frost Spine on, never in the Dust Basin (its heaters and ice machines, Glimmer, Puffram) */
   fromFrost?: boolean;
   /** unlocked by Frost Spine Vi alone: open in later zones, and never by a blueprint kept from the Dust Basin */
   frostGate?: boolean;
@@ -108,7 +106,6 @@ interface FamilyInfo {
   levelText?: string[];
   levelCost?: Cost[];
   requires?: string;
-  frostOnly?: boolean;
   frostUnlock?: number;
   drownedOnly?: boolean;
   /** levels from this one up are offered from the Frost Spine on (Recipe.fromFrost) */
@@ -217,43 +214,43 @@ const FAMILIES: Record<string, FamilyInfo> = {
     cost: { scrap: 3, clay: 2, alloy: 1, emberstone: 2 },
     exact: true,
     unlock: 0,
-    frostOnly: true,
+    frostFrom: 1,
     text: 'A stove that burns Emberstone. Warms everything within 6 m, indoors or out, and needs no power. Take it apart and you get all of it back, so it can travel with you.',
   },
   radiant_heater: {
     cost: { alloy: 3, circuit: 1, emberstone: 2, frost_lichen: 2 },
     exact: true,
     unlock: 50_000,
-    frostOnly: true,
+    frostFrom: 1,
     text: 'An electric dish heater that warms everything within 12 m. Uses 4 kW.',
   },
   thermal_tower: {
     cost: { alloy: 4, circuit: 2, emberstone: 3, ice_core: 3, titanium: 1 },
     exact: true,
     unlock: 500_000,
-    frostOnly: true,
+    frostFrom: 1,
     text: 'A tall heat mast that warms everything within 25 m. Uses 10 kW.',
   },
   thaw_engine: {
     cost: { alloy: 6, circuit: 3, emberstone: 4, ice_core: 4, titanium: 4 },
     exact: true,
     unlock: 2_000_000,
-    frostOnly: true,
+    frostFrom: 1,
     text: 'A great engine that warms everything within 50 m and melts the snow around it. Uses 20 kW.',
   },
   core_drill: {
     cost: { scrap: 4, alloy: 3, circuit: 2, emberstone: 2 },
     exact: true,
     unlock: 50_000,
-    frostOnly: true,
+    frostFrom: 1,
     text: 'Bores into the glacier and racks an Ice Core every minute and a half. It can only stand on the ice. Uses 5 kW.',
   },
   melt_tower: {
     cost: { alloy: 3, circuit: 1, emberstone: 3, frost_lichen: 2 },
     exact: true,
     unlock: 50_000,
-    frostOnly: true,
-    text: 'Melts the snow around it and returns water to the land. It freezes up unless a heater reaches it. Uses 4 kW.',
+    frostFrom: 1,
+    text: 'Melts the snow around it and returns water to the land, so it only works in the Frost Spine. It freezes up unless a heater reaches it. Uses 4 kW.',
   },
   hydro_wheel: {
     cost: { scrap: 16, alloy: 4 },
@@ -638,7 +635,7 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
         : scaleCost(shrink(fam?.cost ?? { scrap: 10 }), level);
   // Sea Glass and Cobalt are Dust Basin materials: nothing made for a later zone asks for them
   const fromFrost = !!fam?.frostFrom && level >= fam.frostFrom;
-  const local = fam?.frostOnly || fam?.drownedOnly || fromFrost || high;
+  const local = fam?.drownedOnly || fromFrost || high;
   const glass = local ? 0 : seaGlassFor(d.family, unlock);
   if (glass > 0) cost.sea_glass = glass;
   const ore = local ? 0 : cobaltFor(d.family, unlock);
@@ -654,7 +651,6 @@ for (const [id, d] of Object.entries(MACHINE_DATA)) {
     cost,
     unlock,
     requires: fam?.requires,
-    frostOnly: fam?.frostOnly,
     frostUnlock: fam?.frostUnlock,
     drownedOnly: fam?.drownedOnly,
     fromFrost,
@@ -685,10 +681,7 @@ export const recipeUnlock = (r: Recipe): number => {
 };
 /** Whether the current zone has this blueprint at all (buildable now or later). */
 export const inThisZone = (r: Recipe): boolean =>
-  !r.hidden &&
-  (!r.frostOnly || isFrost()) &&
-  (!r.fromFrost || !isBasin()) &&
-  (!(r.drownedOnly || r.zoneEarned) || isDrowned());
+  !r.hidden && (!r.fromFrost || !isBasin()) && (!(r.drownedOnly || r.zoneEarned) || isDrowned());
 /**
  * Whether the build menu lists it. A later zone's things stay off until the player is there (Matt, 2026-12-28), even
  * ones already unlocked: the Wind Turbine shows in the Frost Spine and the zones after it, never in the Dust Basin.
@@ -708,7 +701,6 @@ export function lockReason(
   kept?: readonly string[],
 ): string | null {
   if (all) return null;
-  if (r.frostOnly && !isFrost()) return 'Only in the Frost Spine';
   if (r.fromFrost && isBasin()) return 'Not until the Frost Spine';
   if ((r.drownedOnly || r.zoneEarned) && !isDrowned()) return 'Only in the Drowned City';
   const known = !r.zoneEarned && !r.frostGate && !!kept?.includes(r.key);
