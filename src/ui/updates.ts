@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Assemblers now take Algae straight from Algae Towers within about 3 m, so with a Water Condenser beside them too they can keep growing Bacteria on their own.',
   'New Compost Bin Mk2 at 50 kVi: it composts by itself, cutting the Grass Spreader grass within 6 m of it. Build it from the Q menu, or press U on a Compost Bin.',
   'Assemblers now also take materials from other Assemblers and Water Condensers, compost from Compost Bins, and Plant Fiber straight from Grass Spreader grass within about 3 m of them.',
   'The Assembler can now make what the Science Bench makes (Bacteria, Fertilizer and, in the Drowned City, Rinse Tonic) once you have unlocked the bench. Put the ingredients in a Storage locker within reach.',
