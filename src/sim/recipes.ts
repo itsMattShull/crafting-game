@@ -423,7 +423,8 @@ const FAMILIES: Record<string, FamilyInfo> = {
       { fiber: 20, alloy: 5, polymer: 3, seed: 3 },
       { scrap: 18, fiber: 24, alloy: 6, polymer: 4 },
     ],
-    unlock: [250_000, 1_200_000, 2_500_000, 4_000_000, 3_000_000, 5_000_000],
+    // level 3 is the Frost Spine's first habitat: 750k Vi there (Matt, 2027-01-01), written before that zone's x2
+    unlock: [250_000, 1_200_000, 375_000, 4_000_000, 3_000_000, 5_000_000],
     // Matt (2026-12-27): Glimmer and Puffram (levels 3 and 4) belong to the second zone, not the Dust Basin
     frostFrom: 3,
     // levels 5 and 6 are the Drowned City's two companions, made from what the city gives

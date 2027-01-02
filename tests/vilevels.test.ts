@@ -23,6 +23,14 @@ describe('Vi levels in later zones', () => {
     setActiveZone('basin');
   });
 
+  it('opens the Glimmer Nest, the Frost Spine’s first habitat, at 750 kVi there', () => {
+    const w = createWorld(1337);
+    fly(w, 'frost');
+    expect(why(w, 'animal_habitat_3', 749_000)).toBe('Unlocks at 750 kVi');
+    expect(why(w, 'animal_habitat_3', 750_000)).toBeNull();
+    setActiveZone('basin');
+  });
+
   it('carries the basin blueprints on, but not the Weather Engine', () => {
     const w = createWorld(1337);
     w.factors = vi(20_000_000);
