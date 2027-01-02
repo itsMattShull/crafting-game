@@ -77,6 +77,17 @@ describe('drone docks', () => {
     expect(dock.jobs).toEqual([]);
   });
 
+  it('takes Ice Cores out of a Core Drill', () => {
+    const w = world();
+    put(w, 'drone_dock', 0, 0);
+    const drill = producer(w, 'core_drill', 30, { ice_core: 2 });
+    const lk = locker(w, -20, 'any');
+    expect(applyCommand(w, { type: 'setCollect', id: drill.id, on: true })).toBe(true);
+    run(w, 60);
+    expect(box(w, drill).ice_core ?? 0).toBe(0);
+    expect(box(w, lk).ice_core).toBe(2);
+  });
+
   it('leaves lockers with no choice set, and machines with the switch off, alone', () => {
     const w = world();
     const dock = put(w, 'drone_dock', 0, 0);

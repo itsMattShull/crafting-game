@@ -114,6 +114,8 @@ for (const [id, d] of Object.entries(GEN)) {
     out.extractor_3 = scaled(d, 3, 1.28);
   } else out[id] = d;
 }
+/** Glimmer and its nest are this much bigger than their models (Matt, 2027-01-01: a big dog next to the hens). */
+export const GLIMMER_SIZE = 2;
 // The level 3 Animal Habitat (Matt, 2026-12-26): Glimmer's woven nest, indoors or out, walked over. Its model is
 // art/tools/creature_glimmer.py; the pet itself is sim/pet.ts and render/glimmer.ts.
 out.animal_habitat_3 = {
@@ -122,9 +124,10 @@ out.animal_habitat_3 = {
   level: 3,
   label: 'Glimmer Nest',
   category: 'life',
-  w: 0.8,
-  d: 0.8,
-  h: 0.22,
+  scale: GLIMMER_SIZE,
+  w: 0.7 * GLIMMER_SIZE,
+  d: 0.7 * GLIMMER_SIZE,
+  h: 0.22 * GLIMMER_SIZE,
   cx: 0,
   cz: 0,
   tris: 2500,
