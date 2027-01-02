@@ -142,6 +142,7 @@ describe('world', () => {
     stepWorld(w, false);
     expect(JSON.parse(JSON.stringify(w))).toEqual({
       version: 1,
+      ground: 1,
       seed: 1337,
       tick: 1,
       terraform: 1,
