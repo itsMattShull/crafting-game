@@ -74,6 +74,7 @@ import {
   findMachinePlacement,
   isPetNest,
   levelOf,
+  levelFits,
   machineBox,
   nearMachine,
   needsGrass,
@@ -2529,13 +2530,18 @@ addEventListener('keydown', (e) => {
       if (next && next.type !== m.type && own(next.type))
         toast(`The ${MACHINE_DATA[next.type].label} is built new, from the construction menu`);
       else if (why) toast(`Level ${next!.level}: ${why}`);
+      else if (next && next.type !== m.type && !levelFits(world, m, next.type))
+        toast('No room for the bigger level here: something is too close');
       else if (
         next &&
         next.type !== m.type &&
         !applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 })
       )
         toast('Not enough resources for the next level');
-    } else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
+    } else if (e.code === 'KeyJ') {
+      if (!levelFits(world, m, levelOf(m.type, -1))) toast('No room for that level here');
+      else applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
+    }
     syncStructures();
   }
 });
