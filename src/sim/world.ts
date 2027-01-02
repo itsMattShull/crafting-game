@@ -21,6 +21,7 @@ import {
   bedsOf,
   setBed,
   levelOf,
+  levelFits,
   type CropKind,
   type Machine,
   type MachineType,
@@ -1561,6 +1562,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       // a nest is its own build: nothing turns into one, or out of one
       const own = (t: string) => isPetNest(t) || isHaulOut(t) || isRoost(t);
       if (own(next) || own(m.type)) return false;
+      if (!levelFits(state, m, next)) return false;
       if (!state.free) {
         // pay the new level, get the old one back
         refund(state.items, machineCost(m.type));
