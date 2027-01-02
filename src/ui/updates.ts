@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The Dust Basin’s lake no longer swallows the Seed Ark: the launch platform and the land about 250 m around it now stand above the water. Anything you built there has moved up with it.',
   'Glimmer and its nest are now twice the size: a big dog next to the hens. A nest you already built grows too, so check what stands right beside it.',
   'Fixed the Core Drill: click it or press E to take its Ice Cores out, and switch on "Drones collect" there to have drones carry them to a locker.',
   'The Glimmer Nest, the Frost Spine’s first animal habitat, now unlocks at 750 kVi there instead of 5 MVi.',
