@@ -11,6 +11,8 @@ export interface DrownedAnchor {
   id: string;
   /** the post's foot */
   base: Spot;
+  /** how far toward the lip the post's boom holds its ring: past the edge */
+  reach: number;
   /** just out from the post, past the edge, where the line clears it */
   lip: Spot;
   /** feet, after reeling up */
@@ -33,6 +35,8 @@ function hatch(id: string, floor: number, below: number, holeY: number, toward: 
   return {
     id,
     base: at('signal_tower', 0, postY, floor),
+    // over the hole, but clear of the line up its middle
+    reach: 1.1,
     lip: at('signal_tower', 0, holeY, floor + 1.6),
     top: at('signal_tower', 0, postY + toward * 1.8, floor),
     foot: at('signal_tower', 0, holeY, below),
@@ -45,6 +49,7 @@ export const DROWNED_ANCHORS: DrownedAnchor[] = [
   {
     id: 'tower_roof',
     base: at('twin_towers', 10.9, -6, 24),
+    reach: 1.6,
     lip: at('twin_towers', 9.3, -6, 25.6),
     top: at('twin_towers', 12.9, -6, 24),
     foot: at('twin_towers', -9.4, 0.2, 19.5),
@@ -53,6 +58,7 @@ export const DROWNED_ANCHORS: DrownedAnchor[] = [
   {
     id: 'tower_balcony',
     base: at('twin_towers', 8.5, -6, 17),
+    reach: 0.9,
     lip: at('twin_towers', 6.8, -6, 18.6),
     top: at('twin_towers', 9.7, -6, 17),
     foot: at('twin_towers', 5.6, -6, 0),
