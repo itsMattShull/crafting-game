@@ -175,7 +175,7 @@ export function cacheSites(seed: number): CacheSite[] {
     );
   // sites are picked on the ground as it was before the Seed Ark's was raised, so every cache keeps its id and its
   // place in older saves; they stand at the height the ground is now
-  const oldGround = (x: number, z: number) => heightAt(x, z, seed, false);
+  const oldGround = (x: number, z: number) => heightAt(x, z, seed, 0);
   const tryPlace = (kind: CacheKind, x: number, z: number, minGap: number) => {
     if (!clear(x, z)) return;
     if (normalAt(x, z, seed, undefined, oldGround)[1] < 0.9) return;
