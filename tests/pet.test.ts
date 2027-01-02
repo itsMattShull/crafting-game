@@ -39,8 +39,8 @@ const nestBox = (w: WorldState) => w.containers[`machine:${nestOf(w)!.id}`] ?? {
 const count = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
 
 describe('Glimmer Nest', () => {
-  it('is the level 3 Animal Habitat: 2.5 MVi, no power, 8 slots, a 25 m search ring', () => {
-    expect(RECIPE_BY_KEY.get('machine:animal_habitat_3')!.unlock).toBe(2_500_000);
+  it('is the level 3 Animal Habitat: 750 kVi in the Frost Spine, no power, 8 slots, a 25 m search ring', () => {
+    expect(RECIPE_BY_KEY.get('machine:animal_habitat_3')!.unlock).toBe(375_000);
     expect(energyCost('animal_habitat_3')).toBe(0);
     expect(producerSlots({ type: 'animal_habitat_3' })).toBe(NEST_SLOTS);
     expect(groundRadius('animal_habitat_3')).toBe(25);
