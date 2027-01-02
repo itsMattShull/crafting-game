@@ -161,6 +161,8 @@ describe('Frost Spine cold', () => {
       const eye = post.base.clone().addScaledVector(out, 10);
       eye.y = heightAt(eye.x, eye.z, 1337) + 1.6;
       expect(post.ring.y - eye.y, post.id).toBeGreaterThan(5);
+      // out past the lip with nothing but air under it, or the rounded ice hides it
+      expect(post.ring.y - heightAt(post.ring.x, post.ring.z, 1337), post.id).toBeGreaterThan(5);
       for (let t = 0.05; t < 0.95; t += 0.02) {
         const p = eye.clone().lerp(post.ring, t);
         expect(p.y, `${post.id} at ${t.toFixed(2)}`).toBeGreaterThan(heightAt(p.x, p.z, 1337));

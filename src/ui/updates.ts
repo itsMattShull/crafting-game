@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Grapple posts now hang a glowing orange ring out over the edge, so you can spot them from below at the Frost Spine’s ice cliffs and in the Drowned City.',
   'Fixed the Core Drill: click it or press E to take its Ice Cores out, and switch on "Drones collect" there to have drones carry them to a locker.',
   'The Glimmer Nest, the Frost Spine’s first animal habitat, now unlocks at 750 kVi there instead of 5 MVi.',
   'The Frost Spine’s Deep Cold surge is much harsher: the cold meter fills twice as fast as before (45 seconds outdoors from empty), and a thick snow storm closes in that you can barely see through.',

@@ -1,10 +1,12 @@
 /**
  * The Grapple: anchor posts stand at the top of Frost Spine's ice cliffs (sim/frost-terrain.ts GRAPPLE_ANCHORS)
- * and on ledges in the Drowned City (sim/drowned-anchors.ts). From below, look at a post's ring and click: the line fires, bites and reels you up. From the
+ * and on ledges in the Drowned City (sim/drowned-anchors.ts). Each holds its lit ring on a boom out over the edge, so it
+ * shows from underneath (on the post itself the ledge hid it). From below, look at a post's ring and click: the line fires, bites and reels you up. From the
  * top, stand by the post and click to lower yourself again. This draws the posts and the line and moves the player
  * along it; the arm and tool are the viewmodel's.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { DROWNED_ANCHORS } from '../sim/drowned-anchors';
@@ -12,8 +14,16 @@ import { GRAPPLE_ANCHORS } from '../sim/frost-terrain';
 import { heightAt } from '../sim/terrain';
 import { activeZone } from '../sim/zone';
 
-/** Ring height above a post's foot. */
-const RING_UP = 0.6;
+/** Height of the eye on top of a post, above its foot. */
+const POST_UP = 0.6;
+/** The lit ring hangs from the boom: its centre above the post's foot, low enough for the reel to pass over it. */
+const RING_HANG = 0.22;
+const BOOM_UP = 0.56;
+const RING_RADIUS = 0.3;
+/** Tipped to face out and down, so it reads as a ring from underneath. */
+const RING_TILT = 0.75;
+/** How far out an ice wall post's boom reaches: past the rounded lip. */
+const CLIFF_REACH = 1.85;
 /** How far the line reaches, and how close to the crosshair the ring has to be. */
 export const GRAPPLE_RANGE = 40;
 const AIM_DEG = 9;
@@ -24,7 +34,10 @@ const BODY = 1.1;
 
 export interface GrapplePost {
   id: string;
+  /** the lit ring, out at the end of the boom */
   ring: THREE.Vector3;
+  /** how far out from the post it hangs */
+  reach: number;
   /** where the reel ends: on the flat above the cliff */
   top: THREE.Vector3;
   /** and where lowering ends: on the flat below */
@@ -41,13 +54,22 @@ export interface GrappleTarget {
   down: boolean;
 }
 
+function ringAt(base: THREE.Vector3, lip: THREE.Vector3, reach: number): THREE.Vector3 {
+  const out = lip.clone().sub(base).setY(0).normalize();
+  return base
+    .clone()
+    .addScaledVector(out, reach)
+    .setY(base.y + RING_HANG);
+}
+
 /** The Drowned City's posts are placed by hand: they stand on buildings, not on the ground. */
 function cityPosts(): GrapplePost[] {
   const v = (p: { x: number; y: number; z: number }, up = 0) => new THREE.Vector3(p.x, p.y + up, p.z);
   return DROWNED_ANCHORS.map((a) => ({
     id: a.id,
     base: v(a.base),
-    ring: v(a.base, RING_UP),
+    ring: ringAt(v(a.base), v(a.lip), a.reach),
+    reach: a.reach,
     lip: v(a.lip),
     top: v(a.top, BODY + 0.05),
     foot: v(a.foot, BODY + 0.05),
@@ -73,11 +95,13 @@ export function buildPosts(seed: number): GrapplePost[] {
     const l = at(edge - 1.6);
     const t = at(edge + 2.2);
     const f = at(Math.max(0, edge - 4));
+    const lip = new THREE.Vector3(l.x, base.y + BODY + 0.5, l.z);
     return {
       id: a.id,
       base,
-      ring: base.clone().setY(base.y + RING_UP),
-      lip: new THREE.Vector3(l.x, base.y + BODY + 0.5, l.z),
+      ring: ringAt(base, lip, CLIFF_REACH),
+      reach: CLIFF_REACH,
+      lip,
       top: new THREE.Vector3(t.x, heightAt(t.x, t.z, seed) + BODY + 0.05, t.z),
       foot: new THREE.Vector3(f.x, heightAt(f.x, f.z, seed) + BODY + 0.05, f.z),
     };
@@ -93,11 +117,60 @@ function plainPost(): THREE.Group {
     emissive: 0xff7a1a,
     emissiveIntensity: 1.2,
   });
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, RING_UP, 10), steel);
-  pole.position.y = RING_UP / 2;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, POST_UP, 10), steel);
+  pole.position.y = POST_UP / 2;
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.035, 8, 20), lit);
-  ring.position.y = RING_UP;
+  ring.position.y = POST_UP;
   g.add(pole, ring);
+  return g;
+}
+
+/** A steel rod between two points. */
+function rod(a: THREE.Vector3, b: THREE.Vector3, radius: number): THREE.BufferGeometry {
+  const d = b.clone().sub(a);
+  const g = new THREE.CylinderGeometry(radius, radius, d.length(), 8);
+  g.applyQuaternion(
+    new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()),
+  );
+  return g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+}
+
+/** The arm over the edge (+z) with its lit ring and a soft halo, so the ring can be picked out from far below. */
+function boom(reach: number, halo: THREE.Texture): THREE.Group {
+  const g = new THREE.Group();
+  const p = (y: number, z: number) => new THREE.Vector3(0, y, z);
+  const tip = p(BOOM_UP, reach);
+  const arm = mergeGeometries([
+    rod(p(BOOM_UP - 0.08, 0), tip, 0.05),
+    rod(p(0.1, 0.25), p(BOOM_UP - 0.04, reach * 0.75), 0.028),
+    rod(
+      tip,
+      p(RING_HANG + RING_RADIUS * Math.cos(RING_TILT), reach + RING_RADIUS * Math.sin(RING_TILT)),
+      0.022,
+    ),
+  ]);
+  const steel = new THREE.MeshStandardMaterial({ color: 0x4a535c, metalness: 0.75, roughness: 0.45 });
+  const lit = new THREE.MeshStandardMaterial({
+    color: 0xff9a3c,
+    emissive: 0xff7a1a,
+    emissiveIntensity: 1.6,
+  });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(RING_RADIUS, 0.055, 10, 28), lit);
+  ring.position.set(0, RING_HANG, reach);
+  ring.rotation.x = RING_TILT;
+  const shine = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      color: 0xff8a2a,
+      map: halo,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      transparent: true,
+      opacity: 0.28,
+    }),
+  );
+  shine.position.copy(ring.position);
+  shine.scale.setScalar(1.6);
+  g.add(new THREE.Mesh(arm, steel), ring, shine);
   return g;
 }
 
@@ -119,18 +192,20 @@ export class Grapple {
 
   constructor(seed: number) {
     this.posts = buildPosts(seed);
+    const halo = softDot();
     for (const p of this.posts) {
       const holder = new THREE.Group();
       holder.position.copy(p.base);
       // +z faces out over the drop
-      holder.rotation.y = Math.atan2(p.foot.x - p.base.x, p.foot.z - p.base.z);
-      holder.add(plainPost());
+      holder.rotation.y = Math.atan2(p.lip.x - p.base.x, p.lip.z - p.base.z);
+      const plain = plainPost();
+      holder.add(plain, boom(p.reach, halo));
       this.group.add(holder);
       void new GLTFLoader()
         .setMeshoptDecoder(MeshoptDecoder)
         .loadAsync(`${import.meta.env.BASE_URL}models/landmarks/fs_grapple_post.glb`)
         .then((gltf) => {
-          holder.clear();
+          holder.remove(plain);
           holder.add(gltf.scene);
         })
         .catch(() => {});
@@ -257,6 +332,19 @@ export class Grapple {
     this.run = null;
     this.line.visible = this.hook.visible = false;
   }
+}
+
+function softDot(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,0.9)');
+  r.addColorStop(0.35, 'rgba(255,255,255,0.35)');
+  r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
 }
 
 function dot(): THREE.Texture {
