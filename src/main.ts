@@ -305,6 +305,7 @@ import {
   levelOfMachine,
 } from './sim/production';
 import { RadiusRing } from './render/radiusring';
+import { floorsOf } from './render/floormarks';
 import { MAX_MARKS, NearbyMarks, type Mark } from './render/nearbymarks';
 import {
   reachOf,
@@ -2665,15 +2666,13 @@ let reclaimOn: GroundTarget | null = null;
 const handPos = new THREE.Vector3();
 const beamAim = new THREE.Vector3();
 const groundAim = () => groundItems.aim(camera.position, fwd, toolStats(world.upgrades).reach);
-const radiusRing = new RadiusRing((x, z) =>
-  terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
-);
+const ringGround = (x: number, z: number) =>
+  terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed);
+const ringFloors = () => floorsOf(world.structures);
+const radiusRing = new RadiusRing(ringGround, ringFloors);
 scene.add(radiusRing.mesh);
 // placing a level 1 Animal Habitat: green discs round the Grass Spreaders show where it may stand
-const grassReach = Array.from(
-  { length: 8 },
-  () => new RadiusRing((x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed)), 0.26),
-);
+const grassReach = Array.from({ length: 8 }, () => new RadiusRing(ringGround, ringFloors, 0.26));
 for (const r of grassReach) scene.add(r.mesh);
 function showGrassReach(on: boolean, t: number) {
   const spreaders = on
@@ -2691,9 +2690,7 @@ function showGrassReach(on: boolean, t: number) {
     else r.hide();
   });
 }
-const nearbyMarks = new NearbyMarks((x, z) =>
-  terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
-);
+const nearbyMarks = new NearbyMarks(ringGround, ringFloors);
 scene.add(nearbyMarks.group);
 type Placed = Pick<Machine, 'type' | 'x' | 'y' | 'z' | 'rot'> & { id?: number };
 const ZONE = 0x7dffc0;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MachineBox } from '../sim/machines';
+import { FLOOR_LIFT, layOverFloors, type Floor } from './floormarks';
 
 /**
  * Ground outlines for nearby storage (sim/nearby.ts): the band around a machine that takes materials (a rounded
@@ -25,7 +26,10 @@ export class NearbyMarks {
   private readonly meshes: THREE.Mesh[] = [];
   private readonly keys: string[] = [];
 
-  constructor(private readonly heightAt: (x: number, z: number) => number) {
+  constructor(
+    private readonly heightAt: (x: number, z: number) => number,
+    private readonly floors: () => readonly Floor[],
+  ) {
     for (let i = 0; i < MAX_MARKS; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0x9fe8c4,
@@ -46,6 +50,8 @@ export class NearbyMarks {
   }
 
   show(marks: Mark[], t: number) {
+    const floors = this.floors();
+    const under = floors.map((f) => `${f.x0},${f.z0},${f.x1},${f.z1},${f.y.toFixed(2)}`).join(';');
     for (let i = 0; i < MAX_MARKS; i++) {
       const mk = marks[i];
       const mesh = this.meshes[i];
@@ -56,11 +62,12 @@ export class NearbyMarks {
       const b = mk.box;
       const key = [b.cx, b.cz, b.hx, b.hz, mk.pad, mk.floorY ?? 'g', mk.width]
         .map((v) => (typeof v === 'number' ? v.toFixed(2) : v))
-        .join(',');
+        .join(',')
+        .concat('|', under);
       if (key !== this.keys[i]) {
         this.keys[i] = key;
         mesh.geometry.dispose();
-        mesh.geometry = this.build(mk);
+        mesh.geometry = this.build(mk, floors);
       }
       const mat = mesh.material as THREE.MeshBasicMaterial;
       mat.color.setHex(mk.color);
@@ -74,12 +81,13 @@ export class NearbyMarks {
   }
 
   /** A band along a rounded rectangle: the box grown by `pad`, corners rounded with radius `pad` (or 0.08). */
-  private build(mk: Mark): THREE.BufferGeometry {
+  private build(mk: Mark, floors: readonly Floor[]): THREE.BufferGeometry {
     const { cx, cz, hx, hz } = mk.box;
     const r = Math.max(0.08, mk.pad);
     const ix = hx + mk.pad - r; // straight half-lengths
     const iz = hz + mk.pad - r;
-    const y = (x: number, z: number) => (mk.floorY !== null ? mk.floorY + 0.03 : this.heightAt(x, z) + 0.07);
+    const y = (x: number, z: number) =>
+      mk.floorY !== null ? mk.floorY + FLOOR_LIFT : this.heightAt(x, z) + 0.07;
     // walk the outline: four straight sides and four quarter circles, as (x, z, normal x, normal z)
     const path: [number, number, number, number][] = [];
     const corners: [number, number, number][] = [
@@ -126,8 +134,9 @@ export class NearbyMarks {
       idx.push(a, a + 1, b, a + 1, b + 1, b);
     }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(idx);
+    const laid = layOverFloors(pos, idx, floors);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(laid.positions, 3));
+    g.setIndex(laid.index);
     return g;
   }
 }

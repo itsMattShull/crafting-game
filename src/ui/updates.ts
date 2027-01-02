@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'The radius circles of nests, heaters and other machines, and the storage outlines, now sit on top of building floors instead of flickering.',
   'Glimmer and its nest are now twice the size: a big dog next to the hens. A nest you already built grows too, so check what stands right beside it.',
   'Fixed the Core Drill: click it or press E to take its Ice Cores out, and switch on "Drones collect" there to have drones carry them to a locker.',
   'The Glimmer Nest, the Frost Spine’s first animal habitat, now unlocks at 750 kVi there instead of 5 MVi.',
