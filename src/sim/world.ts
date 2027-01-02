@@ -21,6 +21,7 @@ import {
   bedsOf,
   setBed,
   levelOf,
+  levelFits,
   type CropKind,
   type Machine,
   type MachineType,
@@ -121,6 +122,7 @@ import { BED_TYPE, currentBed, isBed } from './bed';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
 import { stepFrost } from './frost';
 import { heightAt } from './terrain';
+import { GROUND_REV } from './ground-migrate';
 import { TIDE_RANGE, stepTide, tidePhase, waterLevelOf } from './drowned-water';
 import { zoneSurge, idleMeltTowers } from './cold';
 import { DECK_TYPE, floatY, isBoatType, mooringFor, stepFloating } from './floating';
@@ -145,6 +147,8 @@ export const SIM_DT = 1 / 60;
 export interface WorldState {
   version: 1;
   seed: number;
+  /** Which shape of the ground the saved heights stand on (sim/ground-migrate.ts). Older saves lack it. */
+  ground?: number;
   tick: number;
   /** 0 = ruined and harsh, 1 = fully restored. Derived from Vi (sim/vitality.ts) for the visuals. */
   terraform: number;
@@ -895,6 +899,7 @@ export function createWorld(seed = 1337): WorldState {
   return {
     version: 1,
     seed,
+    ground: GROUND_REV,
     tick: 0,
     terraform: 0,
     factors: zeroFactors(),
@@ -1561,6 +1566,7 @@ function runCommand(state: WorldState, cmd: Command): boolean {
       // a nest is its own build: nothing turns into one, or out of one
       const own = (t: string) => isPetNest(t) || isHaulOut(t) || isRoost(t);
       if (own(next) || own(m.type)) return false;
+      if (!levelFits(state, m, next)) return false;
       if (!state.free) {
         // pay the new level, get the old one back
         refund(state.items, machineCost(m.type));

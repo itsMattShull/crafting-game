@@ -11,8 +11,11 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/** Natural heightfield before any landmark is placed. */
-export function rawHeight(x: number, z: number, seed: number): number {
+/**
+ * Natural heightfield before any landmark is placed. `lift` false gives the Dust Basin as it was before the ground
+ * round the Seed Ark was raised (see `raiseArkGround`); only cache siting and old saves want that.
+ */
+export function rawHeight(x: number, z: number, seed: number, lift = true): number {
   if (activeZone() === 'frost') return frostHeight(x, z, seed);
   if (activeZone() === 'drowned') return drownedHeight(x, z, seed);
   const broad = fbm(x * 0.006, z * 0.006, seed, 4) * 38;
@@ -21,7 +24,36 @@ export function rawHeight(x: number, z: number, seed: number): number {
   const raw = broad + hills + ridge * ridge * 10 - 6;
   // Gentle plateau around the landing site at the origin.
   const r = Math.hypot(x, z);
-  return 1.2 + (raw - 1.2) * smoothstep(18, 70, r) + mountains(x, z, seed);
+  const h = 1.2 + (raw - 1.2) * smoothstep(18, 70, r) + mountains(x, z, seed);
+  return lift ? raiseArkGround(h, x, z, seed) : h;
+}
+
+// ---- the Seed Ark's ground (Matt, 2027-01-01) ------------------------------------------------------
+/**
+ * The launch platform stood on the bed of the lake: once the basin was restored it was under water. Everything
+ * within `r` of it is raised clear of the lake (grove.ts LAKE_TOP), blending back to the natural ground over
+ * `blend` metres more. `floor` is the lowest the raised ground gets; ground above `knee` is left alone.
+ */
+export const ARK_GROUND = {
+  x: LANDMARK_BY_ID.launch_platform.x,
+  z: LANDMARK_BY_ID.launch_platform.z,
+  r: 250,
+  blend: 100,
+  floor: -1.8,
+  knee: 8,
+};
+
+function raiseArkGround(h: number, x: number, z: number, seed: number): number {
+  const A = ARK_GROUND;
+  if (h >= A.knee) return h;
+  const d = Math.hypot(x - A.x, z - A.z);
+  if (d >= A.r + A.blend) return h;
+  // low hummocks, so the raised flats are not a billiard table
+  const floor = A.floor + 2.5 * (0.5 + 0.5 * fbm(x * 0.018, z * 0.018, seed + 71, 3));
+  // hollows are squashed towards the floor rather than cut off at it, so the old shape of the land still shows
+  const span = A.knee - floor;
+  const up = floor + span * Math.exp((h - A.knee) / span);
+  return h + (up - h) * (1 - smoothstep(A.r, A.r + A.blend, d));
 }
 
 // ---- mountains (Matt, 2026-12-17) ----------------------------------------------------------------
@@ -109,9 +141,9 @@ interface LandmarkPad {
 const landmarkPadCache = new Map<string, LandmarkPad[]>();
 
 /** Levelled ground under each landmark: a world-space rectangle at the natural height of the site centre. */
-export function landmarkPads(seed: number): LandmarkPad[] {
+export function landmarkPads(seed: number, lift = true): LandmarkPad[] {
   const zone = activeZone();
-  const key = `${zone}:${seed}`;
+  const key = `${zone}:${seed}:${lift}`;
   let pads = landmarkPadCache.get(key);
   if (pads) return pads;
   const heights = new Map<string, number>();
@@ -130,7 +162,7 @@ export function landmarkPads(seed: number): LandmarkPad[] {
         [f.x1, f.z1],
       ]) {
         const [wx, wz] = localToWorld(base, fx, fz);
-        sum += rawHeight(wx, wz, seed);
+        sum += rawHeight(wx, wz, seed, lift);
         n++;
       }
       y = base.level ?? sum / n;
@@ -180,9 +212,9 @@ export function landmarkFloor(id: LandmarkDef['id'], seed: number): number {
 }
 
 /** Pure heightfield. Deterministic from the seed; shared by renderer, physics and (later) the server. */
-export function heightAt(x: number, z: number, seed: number): number {
-  let h = rawHeight(x, z, seed);
-  for (const p of landmarkPads(seed)) {
+export function heightAt(x: number, z: number, seed: number, lift = true): number {
+  let h = rawHeight(x, z, seed, lift);
+  for (const p of landmarkPads(seed, lift)) {
     if (x < p.x0 - p.fall || x > p.x1 + p.fall || z < p.z0 - p.fall || z > p.z1 + p.fall) continue;
     const d = Math.hypot(Math.max(p.x0 - x, 0, x - p.x1), Math.max(p.z0 - z, 0, z - p.z1));
     if (d >= p.fall) continue;

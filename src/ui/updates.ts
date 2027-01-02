@@ -5,6 +5,10 @@
  */
 export const UPDATES: string[] = [
   'Grapple posts now hang a glowing orange ring out over the edge, so you can spot them from below at the Frost Spine’s ice cliffs and in the Drowned City.',
+  'The Dust Basin’s lake no longer swallows the Seed Ark: the launch platform and the land about 250 m around it now stand above the water. Anything you built there has moved up with it.',
+  'Machines, Storage and furniture can now be placed touching each other, and flush against walls. Aim slightly into a neighbour and it slides up beside it; only real overlaps are refused.',
+  'The radius circles of nests, heaters and other machines, and the storage outlines, now sit on top of building floors instead of flickering.',
+  'Glimmer and its nest are now twice the size: a big dog next to the hens. A nest you already built grows too, so check what stands right beside it.',
   'Fixed the Core Drill: click it or press E to take its Ice Cores out, and switch on "Drones collect" there to have drones carry them to a locker.',
   'The Glimmer Nest, the Frost Spine’s first animal habitat, now unlocks at 750 kVi there instead of 5 MVi.',
   'The Frost Spine’s Deep Cold surge is much harsher: the cold meter fills twice as fast as before (45 seconds outdoors from empty), and a thick snow storm closes in that you can barely see through.',

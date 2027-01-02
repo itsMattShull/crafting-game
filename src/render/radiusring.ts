@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { layOverFloors, type Floor } from './floormarks';
 
 /**
  * A glowing band lying on the ground, showing a machine's area of effect (a Breather's air, a Grass Spreader's
- * cover) while it is being placed or looked at. The band follows the terrain height.
+ * cover) while it is being placed or looked at. The band follows the terrain height, and lies on top of the floor
+ * wherever it crosses a building.
  */
 export class RadiusRing {
   readonly mesh: THREE.Mesh;
@@ -13,6 +15,7 @@ export class RadiusRing {
 
   constructor(
     private readonly heightAt: (x: number, z: number) => number,
+    private readonly floors: () => readonly Floor[],
     fillOpacity = 0.045,
   ) {
     this.mat = new THREE.MeshBasicMaterial({
@@ -42,10 +45,15 @@ export class RadiusRing {
   }
 
   show(x: number, z: number, r: number, color: number, t: number) {
-    const key = `${x.toFixed(2)},${z.toFixed(2)},${r}`;
+    const floors = this.floors().filter(
+      (f) => f.x1 > x - r - 1 && f.x0 < x + r + 1 && f.z1 > z - r - 1 && f.z0 < z + r + 1,
+    );
+    // rooms on Float Decks ride the tide, so the floors' heights are part of what was built
+    const under = floors.map((f) => `${f.x0},${f.z0},${f.x1},${f.z1},${f.y.toFixed(2)}`).join(';');
+    const key = `${x.toFixed(2)},${z.toFixed(2)},${r}|${under}`;
     if (key !== this.key) {
       this.key = key;
-      this.build(x, z, r);
+      this.build(x, z, r, floors);
     }
     this.mat.color.setHex(color);
     this.fillMat.color.setHex(color);
@@ -57,7 +65,7 @@ export class RadiusRing {
     this.mesh.visible = false;
   }
 
-  private build(cx: number, cz: number, r: number) {
+  private build(cx: number, cz: number, r: number, floors: readonly Floor[]) {
     const N = Math.max(64, Math.round(r * 10));
     const W = 0.22;
     const band: number[] = [];
@@ -95,15 +103,15 @@ export class RadiusRing {
       const b0 = 1 + j * (N + 1);
       for (let i = 0; i < N; i++) didx.push(a0 + i, b0 + i, a0 + i + 1, a0 + i + 1, b0 + i, b0 + i + 1);
     }
+    this.swap(this.mesh, layOverFloors(band, idx, floors));
+    this.swap(this.fill, layOverFloors(disc, didx, floors));
+  }
+
+  private swap(mesh: THREE.Mesh, { positions, index }: { positions: number[]; index: number[] }) {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(band, 3));
-    g.setIndex(idx);
-    this.mesh.geometry.dispose();
-    this.mesh.geometry = g;
-    const dg = new THREE.BufferGeometry();
-    dg.setAttribute('position', new THREE.Float32BufferAttribute(disc, 3));
-    dg.setIndex(didx);
-    this.fill.geometry.dispose();
-    this.fill.geometry = dg;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setIndex(index);
+    mesh.geometry.dispose();
+    mesh.geometry = g;
   }
 }

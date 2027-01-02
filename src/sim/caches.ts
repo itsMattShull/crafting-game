@@ -173,9 +173,12 @@ export function cacheSites(seed: number): CacheSite[] {
     !LANDMARKS.some(
       (l) => Math.hypot(x - l.x, z - l.z) < Math.hypot(l.foot.x1 - l.foot.x0, l.foot.z1 - l.foot.z0) / 2 + 6,
     );
+  // sites are picked on the ground as it was before the Seed Ark's was raised, so every cache keeps its id and its
+  // place in older saves; they stand at the height the ground is now
+  const oldGround = (x: number, z: number) => heightAt(x, z, seed, false);
   const tryPlace = (kind: CacheKind, x: number, z: number, minGap: number) => {
     if (!clear(x, z)) return;
-    if (normalAt(x, z, seed)[1] < 0.9) return;
+    if (normalAt(x, z, seed, undefined, oldGround)[1] < 0.9) return;
     if (out.some((c) => Math.hypot(c.x - x, c.z - z) < minGap)) return;
     const id = out.length + 1;
     const loot: Items = {};
@@ -271,7 +274,7 @@ export function cacheSites(seed: number): CacheSite[] {
       const r = r0 + hash2(i, salt, seed + 502) * (r1 - r0);
       const x = cx + Math.sin(a) * r;
       const z = cz + Math.cos(a) * r;
-      if (heightAt(x, z, seed) < LAKE_TOP + 0.3) continue;
+      if (oldGround(x, z) < LAKE_TOP + 0.3) continue;
       const before = out.length;
       tryPlace('dust_mound', x, z, 22);
       if (out.length > before) n++;

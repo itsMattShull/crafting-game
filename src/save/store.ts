@@ -3,6 +3,7 @@
  * shape can later move to a cloud store (see the "main menu and saving" design doc).
  */
 import type { WorldState } from '../sim/world';
+import { liftSave } from '../sim/ground-migrate';
 import { zoneOf, type ZoneId } from '../sim/zone';
 
 export const SLOT_COUNT = 5;
@@ -71,7 +72,9 @@ async function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRe
 }
 
 function migrate(d: SaveData): SaveData {
-  return d; // only v1 exists so far
+  // only v1 exists so far; the ground has since been reshaped under it
+  liftSave(d);
+  return d;
 }
 
 export async function loadSave(slot: number): Promise<SaveData | null> {

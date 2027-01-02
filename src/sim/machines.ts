@@ -13,6 +13,7 @@ import {
   cutsFor,
   footprint as structureFootprint,
   onFrostIce,
+  openingWidth,
   rotXZ,
   terrainHeight,
   type Door,
@@ -238,8 +239,19 @@ interface MachineState {
   factors?: Parameters<typeof viTotal>[0];
 }
 
-/** Keep this much clear space between machines and between a machine and a building. */
-const GAP = 0.25;
+/**
+ * Things may touch but not overlap (Matt, 2027-01-01). This is the overlap still counted as touching, so that two
+ * footprints placed flush are not refused over floating point noise.
+ */
+const TOUCH = 0.001;
+/** Aiming this far into a neighbour or a wall slides the new thing out flush against it instead of refusing. */
+const NUDGE = 0.35;
+/** Outside, a building's corner posts stand this far proud of its footprint. */
+const POST_PROUD = 0.04;
+/** Door and window frames (and the window sill) stick out this far either side of the wall plane. */
+const FRAME_OUT = { door: 0.31, window: 0.42 };
+/** Corner posts reach this far in from the outer edge, inside a building. */
+const POST_IN = 0.39;
 
 /**
  * Benches and lockers can also stand inside a building, on its floor (Matt, 2026-12-16: the Workbench belongs
@@ -282,8 +294,8 @@ export const isPetNest = (t: MachineType) =>
   MACHINE_DATA[t]?.family === 'animal_habitat' && MACHINE_DATA[t].level === 3;
 /** Building types with a clear floor for machines (the greenhouse is full of planters, the airlock is a passage). */
 const INDOOR_PIECES: ReadonlySet<StructureType> = new Set(['dome', 'room', 'corridor', 'junction']);
-/** Keep this far in from the outer edge: wall thickness plus the corner posts. */
-const INDOOR_EDGE = 0.42;
+/** Keep this far in from the outer edge: the wall thickness (the corner posts are checked on their own). */
+const INDOOR_EDGE = 0.31;
 /** Keep this much floor clear in front of every doorway and joined opening, so nothing blocks the way through. */
 const DOORWAY_CLEAR = 1.0;
 
@@ -342,22 +354,36 @@ function hostOf(state: MachineState, box: MachineBox): Structure | null {
 function fitsIndoors(state: MachineState, type: MachineType, box: MachineBox, host: Structure): boolean {
   if (!canGoIndoors(type) || !INDOOR_PIECES.has(host.type)) return false;
   if (MACHINE_DATA[type].h > PIECES[host.type].h - 0.2) return false;
+  const inner = floorInside(host, type);
+  if (
+    box.cx - box.hx < inner.x0 - TOUCH ||
+    box.cx + box.hx > inner.x1 + TOUCH ||
+    box.cz - box.hz < inner.z0 - TOUCH ||
+    box.cz + box.hz > inner.z1 + TOUCH
+  )
+    return false;
+  return !overlapsAny(box, [
+    ...cornerPosts(host),
+    ...doorwayZones(host, state, !!MACHINE_DATA[type].wallMount),
+  ]);
+}
+
+/** The part of a building's floor that `type` may cover: up to the walls. */
+function floorInside(host: Structure, type: MachineType) {
   const f = structureFootprint(host);
   const edge = WALL_HUGGERS.has(MACHINE_DATA[type].family)
     ? 0.16
     : MACHINE_DATA[type].wallMount
       ? WALL_INNER - 0.01
       : INDOOR_EDGE;
-  if (
-    box.cx - box.hx < f.x0 + edge ||
-    box.cx + box.hx > f.x1 - edge ||
-    box.cz - box.hz < f.z0 + edge ||
-    box.cz + box.hz > f.z1 - edge
-  )
-    return false;
-  return !doorwayZones(host, state, !!MACHINE_DATA[type].wallMount).some(
-    (z) => Math.abs(box.cx - z.cx) < box.hx + z.hx && Math.abs(box.cz - z.cz) < box.hz + z.hz,
-  );
+  return { x0: f.x0 + edge, x1: f.x1 - edge, z0: f.z0 + edge, z1: f.z1 - edge };
+}
+
+/** The corner posts standing on a building's floor. */
+function cornerPosts(host: Structure): MachineBox[] {
+  const f = structureFootprint(host);
+  const h = POST_IN / 2;
+  return [f.x0 + h, f.x1 - h].flatMap((cx) => [f.z0 + h, f.z1 - h].map((cz) => ({ cx, cz, hx: h, hz: h })));
 }
 
 /** The inside face of a wall lies this far in from the building's footprint edge (the wall thickness). */
@@ -398,8 +424,18 @@ function wallMountPlacement(
     x = rot === 1 ? f.x0 + back : f.x1 - back;
     z = clampTo(az, f.z0 + half, f.z1 - half);
   }
-  const p: MachinePlacement = { type, x, y: host.y, z, rot, valid: false };
-  const box = machineBox({ type, x, z, rot });
+  const at = machineBox({ type, x, z, rot });
+  // slide along the wall (never off it) to sit flush beside whatever is already there
+  const obstacles = state.machines.map(machineBox);
+  const box = nudged(at, obstacles, undefined, rot === 0 || rot === 2 ? 'x' : 'z');
+  const p: MachinePlacement = {
+    type,
+    x: x + box.cx - at.cx,
+    y: host.y,
+    z: z + box.cz - at.cz,
+    rot,
+    valid: false,
+  };
   if (state.machines.length >= MAX_MACHINES || !fitsIndoors(state, type, box, host)) return p;
   p.valid = !overlapsMachine(state.machines, box);
   return p;
@@ -442,13 +478,23 @@ export function findMachinePlacement(
     return { type, x: ax, y: terrainHeight(state)(ax, az), z: az, rot, valid: false };
   }
   const [ox, oz] = rotXZ(d.cx, d.cz, rot);
-  const x = ax - ox;
-  const z = az - oz;
-  const box = machineBox({ type, x, z, rot });
+  let x = ax - ox;
+  let z = az - oz;
+  let box = machineBox({ type, x, z, rot });
   const host = hostOf(state, box);
   const deck = isDrowned() ? deckAt(state.decks, box.cx, box.cz) : null;
+  const machines = state.machines.map(machineBox);
+  /** Slide off neighbours and walls, so the thing ends up flush against what it was aimed into. */
+  const settle = (obstacles: readonly MachineBox[], inside?: Rect) => {
+    const to = nudged(box, obstacles, inside);
+    x += to.cx - box.cx;
+    z += to.cz - box.cz;
+    box = to;
+  };
   if (host) {
     // aimed at a building's floor: benches and lockers stand on it, everything else is refused
+    if (canGoIndoors(type) && INDOOR_PIECES.has(host.type))
+      settle([...machines, ...cornerPosts(host)], floorInside(host, type));
     const p: MachinePlacement = { type, x, y: host.y, z, rot, valid: false };
     if (host.deck !== undefined) p.deck = host.deck;
     if (state.machines.length >= MAX_MACHINES || !fitsIndoors(state, type, box, host)) return p;
@@ -457,14 +503,16 @@ export function findMachinePlacement(
   }
   if (deck) {
     // out on a Float Deck: anything that stands outdoors, wholly on the planks
+    settle([...machines, ...buildingBoxes(state)]);
     const p: MachinePlacement = { type, x, y: deck.y, z, rot, valid: false, deck: deck.id };
     if (state.machines.length >= MAX_MACHINES || d.place === 'indoor') return p;
     if (!onDecks(state.decks, box.cx - box.hx, box.cx + box.hx, box.cz - box.hz, box.cz + box.hz)) return p;
     if (d.family === 'air_bell' || d.family === 'core_drill') return p;
-    if (state.structures.some((s) => touches(box, s)) || overlapsMachine(state.machines, box)) return p;
+    if (overlapsAny(box, buildingBoxes(state)) || overlapsMachine(state.machines, box)) return p;
     p.valid = !needsGrass(type) && !isPetNest(type);
     return p;
   }
+  settle([...machines, ...buildingBoxes(state)]);
   const hf = terrainHeight(state);
   let lo = Infinity;
   let hi = -Infinity;
@@ -502,7 +550,7 @@ export function findMachinePlacement(
       return p;
     }
   }
-  if (state.structures.some((s) => touches(box, s))) return p;
+  if (overlapsAny(box, buildingBoxes(state))) return p;
   if (overlapsMachine(state.machines, box)) return p;
   if (needsGrass(type) && !grassInReach(state.machines, x, z)) {
     p.reason = `Build it within ${HABITAT_RADIUS} m of a Grass Spreader: the green areas show where`;
@@ -512,15 +560,91 @@ export function findMachinePlacement(
   return p;
 }
 
-/** Does a footprint come within GAP of a building piece? */
-function touches(box: MachineBox, s: Structure): boolean {
-  const f = structureFootprint(s);
-  return (
-    box.cx - box.hx < f.x1 + GAP &&
-    box.cx + box.hx > f.x0 - GAP &&
-    box.cz - box.hz < f.z1 + GAP &&
-    box.cz + box.hz > f.z0 - GAP
-  );
+interface Rect {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
+
+/** The ground buildings take up seen from outside: the pieces themselves and their door and window frames. */
+function buildingBoxes(state: MachineState): MachineBox[] {
+  const out = state.structures.map((s) => {
+    const f = structureFootprint(s);
+    return {
+      cx: (f.x0 + f.x1) / 2,
+      cz: (f.z0 + f.z1) / 2,
+      hx: (f.x1 - f.x0) / 2 + POST_PROUD,
+      hz: (f.z1 - f.z0) / 2 + POST_PROUD,
+    };
+  });
+  for (const d of state.doors ?? []) {
+    const along = openingWidth(d) / 2 + 0.12;
+    const across = FRAME_OUT[d.kind ?? 'door'];
+    out.push({ cx: d.x, cz: d.z, hx: d.rot ? across : along, hz: d.rot ? along : across });
+  }
+  return out;
+}
+
+/** True if two footprints cover some of the same ground (touching edges do not count). */
+const overlap = (a: MachineBox, b: MachineBox) =>
+  Math.abs(a.cx - b.cx) < a.hx + b.hx - TOUCH && Math.abs(a.cz - b.cz) < a.hz + b.hz - TOUCH;
+const overlapsAny = (box: MachineBox, others: readonly MachineBox[]) => others.some((o) => overlap(box, o));
+
+/**
+ * `box` moved no more than NUDGE along each axis so that it lies in `inside` and overlaps none of `obstacles`, each
+ * push going the shortest way out (or only along `axis`). The box comes back unmoved when that is not enough.
+ */
+function nudged(
+  box: MachineBox,
+  obstacles: readonly MachineBox[],
+  inside?: Rect,
+  axis?: 'x' | 'z',
+): MachineBox {
+  const to = { ...box };
+  const clampTo = (v: number, lo: number, hi: number) => (lo > hi ? v : Math.min(hi, Math.max(lo, v)));
+  // a few passes: getting off one neighbour can run into the next
+  for (let i = 0; i < 4; i++) {
+    if (inside) {
+      to.cx = clampTo(to.cx, inside.x0 + to.hx, inside.x1 - to.hx);
+      to.cz = clampTo(to.cz, inside.z0 + to.hz, inside.z1 - to.hz);
+    }
+    const o = obstacles.find((b) => overlap(to, b));
+    if (!o) {
+      const near = Math.abs(to.cx - box.cx) <= NUDGE && Math.abs(to.cz - box.cz) <= NUDGE;
+      return near ? to : box;
+    }
+    const px = to.hx + o.hx - Math.abs(to.cx - o.cx);
+    const pz = to.hz + o.hz - Math.abs(to.cz - o.cz);
+    if (axis === 'x' || (!axis && px < pz)) to.cx += to.cx < o.cx ? -px : px;
+    else to.cz += to.cz < o.cz ? -pz : pz;
+  }
+  return box;
+}
+
+/**
+ * True if machine `m` can become `next` (another level, with its own footprint) without growing into a neighbour,
+ * a building or a wall. Anything it already overlaps does not count against it.
+ */
+export function levelFits(state: MachineState, m: Machine, next: MachineType): boolean {
+  const old = machineBox(m);
+  const box = machineBox({ type: next, x: m.x, z: m.z, rot: m.rot });
+  const others = state.machines.filter((o) => o !== m).map(machineBox);
+  const host = hostOf(state, old);
+  if (host) {
+    const inner = floorInside(host, next);
+    const past = (b: MachineBox) =>
+      Math.max(
+        inner.x0 - (b.cx - b.hx),
+        b.cx + b.hx - inner.x1,
+        inner.z0 - (b.cz - b.hz),
+        b.cz + b.hz - inner.z1,
+        0,
+      );
+    if (past(box) > past(old) + TOUCH) return false;
+    others.push(...cornerPosts(host), ...doorwayZones(host, state, false));
+  } else others.push(...buildingBoxes(state));
+  return !others.some((o) => overlap(box, o) && !overlap(old, o));
 }
 
 /**
@@ -536,10 +660,7 @@ function drownedRule(family: string, lo: number, hi: number, high: number): stri
 }
 
 function overlapsMachine(machines: readonly Machine[], box: MachineBox): boolean {
-  return machines.some((m) => {
-    const o = machineBox(m);
-    return Math.abs(box.cx - o.cx) < box.hx + o.hx + GAP && Math.abs(box.cz - o.cz) < box.hz + o.hz + GAP;
-  });
+  return machines.some((m) => overlap(box, machineBox(m)));
 }
 
 /** Machines standing on building `s`'s floor (taken apart with it). */

@@ -5,11 +5,22 @@ import {
   MACHINE_DATA,
   MACHINE_FAMILIES,
   cropStage,
+  findMachinePlacement,
+  levelFits,
   machineBox,
   nearMachine,
+  type Machine,
 } from '../src/sim/machines';
+import { footprint } from '../src/sim/build';
 import { CROP_MODELS } from '../src/sim/machine-data.gen';
-import { SIM_DT, addStarterBase, applyCommand, createWorld, stepWorld } from '../src/sim/world';
+import {
+  SIM_DT,
+  addStarterBase,
+  applyCommand,
+  createWorld,
+  stepWorld,
+  type WorldState,
+} from '../src/sim/world';
 
 const place = (w: ReturnType<typeof createWorld>, machine: string, x: number, z: number, rot = 0) =>
   applyCommand(w, { type: 'placeMachine', machine, aimX: x, aimZ: z, rot });
@@ -135,5 +146,62 @@ describe('grow cell', () => {
     w.items = { seed: 1, compost: 1 };
     expect(applyCommand(w, { type: 'plantCrop', id: cell.id, crop: 'berry' })).toBe(true);
     expect(w.items).toEqual({});
+  });
+});
+
+describe('placing things close together', () => {
+  const right = (a: Machine, type: string, by: number) => {
+    const b = machineBox(a);
+    return b.cx + b.hx + machineBox({ type, x: 0, z: 0, rot: 0 }).hx + by;
+  };
+  const fresh = () => {
+    const w = createWorld(7);
+    w.free = true;
+    place(w, 'storage_1', 3, 3);
+    return w;
+  };
+  const gapTo = (w: WorldState) => {
+    const [a, b] = w.machines.map(machineBox);
+    return Math.abs(a.cx - b.cx) - a.hx - b.hx;
+  };
+  it('lets footprints touch', () => {
+    const w = fresh();
+    expect(place(w, 'storage_1', right(w.machines[0], 'storage_1', 0), machineBox(w.machines[0]).cz)).toBe(
+      true,
+    );
+    expect(gapTo(w)).toBeCloseTo(0, 3);
+  });
+  it('slides a slight overlap out to sit flush', () => {
+    const w = fresh();
+    expect(place(w, 'storage_1', right(w.machines[0], 'storage_1', -0.3), machineBox(w.machines[0]).cz)).toBe(
+      true,
+    );
+    expect(gapTo(w)).toBeCloseTo(0, 3);
+  });
+  it('still refuses a real overlap', () => {
+    const w = fresh();
+    expect(place(w, 'storage_1', 3.2, 3.1)).toBe(false);
+  });
+  it('will not level a machine up into its neighbour', () => {
+    const w = fresh();
+    place(w, 'storage_1', right(w.machines[0], 'storage_1', 0), machineBox(w.machines[0]).cz);
+    const [a] = w.machines;
+    expect(levelFits(w, a, 'storage_2')).toBe(false);
+    expect(applyCommand(w, { type: 'levelMachine', id: a.id, delta: 1 })).toBe(false);
+    applyCommand(w, { type: 'removeMachine', id: w.machines[1].id });
+    expect(applyCommand(w, { type: 'levelMachine', id: a.id, delta: 1 })).toBe(true);
+  });
+  it('puts a locker flush against an inside wall, but not into the corner post', () => {
+    const w = createWorld(7);
+    w.free = true;
+    applyCommand(w, { type: 'place', piece: 'room', aimX: 0, aimZ: 40, variant: 0, rot: 0 });
+    const room = w.structures[0];
+    const f = footprint(room);
+    const p = findMachinePlacement(w, 'storage_1', room.x, f.z0 + 0.5, 0);
+    expect(p.valid).toBe(true);
+    expect(machineBox(p).cz - machineBox(p).hz).toBeCloseTo(f.z0 + 0.31, 3);
+    const corner = findMachinePlacement(w, 'storage_1', f.x0 + 0.5, f.z0 + 0.5, 0);
+    const b = machineBox(corner);
+    expect(corner.valid && b.cx - b.hx < f.x0 + 0.39 && b.cz - b.hz < f.z0 + 0.39).toBe(false);
   });
 });

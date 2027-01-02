@@ -74,6 +74,7 @@ import {
   findMachinePlacement,
   isPetNest,
   levelOf,
+  levelFits,
   machineBox,
   nearMachine,
   needsGrass,
@@ -81,6 +82,7 @@ import {
   type Machine,
   type MachinePlacement,
 } from './sim/machines';
+import { GLIMMER_SIZE } from './sim/machine-defs';
 import { createEnvironment } from './render/environment';
 import { createPost } from './render/post';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from './render/quality';
@@ -304,6 +306,7 @@ import {
   levelOfMachine,
 } from './sim/production';
 import { RadiusRing } from './render/radiusring';
+import { floorsOf } from './render/floormarks';
 import { MAX_MARKS, NearbyMarks, type Mark } from './render/nearbymarks';
 import {
   reachOf,
@@ -1235,11 +1238,11 @@ function aimingAtPet(): boolean {
   if (!p || !nestOf(world)) return false;
   const asleep = p.mode === 'sleep';
   fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
-  const to = petTo.set(p.x, p.y + (asleep ? 0.18 : 0.32), p.z).sub(camera.position);
+  const to = petTo.set(p.x, p.y + (asleep ? 0.18 : 0.32) * GLIMMER_SIZE, p.z).sub(camera.position);
   const along = to.dot(fwd);
-  if (along < 0.2 || along > 3.2) return false;
+  if (along < 0.2 || along > 3.6) return false;
   // a nest rim and pile can still be picked out around a sleeping one
-  if (to.addScaledVector(fwd, -along).length() > (asleep ? 0.2 : 0.32)) return false;
+  if (to.addScaledVector(fwd, -along).length() > (asleep ? 0.2 : 0.32) * GLIMMER_SIZE) return false;
   return nothingBefore(along);
 }
 /** Is there no ground or building in the way within `along` metres of the crosshair? */
@@ -1698,7 +1701,7 @@ const containerUI = createContainerUI(document.body, {
       applyCommand(world, { type: 'loadDrone', id: m.id, all: id === 'drone-all' });
     if (m && id === 'drone-take') applyCommand(world, { type: 'unloadDrone', id: m.id });
     if (m && id === 'treat' && applyCommand(world, { type: 'petTreat' }))
-      audio.play('glimmer-warble', { pos: [m.x, m.y + 0.4, m.z], volume: 0.6 });
+      audio.play('glimmer-warble', { pos: [m.x, m.y + 0.4 * GLIMMER_SIZE, m.z], volume: 0.6 });
     if (m && id === 'rename') {
       containerUI.close();
       petPanel.open(petName(world));
@@ -2527,13 +2530,18 @@ addEventListener('keydown', (e) => {
       if (next && next.type !== m.type && own(next.type))
         toast(`The ${MACHINE_DATA[next.type].label} is built new, from the construction menu`);
       else if (why) toast(`Level ${next!.level}: ${why}`);
+      else if (next && next.type !== m.type && !levelFits(world, m, next.type))
+        toast('No room for the bigger level here: something is too close');
       else if (
         next &&
         next.type !== m.type &&
         !applyCommand(world, { type: 'levelMachine', id: m.id, delta: 1 })
       )
         toast('Not enough resources for the next level');
-    } else if (e.code === 'KeyJ') applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
+    } else if (e.code === 'KeyJ') {
+      if (!levelFits(world, m, levelOf(m.type, -1))) toast('No room for that level here');
+      else applyCommand(world, { type: 'levelMachine', id: m.id, delta: -1 });
+    }
     syncStructures();
   }
 });
@@ -2664,15 +2672,13 @@ let reclaimOn: GroundTarget | null = null;
 const handPos = new THREE.Vector3();
 const beamAim = new THREE.Vector3();
 const groundAim = () => groundItems.aim(camera.position, fwd, toolStats(world.upgrades).reach);
-const radiusRing = new RadiusRing((x, z) =>
-  terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
-);
+const ringGround = (x: number, z: number) =>
+  terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed);
+const ringFloors = () => floorsOf(world.structures);
+const radiusRing = new RadiusRing(ringGround, ringFloors);
 scene.add(radiusRing.mesh);
 // placing a level 1 Animal Habitat: green discs round the Grass Spreaders show where it may stand
-const grassReach = Array.from(
-  { length: 8 },
-  () => new RadiusRing((x, z) => (terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed)), 0.26),
-);
+const grassReach = Array.from({ length: 8 }, () => new RadiusRing(ringGround, ringFloors, 0.26));
 for (const r of grassReach) scene.add(r.mesh);
 function showGrassReach(on: boolean, t: number) {
   const spreaders = on
@@ -2690,9 +2696,7 @@ function showGrassReach(on: boolean, t: number) {
     else r.hide();
   });
 }
-const nearbyMarks = new NearbyMarks((x, z) =>
-  terrain.field ? terrain.field(x, z) : heightAt(x, z, world.seed),
-);
+const nearbyMarks = new NearbyMarks(ringGround, ringFloors);
 scene.add(nearbyMarks.group);
 type Placed = Pick<Machine, 'type' | 'x' | 'y' | 'z' | 'rot'> & { id?: number };
 const ZONE = 0x7dffc0;
