@@ -7,6 +7,7 @@
 import { SEED_ITEMS } from '../sim/seeds';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { GLIMMER_SIZE as SIZE } from '../sim/machine-defs';
 import { TROT, WALK, type PetMode } from '../sim/pet';
 import {
   Creature,
@@ -47,10 +48,14 @@ export interface GlimmerSound {
 /** How many shells the fur is drawn with. */
 const SHELLS = 16;
 /** Past this the fur is not worth drawing: the coloured skin under it looks the same. */
-const FUR_RANGE = 28;
+const FUR_RANGE = 40;
+/** Hair cells to the model's metre: finer as it is drawn bigger, so the hairs stay the same size. */
+const HAIRS = (520 * SIZE).toFixed(1);
 const HIDE_BEYOND = 110;
-/** Its clips' ground speed: walk and trot as the sim's, the gallop as it was authored. */
-const RUN_CLIP = 6;
+/** The ground speed each gait clip was authored for, as drawn at this size. */
+const WALK_CLIP = 0.9 * SIZE;
+const TROT_CLIP = 2.4 * SIZE;
+const RUN_CLIP = 6 * SIZE;
 /** The mouth, in the model's own space at rest (+z forward). */
 const MOUTH = new THREE.Vector3(0, 0.374, 0.292);
 const LAYERED = [
@@ -116,7 +121,7 @@ float furHash( vec3 p ) {
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
 if ( vFur < 0.0008 ) discard;
-vec3 cell = vRoot * 520.0;
+vec3 cell = vRoot * ${HAIRS};
 vec3 id = floor( cell );
 float tall = 0.35 + 0.65 * furHash( id );
 // far off the hairs are smaller than a pixel: thin them evenly instead of letting them sparkle
@@ -127,7 +132,7 @@ if ( vShell > mix( tall, 0.8, blur ) || length( fract( cell ) - 0.5 ) > thick ) 
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-diffuseColor.rgb *= mix( 0.74, 1.22, vShell ) * ( 0.92 + 0.16 * furHash( floor( vRoot * 520.0 ) + 7.0 ) );`,
+diffuseColor.rgb *= mix( 0.74, 1.22, vShell ) * ( 0.92 + 0.16 * furHash( floor( vRoot * ${HAIRS} ) + 7.0 ) );`,
       );
   };
   m.customProgramCacheKey = () => 'glimmer-fur';
@@ -226,7 +231,7 @@ export class GlimmerFx {
 
   private spawn(): Creature | null {
     if (!this.model) return null;
-    const body = new Creature(this.model, 1, LAYERED);
+    const body = new Creature(this.model, SIZE, LAYERED);
     if (!body.has('stand') || !body.has('walk')) return null;
     this.shells = this.dress(body.root);
     this.group.add(body.root);
@@ -246,7 +251,7 @@ export class GlimmerFx {
   }
 
   private say(id: GlimmerSoundId, dist: number) {
-    this.sounds.push({ id, pos: [this.pos.x, this.pos.y + 0.35, this.pos.z], dist });
+    this.sounds.push({ id, pos: [this.pos.x, this.pos.y + 0.35 * SIZE, this.pos.z], dist });
   }
 
   /** Which clip goes with what it is doing. */
@@ -261,9 +266,11 @@ export class GlimmerFx {
     this.waking = Math.max(0, this.waking - dt);
     if (moving) {
       this.waking = 0;
-      if (v.speed > TROT * 1.5) b.play('run', { fade: 0.18, rate: clamp(v.speed / RUN_CLIP, 1.3) });
-      else if (v.speed > WALK * 1.5) b.play('trot', { fade: 0.18, rate: v.speed / TROT });
-      else b.play('walk', { fade: 0.25, rate: v.speed / WALK });
+      // (a gallop much slower than 0.65 looks like slow motion, so the paws slide a little instead)
+      if (v.speed > TROT * 1.5)
+        b.play('run', { fade: 0.18, rate: Math.max(0.65, clamp(v.speed / RUN_CLIP, 1.3)) });
+      else if (v.speed > WALK * 1.5) b.play('trot', { fade: 0.18, rate: v.speed / TROT_CLIP });
+      else b.play('walk', { fade: 0.25, rate: v.speed / WALK_CLIP });
       return;
     }
     if (this.waking > 0) return b.play('bow', { fade: 0.4, once: true });
@@ -323,7 +330,7 @@ export class GlimmerFx {
     const o = itemObject(id);
     const box = new THREE.Box3().setFromObject(o);
     const size = box.getSize(new THREE.Vector3());
-    o.scale.setScalar(0.085 / Math.max(size.x, size.y, size.z, 0.01));
+    o.scale.setScalar(0.13 / Math.max(size.x, size.y, size.z, 0.01));
     box.setFromObject(o);
     o.position.sub(box.getCenter(new THREE.Vector3()));
     this.carried.add(o);
@@ -339,14 +346,14 @@ export class GlimmerFx {
       const o = itemObject(id, i);
       const box = new THREE.Box3().setFromObject(o);
       const size = box.getSize(new THREE.Vector3());
-      o.scale.setScalar(0.072 / Math.max(size.x, size.y, size.z, 0.01));
+      o.scale.setScalar(0.11 / Math.max(size.x, size.y, size.z, 0.01));
       o.rotation.y = i * 2.4;
       // round the back of the nest, inside the woven wall
       const a = Math.PI * (0.75 + (i % 6) * 0.14);
-      const r = 0.222 - (i >= 6 ? 0.03 : 0);
+      const r = (0.222 - (i >= 6 ? 0.03 : 0)) * SIZE;
       o.position.set(
         nest.x + Math.sin(a) * r,
-        nest.y + 0.058 + (i >= 6 ? 0.03 : 0),
+        nest.y + (0.058 + (i >= 6 ? 0.03 : 0)) * SIZE,
         nest.z + Math.cos(a) * r,
       );
       this.pile.add(o);
@@ -400,7 +407,7 @@ export class GlimmerFx {
     // the happy spin goes round on the spot; asleep it lies turned a little in its nest
     this.spinAngle = v.mode === 'spin' && v.speed < 0.05 ? this.spinAngle + dt * 5.2 : 0;
     const yaw = this.yaw + this.spinAngle;
-    const slope = groundTilt(this.ground, this.pos.x, this.pos.z, yaw, 0.4, 0.2);
+    const slope = groundTilt(this.ground, this.pos.x, this.pos.z, yaw, 0.4 * SIZE, 0.2 * SIZE);
     const [pitch, roll] = v.mode === 'sleep' || v.mode === 'belly' ? [0, 0] : slope;
     // on a floor or in the nest the ground under them does not matter
     const onGround = Math.abs(this.ground(this.pos.x, this.pos.z) - this.pos.y) < 0.08 ? 1 : 0;
@@ -430,7 +437,7 @@ export class GlimmerFx {
     const lamp = b.root.getObjectByName('lantern');
     if (lamp) {
       lamp.getWorldPosition(this.light.position);
-      this.light.position.y -= 0.05;
+      this.light.position.y -= 0.05 * SIZE;
     }
     this.light.intensity = b.root.visible ? (night ? 1.6 : 0.15) * this.lift : 0;
 
@@ -449,7 +456,8 @@ export class GlimmerFx {
     root.worldToLocal(hips.getWorldPosition(hipsAt));
     root.worldToLocal(chest.getWorldPosition(chestAt));
     const low = 1 - Math.min(1, Math.max(0, (Math.min(hipsAt.y, chestAt.y) - 0.06) / 0.2));
-    this.shade.scale.set(0.3 + 0.06 * low, 1, Math.abs(chestAt.z - hipsAt.z) + 0.36 + 0.16 * low);
+    const long = Math.abs(chestAt.z - hipsAt.z) + 0.36 + 0.16 * low;
+    this.shade.scale.set((0.3 + 0.06 * low) * SIZE, 1, long * SIZE);
     hipsAt.add(chestAt).multiplyScalar(0.5).setY(0.008);
     hipsAt.z += 0.05 * low;
     this.shade.position.copy(root.localToWorld(hipsAt));
@@ -482,7 +490,7 @@ export class GlimmerFx {
     const free = v.mode === 'rest' || v.mode === 'follow' || v.mode === 'watch' || v.mode === 'guard';
     const off = angleTo(yaw, Math.atan2(dx, dz));
     const look = free && d < 7 && Math.abs(off) < 2.1;
-    const up = player.y + 1.55 - (this.pos.y + 0.42);
+    const up = player.y + 1.55 - (this.pos.y + 0.42 * SIZE);
     const k = 1 - Math.exp(-dt * 6);
     this.gaze.yaw += ((look ? clamp(off, 1.1) : 0) - this.gaze.yaw) * k;
     this.gaze.pitch += ((look ? clamp(-Math.atan2(up, Math.max(0.6, d)), 0.75) : 0) - this.gaze.pitch) * k;
@@ -557,7 +565,7 @@ export class GlimmerFx {
     }
     // paw pats as it goes
     this.stepped += v.speed * dt;
-    const stride = v.speed > 2 ? 0.55 : 0.3;
+    const stride = (v.speed > 2 ? 0.55 : 0.3) * SIZE;
     if (this.stepped > stride) {
       this.stepped = 0;
       if (dist < 9 && v.speed > 0.05) this.say('glimmer-step', dist);

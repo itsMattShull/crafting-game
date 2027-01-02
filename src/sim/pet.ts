@@ -11,6 +11,7 @@ import { nearLandmark } from './landmark-data';
 import { addTo, roomFor, slotsUsed } from './inventory';
 import type { Items } from './items';
 import { isPetNest, type Machine } from './machines';
+import { GLIMMER_SIZE as SIZE } from './machine-defs';
 import { findPath, floorAt, navArea, roomAt, type NavWorld, type Point } from './petnav';
 import { hash2 } from './rng';
 
@@ -27,11 +28,14 @@ export const TREAT_SECONDS = 600;
 export const PET_NAME_MAX = 16;
 export const PET_DEFAULT_NAME = 'Glimmer';
 
-export const WALK = 0.9;
-export const TROT = 2.4;
+export const WALK = 1.3;
+export const TROT = 3.2;
 export const RUN = 6;
 
 /** What it brings home, with weights. Never landmark-only materials or lore. */
+/** Half its width and a bit for its nose, kept clear of walls. */
+const BODY = 0.32;
+
 const FINDS: [string, number][] = [
   ['scrap', 10],
   ['silica', 7],
@@ -193,7 +197,7 @@ function goTo(
   // of one) it thinks a moment before trying again
   const moved = !p.goal || dist(p.goal[0], p.goal[1], x, z) > 0.7;
   if ((!p.path?.length || moved) && !((p.think ?? 0) > 0)) {
-    const path = findPath(w, [p.x, p.z], [x, z]);
+    const path = findPath(w, [p.x, p.z], [x, z], { body: BODY });
     p.goal = [x, z];
     p.think = path ? 0.3 : 1.5;
     if (path) p.path = path;
@@ -231,7 +235,7 @@ function searchSpot(w: PetWorld, nest: Machine, p: PetState, attempt: number): P
     const x = nest.x + Math.cos(a) * r;
     const z = nest.z + Math.sin(a) * r;
     if (roomAt(w, x, z) || nearLandmark(x, z)) continue;
-    const area = navArea(w, [x, z], [x, z], 1);
+    const area = navArea(w, [x, z], [x, z], 1, { body: BODY });
     if (!area.walkable(x, z)) continue;
     return [x, z];
   }
@@ -248,7 +252,7 @@ export function nextFind(seed: number, finds: number): string {
 }
 
 /** Where it lies down in the nest. */
-const atNest = (nest: Machine, p: PetState) => dist(p.x, p.z, nest.x, nest.z) < 0.35;
+const atNest = (nest: Machine, p: PetState) => dist(p.x, p.z, nest.x, nest.z) < 0.35 * SIZE;
 
 /** A place to stand by the player: behind and to one side, or a step ahead to light the way after dark. */
 function besidePlayer(
@@ -263,8 +267,10 @@ function besidePlayer(
   const d = dist(px, pz, p.x, p.z) || 1;
   const bx = (p.x - px) / d;
   const bz = (p.z - pz) / d;
-  const want: Point = lead && (hx || hz) ? [px + hx * 1.9, pz + hz * 1.9] : [px + bx * 1.5, pz + bz * 1.5];
-  return navArea(w, want, want, 1).walkable(want[0], want[1]) ? want : [px + bx * 0.9, pz + bz * 0.9];
+  const want: Point = lead && (hx || hz) ? [px + hx * 2.3, pz + hz * 2.3] : [px + bx * 1.9, pz + bz * 1.9];
+  return navArea(w, want, want, 1, { body: BODY }).walkable(want[0], want[1])
+    ? want
+    : [px + bx * 1.3, pz + bz * 1.3];
 }
 
 /** The player's last position, to tell which way they are heading (not saved). */
@@ -330,7 +336,7 @@ export function stepPet(w: PetWorld, input: PetInput, dt: number): PetEvent[] {
     }
   } else if (idle && bag && !p.carry) {
     if (p.mode !== 'guard') setMode(p, 'guard');
-    if (goTo(w, p, bag.x + 0.6, bag.z + 0.3, RUN * 0.7, dt, 0.3)) face(p, player.x, player.z, dt);
+    if (goTo(w, p, bag.x + 0.9, bag.z + 0.45, RUN * 0.7, dt, 0.3)) face(p, player.x, player.z, dt);
   } else {
     if (idle && !night) p.search += dt * (p.boost > 0 ? 2 : 1);
     switch (p.mode) {
@@ -353,10 +359,10 @@ export function stepPet(w: PetWorld, input: PetInput, dt: number): PetEvent[] {
           const lead = isPetDark(time) && lp.still < 0.4;
           const [tx, tz] = besidePlayer(w, p, player.x, player.z, lead, lp.hx, lp.hz);
           const far = dist(p.x, p.z, tx, tz);
-          if (p.mode !== 'follow' && (playerFromPet > 2.6 || lead)) setMode(p, 'follow');
+          if (p.mode !== 'follow' && (playerFromPet > 3 || lead)) setMode(p, 'follow');
           if (p.mode === 'follow') {
             const speed = playerFromPet > 7 || (lead && lp.still < 0.4) ? RUN : far > 2 ? TROT : WALK;
-            if (lead || playerFromPet > 2.4) {
+            if (lead || playerFromPet > 2.8) {
               goTo(w, p, tx, tz, speed, dt, 0.3);
               if (!p.path) p.speed = 0;
             } else {
@@ -409,7 +415,7 @@ export function stepPet(w: PetWorld, input: PetInput, dt: number): PetEvent[] {
           p.x = nest.x;
           p.z = nest.z;
         }
-        if (goTo(w, p, nest.x, nest.z, TROT, dt, 0.35)) {
+        if (goTo(w, p, nest.x, nest.z, TROT, dt, 0.35 * SIZE)) {
           face(p, nest.x, nest.z, 1);
           setMode(p, 'drop');
         }
@@ -428,16 +434,16 @@ export function stepPet(w: PetWorld, input: PetInput, dt: number): PetEvent[] {
         }
         break;
       case 'come': {
-        const near = goTo(w, p, player.x, player.z, playerFromPet > 4 ? RUN : TROT, dt, 1.3);
-        if (near || playerFromPet < 1.4) {
+        const near = goTo(w, p, player.x, player.z, playerFromPet > 4 ? RUN : TROT, dt, 1.6);
+        if (near || playerFromPet < 1.7) {
           setMode(p, 'follow');
           events.push('arrive');
         } else if (p.t > 30) setMode(p, 'rest');
         break;
       }
       case 'greet': {
-        const near = goTo(w, p, player.x, player.z, RUN, dt, 1.4);
-        if (near || playerFromPet < 1.5) setMode(p, 'spin');
+        const near = goTo(w, p, player.x, player.z, RUN, dt, 1.7);
+        if (near || playerFromPet < 1.8) setMode(p, 'spin');
         else if (p.t > 15) setMode(p, 'rest');
         break;
       }
@@ -453,7 +459,8 @@ export function stepPet(w: PetWorld, input: PetInput, dt: number): PetEvent[] {
         break;
     }
   }
-  p.y = atNest(nest, p) && p.speed === 0 ? nest.y + 0.04 : floorAt(w, p.x, p.z);
+  const inNest = dist(p.x, p.z, nest.x, nest.z) < 0.28 * SIZE;
+  p.y = inNest && p.speed === 0 ? nest.y + 0.04 * SIZE : floorAt(w, p.x, p.z);
   // never left standing inside a wall that was built round it
   if (!Number.isFinite(p.x + p.z + p.y)) {
     p.x = nest.x;
