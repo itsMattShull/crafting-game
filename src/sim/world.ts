@@ -121,8 +121,7 @@ import { arkComplete, arkMissing, arkUnlocked, WARDEN_KEY, type ArkState } from 
 import { BED_TYPE, currentBed, isBed } from './bed';
 import { ARRIVAL_CRATE_ID } from './frost-crate';
 import { stepFrost } from './frost';
-import { heightAt } from './terrain';
-import { GROUND_REV } from './ground-migrate';
+import { GROUND_REV, heightAt } from './terrain';
 import { TIDE_RANGE, stepTide, tidePhase, waterLevelOf } from './drowned-water';
 import { zoneSurge, idleMeltTowers } from './cold';
 import { DECK_TYPE, floatY, isBoatType, mooringFor, stepFloating } from './floating';
