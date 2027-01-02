@@ -252,6 +252,9 @@ import {
   extractChoices,
   allExtractChoices,
   isCondenser,
+  isCoreDrill,
+  CORE_SECONDS,
+  producerSlots,
   isHive,
   isAlgae,
   crustOf,
@@ -1549,6 +1552,7 @@ function baseMachineInfo(k: string): MachineInfo | null {
     (!isExtractor(m) &&
       !isCompost(m) &&
       !isCondenser(m) &&
+      !isCoreDrill(m) &&
       !isDestroyer(m) &&
       !isHive(m) &&
       !isCoop(m) &&
@@ -1585,6 +1589,14 @@ function baseMachineInfo(k: string): MachineInfo | null {
       status: full
         ? 'Full: take a flask out to keep condensing'
         : `Condensing water · next flask in ${Math.max(0, Math.ceil(CONDENSER_SECONDS - (m.progress ?? 0)))}s`,
+    };
+  }
+  if (isCoreDrill(m)) {
+    const full = (m.progress ?? 0) >= CORE_SECONDS;
+    return {
+      status: full
+        ? 'Full: take an Ice Core out to keep drilling'
+        : `Drilling the glacier · next Ice Core in ${Math.max(0, Math.ceil(CORE_SECONDS - (m.progress ?? 0)))}s`,
     };
   }
   if (isCompost(m)) {
@@ -1661,6 +1673,7 @@ const containerUI = createContainerUI(document.body, {
     if (theirs) return theirs;
     if (m && isCompost(m)) return 'Only plant fiber goes in the Compost Bin';
     if (m && isCondenser(m)) return 'The Water Condenser fills itself: take the flasks out';
+    if (m && isCoreDrill(m)) return 'The Core Drill fills itself: take the Ice Cores out';
     if (m && isHive(m)) return 'The bees fill the Hive with Seeds and Honey: take them out';
     if (m && isCoop(m)) return 'The hens fill the nest boxes with Eggs and Feathers: take them out';
     if (m && isAlgae(m)) return 'The Algae Tower fills itself with Algae: take it out';
@@ -1803,19 +1816,7 @@ function machineOfKey(k: string): Machine | null {
 }
 /** Machines whose slots open on E or left click. */
 const opensSlots = (m: Machine) =>
-  MACHINE_DATA[m.type].family === 'storage' ||
-  isDroneDock(m) ||
-  isHive(m) ||
-  isCoop(m) ||
-  isAlgae(m) ||
-  isExtractor(m) ||
-  isCompost(m) ||
-  isCondenser(m) ||
-  isDestroyer(m) ||
-  isAssembler(m) ||
-  isPetNest(m.type) ||
-  isHaulOut(m.type) ||
-  isRoost(m.type);
+  MACHINE_DATA[m.type].family === 'storage' || isDroneDock(m) || producerSlots(m) > 0;
 /** Items each Destroyer had destroyed when last looked at: a rise means it just shredded something. */
 const destroyedSeen = new Map<number, number>();
 function listenForDestroyers() {

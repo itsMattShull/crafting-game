@@ -4,6 +4,7 @@
  * (Matt, 2026-12-23).
  */
 export const UPDATES: string[] = [
+  'Fixed the Core Drill: click it or press E to take its Ice Cores out, and switch on "Drones collect" there to have drones carry them to a locker.',
   'The Glimmer Nest, the Frost Spine’s first animal habitat, now unlocks at 750 kVi there instead of 5 MVi.',
   'The Frost Spine’s Deep Cold surge is much harsher: the cold meter fills twice as fast as before (45 seconds outdoors from empty), and a thick snow storm closes in that you can barely see through.',
   'The Frost Spine and the Drowned City now ask for twice the Vi: for unlocks, ice walls, water drops, the way out (8 MVi) and full restore (50 MVi). Anything not yet at its new level locks again, and the Weather Engine has to be earned again after the Dust Basin. What you built or crafted stays.',
