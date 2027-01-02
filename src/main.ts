@@ -81,6 +81,7 @@ import {
   type Machine,
   type MachinePlacement,
 } from './sim/machines';
+import { GLIMMER_SIZE } from './sim/machine-defs';
 import { createEnvironment } from './render/environment';
 import { createPost } from './render/post';
 import { QUALITY, QUALITY_ORDER, initialQuality, saveQuality, type QualityName } from './render/quality';
@@ -1235,11 +1236,11 @@ function aimingAtPet(): boolean {
   if (!p || !nestOf(world)) return false;
   const asleep = p.mode === 'sleep';
   fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
-  const to = petTo.set(p.x, p.y + (asleep ? 0.18 : 0.32), p.z).sub(camera.position);
+  const to = petTo.set(p.x, p.y + (asleep ? 0.18 : 0.32) * GLIMMER_SIZE, p.z).sub(camera.position);
   const along = to.dot(fwd);
-  if (along < 0.2 || along > 3.2) return false;
+  if (along < 0.2 || along > 3.6) return false;
   // a nest rim and pile can still be picked out around a sleeping one
-  if (to.addScaledVector(fwd, -along).length() > (asleep ? 0.2 : 0.32)) return false;
+  if (to.addScaledVector(fwd, -along).length() > (asleep ? 0.2 : 0.32) * GLIMMER_SIZE) return false;
   return nothingBefore(along);
 }
 /** Is there no ground or building in the way within `along` metres of the crosshair? */
@@ -1698,7 +1699,7 @@ const containerUI = createContainerUI(document.body, {
       applyCommand(world, { type: 'loadDrone', id: m.id, all: id === 'drone-all' });
     if (m && id === 'drone-take') applyCommand(world, { type: 'unloadDrone', id: m.id });
     if (m && id === 'treat' && applyCommand(world, { type: 'petTreat' }))
-      audio.play('glimmer-warble', { pos: [m.x, m.y + 0.4, m.z], volume: 0.6 });
+      audio.play('glimmer-warble', { pos: [m.x, m.y + 0.4 * GLIMMER_SIZE, m.z], volume: 0.6 });
     if (m && id === 'rename') {
       containerUI.close();
       petPanel.open(petName(world));
